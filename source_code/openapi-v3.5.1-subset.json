@@ -1,0 +1,936 @@
+
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "SuperSystem API - New Features Subset",
+    "version": "3.5.5-subset",
+    "description": "此文档仅包含 v3.3.6 及 v3.4.x 之后新增的核心接口，用于独立集成测试。\n\n**修改日志 (v3.5.5):**\n* [Schema] **SMB Share 可选**: `share` 字段在 Browse 请求中变为可选。若为空，则列出 Host 上所有的共享名 (List Shares)。\n* [Doc] **SMB 参数简化**: 明确 `workgroup` 为遗留字段，建议前端默认隐藏。\n\n**测试重点：**\n1. **SMB Discovery**: 仅传 host/user/pass (不传 share/workgroup) 调用 `browse`。\n2. **Filtering**: 测试 `/library/songs?sourceId=...`。\n3. **Storage**: 测试多态配置。\n4. **Security**: 验证密码脱敏。",
+    "contact": {
+      "name": "SuperSystem QA Team"
+    }
+  },
+  "servers": [
+    {
+      "url": "https://music.gameuniverse.top/api",
+      "description": "Production"
+    },
+    {
+      "url": "https://dev.music.supersystem.com/v1",
+      "description": "Mock / Dev"
+    }
+  ],
+  "security": [
+    {
+      "BearerAuth": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "Storage",
+      "description": "存储源管理 (Local/SMB/FTP/WebDAV)"
+    },
+    {
+      "name": "Library",
+      "description": "核心媒体库与扫描"
+    },
+    {
+      "name": "Playlists",
+      "description": "歌单管理"
+    }
+  ],
+  "paths": {
+    "/library/songs": {
+      "get": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "获取歌曲列表 (支持按源筛选)",
+        "description": "获取媒体库中的歌曲。支持通过 sourceId 精确筛选特定源的歌曲，避免多源数据混杂。",
+        "operationId": "getSongList",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PageParam"
+          },
+          {
+            "$ref": "#/components/parameters/PageSizeParam"
+          },
+          {
+            "name": "sourceId",
+            "in": "query",
+            "description": "可选：仅返回指定存储源 ID 的歌曲。若不传则返回所有源的混合列表。",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Song List",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SongListResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/storage/sources": {
+      "get": {
+        "tags": [
+          "Storage"
+        ],
+        "summary": "获取存储源列表",
+        "description": "测试点：验证响应中 config.password 是否已脱敏。",
+        "operationId": "getStorageSources",
+        "responses": {
+          "200": {
+            "description": "Sources List",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageSourceListResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Storage"
+        ],
+        "summary": "添加存储源",
+        "description": "测试点：验证多态请求体 (oneOf)。根据 type 不同，config 必填字段应不同。",
+        "operationId": "addStorageSource",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StorageSourceCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageSourceResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/storage/sources/{id}": {
+      "delete": {
+        "tags": [
+          "Storage"
+        ],
+        "summary": "移除存储源",
+        "operationId": "deleteStorageSource",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cleanupData",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": true
+            },
+            "description": "是否同时从数据库删除该源扫描到的歌曲"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoidResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/storage/sources/test": {
+      "post": {
+        "tags": [
+          "Storage"
+        ],
+        "summary": "测试连通性",
+        "description": "测试点：不保存数据，仅验证连接。应设置超时时间。",
+        "operationId": "testStorageConnection",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StorageSourceCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Test Result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "success": {
+                          "type": "boolean"
+                        },
+                        "latencyMs": {
+                          "type": "integer"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/storage/browse": {
+      "post": {
+        "tags": [
+          "Storage"
+        ],
+        "summary": "浏览远程目录 (File Picker)",
+        "description": "测试点：无状态接口。**SMB 特性**: 如果 config.share 为空，则列出 Host 上的所有共享文件夹；如果 config.share 有值，则列出该共享下的文件。",
+        "operationId": "browseStoragePath",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StorageBrowseRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Directory Listing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageBrowseResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/playlists/actions/reorder": {
+      "post": {
+        "tags": [
+          "Playlists"
+        ],
+        "summary": "批量重排歌单 (Reorder)",
+        "description": "测试点：原子性事务。传入 ID 列表，验证数据库中 order 字段是否更新。",
+        "operationId": "reorderPlaylists",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "ids"
+                ],
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Ordered List of Playlist IDs"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Reorder Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoidResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/library/actions/scan": {
+      "post": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "触发扫描 (支持精准扫描)",
+        "description": "测试点：传入 targetSourceId，验证是否只扫描了该源。",
+        "operationId": "triggerLibraryScan",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "targetSourceId": {
+                    "type": "string",
+                    "description": "指定扫描的源 ID"
+                  },
+                  "fullRescan": {
+                    "type": "boolean",
+                    "default": false
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Task Started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoidResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/library/status": {
+      "get": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "获取扫描状态",
+        "description": "测试点：验证 currentSourceId 是否返回当前正在扫描的源 ID。",
+        "operationId": "getLibraryScanStatus",
+        "responses": {
+          "200": {
+            "description": "扫描状态",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScanStatusResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "PageParam": {
+        "name": "page",
+        "in": "query",
+        "schema": {
+          "type": "integer",
+          "default": 1,
+          "minimum": 1
+        }
+      },
+      "PageSizeParam": {
+        "name": "pageSize",
+        "in": "query",
+        "schema": {
+          "type": "integer",
+          "default": 20,
+          "maximum": 100
+        }
+      }
+    },
+    "securitySchemes": {
+      "BearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    },
+    "schemas": {
+      "VoidResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "default": 20000
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "nullable": true
+          }
+        }
+      },
+      "StorageSourceCreateRequest": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/LocalStorageRequest"
+          },
+          {
+            "$ref": "#/components/schemas/SmbStorageRequest"
+          },
+          {
+            "$ref": "#/components/schemas/FtpStorageRequest"
+          },
+          {
+            "$ref": "#/components/schemas/WebdavStorageRequest"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "type",
+          "mapping": {
+            "local": "#/components/schemas/LocalStorageRequest",
+            "smb": "#/components/schemas/SmbStorageRequest",
+            "ftp": "#/components/schemas/FtpStorageRequest",
+            "webdav": "#/components/schemas/WebdavStorageRequest"
+          }
+        }
+      },
+      "LocalStorageRequest": {
+        "type": "object",
+        "required": [
+          "name",
+          "type",
+          "config"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "local"
+            ]
+          },
+          "config": {
+            "type": "object",
+            "required": [
+              "path"
+            ],
+            "properties": {
+              "path": {
+                "type": "string",
+                "example": "/var/media/music"
+              }
+            }
+          }
+        }
+      },
+      "SmbStorageRequest": {
+        "type": "object",
+        "required": [
+          "name",
+          "type",
+          "config"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "smb"
+            ]
+          },
+          "config": {
+            "type": "object",
+            "required": [
+              "host",
+              "username",
+              "password",
+              "share"
+            ],
+            "properties": {
+              "host": {
+                "type": "string",
+                "example": "192.168.1.100"
+              },
+              "username": {
+                "type": "string"
+              },
+              "password": {
+                "type": "string"
+              },
+              "share": {
+                "type": "string",
+                "example": "Public"
+              },
+              "workgroup": {
+                "type": "string",
+                "default": "WORKGROUP",
+                "description": "(Optional) Legacy NetBIOS workgroup. 现代服务器通常忽略此字段，建议前端折叠或默认隐藏。"
+              },
+              "path": {
+                "type": "string",
+                "default": "/"
+              }
+            }
+          }
+        }
+      },
+      "FtpStorageRequest": {
+        "type": "object",
+        "required": [
+          "name",
+          "type",
+          "config"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "ftp"
+            ]
+          },
+          "config": {
+            "type": "object",
+            "required": [
+              "host",
+              "username",
+              "password"
+            ],
+            "properties": {
+              "host": {
+                "type": "string",
+                "example": "ftp.example.com"
+              },
+              "port": {
+                "type": "integer",
+                "default": 21
+              },
+              "username": {
+                "type": "string"
+              },
+              "password": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string",
+                "default": "/"
+              }
+            }
+          }
+        }
+      },
+      "WebdavStorageRequest": {
+        "type": "object",
+        "required": [
+          "name",
+          "type",
+          "config"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "webdav"
+            ]
+          },
+          "config": {
+            "type": "object",
+            "required": [
+              "host",
+              "username",
+              "password"
+            ],
+            "properties": {
+              "host": {
+                "type": "string",
+                "example": "webdav.myserver.com"
+              },
+              "port": {
+                "type": "integer",
+                "default": 443
+              },
+              "secure": {
+                "type": "boolean",
+                "default": true
+              },
+              "username": {
+                "type": "string"
+              },
+              "password": {
+                "type": "string"
+              },
+              "root": {
+                "type": "string",
+                "default": "/dav",
+                "description": "服务挂载点 (Alist=/dav, Nextcloud=/remote.php/webdav)"
+              },
+              "path": {
+                "type": "string",
+                "default": "/",
+                "description": "要扫描的子目录"
+              }
+            }
+          }
+        }
+      },
+      "StorageSource": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "type",
+          "status",
+          "config"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "local",
+              "smb",
+              "ftp",
+              "webdav"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "connected",
+              "offline",
+              "error"
+            ]
+          },
+          "config": {
+            "type": "object",
+            "description": "多态配置信息 (已脱敏)",
+            "additionalProperties": true
+          }
+        }
+      },
+      "StorageSourceListResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "default": 20000
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StorageSource"
+            }
+          }
+        }
+      },
+      "StorageSourceResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "default": 20000
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/StorageSource"
+          }
+        }
+      },
+      "StorageBrowseRequest": {
+        "type": "object",
+        "required": [
+          "type",
+          "config"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "smb",
+              "ftp",
+              "webdav"
+            ]
+          },
+          "targetPath": {
+            "type": "string",
+            "description": "目标路径 (相对路径)。WebDAV 模式下相对于 root。",
+            "default": "/"
+          },
+          "config": {
+            "type": "object",
+            "description": "临时配置 (含密码)。WebDAV 需填 root。",
+            "properties": {
+              "host": {
+                "type": "string"
+              },
+              "username": {
+                "type": "string"
+              },
+              "password": {
+                "type": "string"
+              },
+              "port": {
+                "type": "integer"
+              },
+              "share": {
+                "type": "string",
+                "description": "SMB 选填: 若为空，接口将列出所有可用的共享文件夹(Shares)，而非文件列表。"
+              },
+              "root": {
+                "type": "string",
+                "description": "WebDAV 服务前缀"
+              },
+              "secure": {
+                "type": "boolean"
+              },
+              "workgroup": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "StorageBrowseResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "default": 20000
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "type",
+                "path"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "dir",
+                    "file",
+                    "share"
+                  ],
+                  "description": "新增 'share' 类型，用于表示 SMB 共享根节点"
+                },
+                "path": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "SongListResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "default": 20000
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "required": [
+              "list",
+              "pagination"
+            ],
+            "properties": {
+              "list": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Song"
+                }
+              },
+              "pagination": {
+                "$ref": "#/components/schemas/PaginationData"
+              }
+            }
+          }
+        }
+      },
+      "Song": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "sourceId",
+          "sourceType"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "统一字符串 ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Song Title (Original: metadata.title)"
+          },
+          "sourceId": {
+            "type": "string",
+            "description": "来源 ID (用于关联具体设备)"
+          },
+          "sourceType": {
+            "type": "string",
+            "enum": [
+              "local",
+              "smb",
+              "ftp",
+              "webdav"
+            ],
+            "description": "来源类型 (用于前端直接展示图标，无需二次查询)"
+          },
+          "artist": {
+            "type": "string"
+          },
+          "album": {
+            "type": "string"
+          },
+          "duration": {
+            "type": "integer",
+            "description": "Duration in seconds"
+          },
+          "coverUrl": {
+            "type": "string",
+            "format": "uri"
+          },
+          "codec": {
+            "type": "string",
+            "description": "flac/mp3/aac"
+          },
+          "bitrate": {
+            "type": "integer",
+            "description": "kbps"
+          },
+          "sampleRate": {
+            "type": "integer",
+            "description": "Hz"
+          },
+          "size": {
+            "type": "integer",
+            "description": "File size in bytes (Optional)"
+          }
+        }
+      },
+      "ScanStatusResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "default": 20000
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "isScanning": {
+                "type": "boolean"
+              },
+              "currentSourceId": {
+                "type": "string",
+                "nullable": true
+              },
+              "processedCount": {
+                "type": "integer"
+              },
+              "currentFile": {
+                "type": "string"
+              },
+              "errors": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
