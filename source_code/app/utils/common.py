@@ -11,6 +11,7 @@ class BizCode:
     AUTH_FAILED = 50002
     FILE_MISSING = 50003
     SCAN_BUSY = 51001
+    RATE_LIMITED = 42900
     SERVER_ERROR = 50000
 
 def api_response(data=None, message="success", code=BizCode.SUCCESS, http_status=200):

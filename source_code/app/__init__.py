@@ -1,9 +1,21 @@
 import os
+import sys
 import traceback
 from flask import Flask
 from config import Config
-from app.extensions import db
+from app.extensions import db, migrate, limiter
 from flask_cors import CORS
+
+
+# Windows GBK 控制台无法编码 emoji/CJK 之外的非 GBK 字符。
+# 一旦 print() 抛 UnicodeEncodeError 又被业务的 except 吞掉，会变成
+# 看不见的"幽灵错误"（曾导致 /api/player/stream 返回 502）。
+# 在导入时把 stdout/stderr 切到 UTF-8 + errors='replace'，从源头杜绝。
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding='utf-8', errors='replace')
+    except (AttributeError, ValueError, OSError):
+        pass
 
 
 def create_app(config_class=Config):
@@ -27,57 +39,16 @@ def create_app(config_class=Config):
     )
 
     db.init_app(app)
+    migrate.init_app(app, db)
+    limiter.init_app(app)
 
     # 注册蓝图
     register_blueprints(app)
 
     with app.app_context():
-        # 确保所有模型都被导入
-        from app.models import user, playlist, media, storage, metadata_audit  # noqa: F401
+        from app.models import user, playlist, media, storage, metadata_audit, upload_history  # noqa: F401
 
         db.create_all()
-
-        # [Auto-Migration]
-        try:
-            from sqlalchemy import text
-            with db.engine.connect() as conn:
-                # Patch 1: MediaFile track_number / manual_cover_id / cover_source
-                res = conn.execute(text("PRAGMA table_info(media_file)")).fetchall()
-                if res:
-                    col_names = [r[1] for r in res]
-                    if 'track_number' not in col_names:
-                        conn.execute(text("ALTER TABLE media_file ADD COLUMN track_number INTEGER DEFAULT 0"))
-                        conn.commit()
-                    if 'manual_cover_id' not in col_names:
-                        conn.execute(text("ALTER TABLE media_file ADD COLUMN manual_cover_id VARCHAR(64)"))
-                        conn.commit()
-                    if 'cover_source' not in col_names:
-                        conn.execute(text("ALTER TABLE media_file ADD COLUMN cover_source VARCHAR(32) DEFAULT 'none'"))
-                        conn.commit()
-
-                # Patch 2: Playlist sort_order
-                res_pl = conn.execute(text("PRAGMA table_info(playlist)")).fetchall()
-                if res_pl:
-                    pl_cols = [r[1] for r in res_pl]
-                    if 'sort_order' not in pl_cols:
-                        conn.execute(text("ALTER TABLE playlist ADD COLUMN sort_order INTEGER DEFAULT 0"))
-                        conn.commit()
-
-                # Patch 3: Fix Unique Constraint
-                try:
-                    conn.execute(text("DROP INDEX IF EXISTS ix_media_file_file_path"))
-                except Exception:
-                    pass
-
-                try:
-                    conn.execute(
-                        text("CREATE UNIQUE INDEX IF NOT EXISTS uix_source_path ON media_file (source_id, file_path)"))
-                    conn.commit()
-                except Exception as e:
-                    pass
-
-        except Exception as e:
-            print(f">>> [DB Patch Warning] {e}")
 
         # 创建默认用户
         default_user = db.session.get(user.User, 'default-user')
@@ -86,10 +57,31 @@ def create_app(config_class=Config):
             db.session.add(default_user)
             db.session.commit()
 
+    # Storage health monitor (APScheduler)
+    if not app.config.get('TESTING'):
+        import os
+        if os.environ.get('WERKZEUG_RUN_MAIN') == 'true' or not app.debug:
+            from apscheduler.schedulers.background import BackgroundScheduler
+            from app.services.health_monitor import check_all_sources
+
+            interval = app.config.get('HEALTH_CHECK_INTERVAL_SECONDS', 300)
+            scheduler = BackgroundScheduler(daemon=True)
+            scheduler.add_job(check_all_sources, 'interval', seconds=interval, args=[app])
+            scheduler.start()
+
     @app.route('/api/health')
     def health_check():
         from app.utils.common import api_response
         return api_response(data={"status": "online"}, message="Backend is running")
+
+    # [Auth] 解析 Authorization 头并写入 g.user，匿名兜底为 default-user
+    @app.before_request
+    def _auth_load_user():
+        from flask import request
+        if request.method == 'OPTIONS':
+            return
+        from app.utils.auth import load_current_user
+        load_current_user()
 
     # [Observability + CORS Fallback] 统一补请求统计与兜底跨域头
     @app.after_request
@@ -125,6 +117,11 @@ def create_app(config_class=Config):
         record_error(request.path, request.method, 500, str(e))
         raise e
 
+    @app.errorhandler(429)
+    def _rate_limit_handler(e):
+        from app.utils.common import api_response, BizCode
+        return api_response(code=BizCode.RATE_LIMITED, message='too many requests', http_status=429)
+
     @app.route('/<path:_path>', methods=['OPTIONS'])
     def _cors_preflight(_path):
         from app.utils.common import api_response
@@ -148,7 +145,9 @@ def register_blueprints(app):
         "album": "/api/albums",
         "storage": "/api/storage",
         "openapi_docs": "/api/openapi",
-        "observability": "/api/ops"
+        "observability": "/api/ops",
+        "auth": "/api/auth",
+        "admin": "/api/admin"
     }
 
     print(">>> Registering Blueprints (Strict Mode):")

@@ -1,0 +1,1966 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "SuperSystem Music Core API",
+    "version": "3.3.5",
+    "description": "基于《前端意图驱动架构》重构的音乐中心 API。\n\n**设计原则：**\n* **严格类型 (Strict Typing)**: 每个响应体均为独立定义的强类型结构。\n* **精简传输**: 移除元数据字段，仅保留业务数据。\n\n**修改日志 (v3.3.5 - 逻辑补全)：**\n* [Fix] **Search 导航逻辑**: `SearchArtist` 和 `SearchAlbum` 补充 `id` 字段，确保前端可跳转。\n* [Feat] **Pagination 增强**: 增加 `hasNextPage` 字段，优化无限滚动体验。\n* [Feat] **枚举增强**: 用户角色 `roles` 增加明确枚举定义。\n\n**状态图例 (x-status)：**\n* 🔴 `0-failed`: 接口无法连通 (Network Error)\n* ⚪ `1-pending`: 未开发\n* 🟡 `2-experimental`: 已开发未验证\n* 🟠 `3-nonstandard`: 测试通过但数据不规范\n* 🟢 `4-stable`: 验证通过\n* ⚫ `5-deprecated`: 已废弃",
+    "contact": {
+      "name": "SuperSystem Arch Team"
+    },
+    "x-audience": "internal-frontend"
+  },
+  "servers": [
+    {
+      "url": "https://music.gameuniverse.top/api",
+      "description": "Production",
+      "x-environment": "production"
+    },
+    {
+      "url": "https://dev.music.supersystem.com/v1",
+      "description": "Mock / Dev",
+      "x-environment": "development"
+    }
+  ],
+  "security": [
+    {
+      "BearerAuth": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "Auth",
+      "description": "认证与授权",
+      "x-ui-domain": "Authentication"
+    },
+    {
+      "name": "Home",
+      "description": "首页与推荐",
+      "x-ui-domain": "HomeDashboard"
+    },
+    {
+      "name": "User",
+      "description": "用户中心",
+      "x-ui-domain": "UserCenter"
+    },
+    {
+      "name": "Library",
+      "description": "核心媒体库管理",
+      "x-ui-domain": "MediaLibrary"
+    },
+    {
+      "name": "Albums",
+      "description": "专辑管理",
+      "x-ui-domain": "MediaLibrary"
+    },
+    {
+      "name": "Playlists",
+      "description": "歌单管理",
+      "x-ui-domain": "MediaLibrary"
+    },
+    {
+      "name": "Cloud",
+      "description": "云盘源管理",
+      "x-ui-domain": "MediaLibrary"
+    },
+    {
+      "name": "Player",
+      "description": "播放控制与流媒体",
+      "x-ui-domain": "Player"
+    },
+    {
+      "name": "Lyrics",
+      "description": "歌词服务",
+      "x-ui-domain": "Player"
+    },
+    {
+      "name": "Search",
+      "description": "全局搜索",
+      "x-ui-domain": "Search"
+    }
+  ],
+  "paths": {
+    "/auth/login": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "用户登录",
+        "operationId": "loginUser",
+        "x-status": "1-pending",
+        "x-ui-intent": "SubmitLoginForm",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "登录成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/logout": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "退出登录",
+        "operationId": "logoutUser",
+        "x-status": "1-pending",
+        "responses": {
+          "200": {
+            "description": "退出成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoidResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/home/hero": {
+      "get": {
+        "tags": [
+          "Home"
+        ],
+        "summary": "获取首页 Hero Banner",
+        "operationId": "getHomeHero",
+        "x-status": "2-experimental",
+        "responses": {
+          "200": {
+            "description": "Hero Data",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomeHeroResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/home/stats": {
+      "get": {
+        "tags": [
+          "Home"
+        ],
+        "summary": "获取媒体库统计",
+        "operationId": "getLibraryStats",
+        "x-status": "2-experimental",
+        "responses": {
+          "200": {
+            "description": "Stats Data",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryStatsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/home/new": {
+      "get": {
+        "tags": [
+          "Home"
+        ],
+        "summary": "获取最新添加歌曲",
+        "operationId": "getNewArrivals",
+        "x-status": "2-experimental",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 12
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "New Songs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SongListResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/user/profile": {
+      "get": {
+        "tags": [
+          "User"
+        ],
+        "summary": "获取当前用户信息",
+        "operationId": "getUserProfile",
+        "x-status": "2-experimental",
+        "responses": {
+          "200": {
+            "description": "用户信息",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserProfileResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/user/history": {
+      "get": {
+        "tags": [
+          "User"
+        ],
+        "summary": "获取播放历史",
+        "operationId": "getPlayHistory",
+        "x-status": "2-experimental",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PageParam"
+          },
+          {
+            "$ref": "#/components/parameters/PageSizeParam"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "History List",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SongListResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/user/favorites": {
+      "get": {
+        "tags": [
+          "User"
+        ],
+        "summary": "获取收藏列表",
+        "operationId": "getFavorites",
+        "x-status": "2-experimental",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PageParam"
+          },
+          {
+            "$ref": "#/components/parameters/PageSizeParam"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Favorites List",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SongListResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/library/actions/scan": {
+      "post": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "触发全库扫描",
+        "operationId": "triggerLibraryScan",
+        "x-status": "2-experimental",
+        "responses": {
+          "200": {
+            "description": "扫描已启动",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoidResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/library/status": {
+      "get": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "获取扫描状态",
+        "operationId": "getLibraryScanStatus",
+        "x-status": "2-experimental",
+        "responses": {
+          "200": {
+            "description": "扫描状态",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScanStatusResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/library/songs": {
+      "get": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "获取所有歌曲",
+        "operationId": "getSongList",
+        "x-status": "2-experimental",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PageParam"
+          },
+          {
+            "$ref": "#/components/parameters/PageSizeParam"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "歌曲列表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SongListResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/library/songs/{id}": {
+      "get": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "获取歌曲详情",
+        "operationId": "getSongDetail",
+        "x-status": "2-experimental",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "歌曲详情",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SongDetailResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/library/covers/{id}": {
+      "get": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "获取封面图片 (Binary)",
+        "description": "直接返回图片二进制流，非 JSON。",
+        "operationId": "getCoverImage",
+        "x-status": "2-experimental",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Image Binary",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/albums/": {
+      "get": {
+        "tags": [
+          "Albums"
+        ],
+        "summary": "获取专辑列表",
+        "operationId": "getAlbumList",
+        "x-status": "2-experimental",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PageParam"
+          },
+          {
+            "$ref": "#/components/parameters/PageSizeParam"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Album List",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlbumListResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/albums/featured": {
+      "get": {
+        "tags": [
+          "Albums"
+        ],
+        "summary": "获取推荐专辑/艺人",
+        "operationId": "getFeaturedAlbums",
+        "x-status": "2-experimental",
+        "responses": {
+          "200": {
+            "description": "Featured List",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlbumListResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/albums/{id}": {
+      "get": {
+        "tags": [
+          "Albums"
+        ],
+        "summary": "获取专辑详情及曲目",
+        "operationId": "getAlbumDetail",
+        "x-status": "2-experimental",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Album Details",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlbumDetailResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/playlists/": {
+      "get": {
+        "tags": [
+          "Playlists"
+        ],
+        "summary": "获取我的歌单",
+        "operationId": "getMyPlaylists",
+        "x-status": "2-experimental",
+        "responses": {
+          "200": {
+            "description": "User Playlists",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaylistListResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Playlists"
+        ],
+        "summary": "创建歌单",
+        "operationId": "createPlaylist",
+        "x-status": "2-experimental",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Created Playlist",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaylistCreateResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/playlists/{id}": {
+      "get": {
+        "tags": [
+          "Playlists"
+        ],
+        "summary": "获取歌单详情",
+        "operationId": "getPlaylistDetail",
+        "x-status": "2-experimental",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Playlist Details",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaylistDetailResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Playlists"
+        ],
+        "summary": "修改歌单信息",
+        "operationId": "updatePlaylist",
+        "x-status": "2-experimental",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoidResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Playlists"
+        ],
+        "summary": "删除歌单",
+        "operationId": "deletePlaylist",
+        "x-status": "2-experimental",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoidResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/playlists/{id}/tracks": {
+      "post": {
+        "tags": [
+          "Playlists"
+        ],
+        "summary": "歌单添加歌曲",
+        "operationId": "addPlaylistTracks",
+        "x-status": "2-experimental",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "ids"
+                ],
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoidResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/playlists/{id}/tracks/remove": {
+      "post": {
+        "tags": [
+          "Playlists"
+        ],
+        "summary": "歌单移除歌曲 (批量)",
+        "operationId": "removePlaylistTracks",
+        "x-status": "2-experimental",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "ids"
+                ],
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoidResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/cloud-sources/": {
+      "get": {
+        "tags": [
+          "Cloud"
+        ],
+        "summary": "获取云盘源列表",
+        "operationId": "getCloudSources",
+        "x-status": "2-experimental",
+        "responses": {
+          "200": {
+            "description": "Cloud Sources",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudSourceListResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/player/stream": {
+      "get": {
+        "tags": [
+          "Player"
+        ],
+        "summary": "获取音频流",
+        "operationId": "getAudioStream",
+        "x-status": "2-experimental",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Audio Binary",
+            "content": {
+              "audio/mpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "audio/flac": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "Partial Content"
+          }
+        }
+      }
+    },
+    "/player/interactions/play": {
+      "post": {
+        "tags": [
+          "Player"
+        ],
+        "summary": "上报播放记录",
+        "operationId": "reportPlayback",
+        "x-status": "2-experimental",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "durationPlayed"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "durationPlayed": {
+                    "type": "integer",
+                    "description": "Duration played in seconds"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoidResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/player/interactions/favorite": {
+      "post": {
+        "tags": [
+          "Player"
+        ],
+        "summary": "切换收藏状态",
+        "operationId": "toggleFavorite",
+        "x-status": "2-experimental",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "id"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToggleFavoriteResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/lyrics/fetch": {
+      "get": {
+        "tags": [
+          "Lyrics"
+        ],
+        "summary": "获取歌词",
+        "operationId": "getLyrics",
+        "x-status": "2-experimental",
+        "parameters": [
+          {
+            "name": "trackId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Lyrics Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LyricsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/lyrics/search": {
+      "get": {
+        "tags": [
+          "Lyrics"
+        ],
+        "summary": "搜索歌词",
+        "operationId": "searchLyrics",
+        "x-status": "2-experimental",
+        "parameters": [
+          {
+            "name": "trackName",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "artist",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Search Results",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LyricsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/search": {
+      "get": {
+        "tags": [
+          "Search"
+        ],
+        "summary": "综合搜索",
+        "operationId": "searchGlobal",
+        "x-status": "2-experimental",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Search Results",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResultsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/search/suggest": {
+      "get": {
+        "tags": [
+          "Search"
+        ],
+        "summary": "实时搜索联想",
+        "operationId": "getSearchSuggestions",
+        "x-status": "2-experimental",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "联想词列表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchSuggestionsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/search/hot": {
+      "get": {
+        "tags": [
+          "Search"
+        ],
+        "summary": "热门搜索关键字",
+        "operationId": "getHotKeywords",
+        "x-status": "2-experimental",
+        "responses": {
+          "200": {
+            "description": "Hot Keywords",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchHotKeywordsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "PageParam": {
+        "name": "page",
+        "in": "query",
+        "schema": {
+          "type": "integer",
+          "default": 1,
+          "minimum": 1
+        }
+      },
+      "PageSizeParam": {
+        "name": "pageSize",
+        "in": "query",
+        "schema": {
+          "type": "integer",
+          "default": 20,
+          "maximum": 100
+        }
+      }
+    },
+    "securitySchemes": {
+      "BearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    },
+    "schemas": {
+      "PaginationData": {
+        "type": "object",
+        "required": [
+          "page",
+          "pageSize",
+          "total"
+        ],
+        "properties": {
+          "page": {
+            "type": "integer"
+          },
+          "pageSize": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
+          },
+          "totalPages": {
+            "type": "integer"
+          },
+          "hasNextPage": {
+            "type": "boolean",
+            "description": "是否还有下一页"
+          }
+        }
+      },
+      "Song": {
+        "type": "object",
+        "required": [
+          "id",
+          "title"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "统一字符串 ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Song Title (Original: metadata.title)"
+          },
+          "artist": {
+            "type": "string"
+          },
+          "album": {
+            "type": "string"
+          },
+          "duration": {
+            "type": "integer",
+            "description": "Duration in seconds"
+          },
+          "coverUrl": {
+            "type": "string",
+            "format": "uri"
+          },
+          "codec": {
+            "type": "string",
+            "description": "flac/mp3/aac"
+          },
+          "bitrate": {
+            "type": "integer",
+            "description": "kbps"
+          },
+          "sampleRate": {
+            "type": "integer",
+            "description": "Hz"
+          },
+          "size": {
+            "type": "integer",
+            "description": "File size in bytes (Optional)"
+          }
+        }
+      },
+      "AlbumInfo": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "artist": {
+            "type": "string"
+          },
+          "coverUrl": {
+            "type": "string"
+          },
+          "songCount": {
+            "type": "integer"
+          },
+          "description": {
+            "type": "string"
+          }
+        }
+      },
+      "PlaylistInfo": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "trackCount": {
+            "type": "integer"
+          },
+          "coverUrl": {
+            "type": "string"
+          }
+        }
+      },
+      "CloudSource": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      },
+      "HotKeyword": {
+        "type": "object",
+        "required": [
+          "rank",
+          "keyword",
+          "trend"
+        ],
+        "properties": {
+          "rank": {
+            "type": "integer",
+            "description": "当前排名 (1-based)"
+          },
+          "keyword": {
+            "type": "string",
+            "description": "搜索关键词"
+          },
+          "score": {
+            "type": "string",
+            "description": "热度值/搜索量 (带单位, 如 2.1M)"
+          },
+          "trend": {
+            "type": "string",
+            "enum": [
+              "up",
+              "down",
+              "stable"
+            ],
+            "description": "趋势方向: up(上升), down(下降), stable(持平)"
+          },
+          "badge": {
+            "type": "string",
+            "enum": [
+              "hot",
+              "new"
+            ],
+            "description": "特殊标记: hot(爆), new(新)",
+            "nullable": true
+          }
+        }
+      },
+      "SearchArtist": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "songCount": {
+            "type": "integer"
+          }
+        }
+      },
+      "SearchAlbum": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "artist": {
+            "type": "string"
+          },
+          "songCount": {
+            "type": "integer"
+          }
+        }
+      },
+      "LoginRequest": {
+        "type": "object",
+        "required": [
+          "username",
+          "password"
+        ],
+        "properties": {
+          "username": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          }
+        }
+      },
+      "LoginResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "default": 20000
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "required": [
+              "token"
+            ],
+            "properties": {
+              "token": {
+                "type": "string"
+              },
+              "expiresIn": {
+                "type": "integer",
+                "description": "Token expiration time in seconds"
+              }
+            }
+          }
+        }
+      },
+      "VoidResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "default": 20000
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        }
+      },
+      "UserProfileResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "default": 20000
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "nickname": {
+                "type": "string"
+              },
+              "avatarUrl": {
+                "type": "string"
+              },
+              "vipLevel": {
+                "type": "integer",
+                "description": "VIP 等级"
+              },
+              "roles": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "user",
+                    "admin",
+                    "vip",
+                    "guest"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "SongListResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "default": 20000
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "required": [
+              "list",
+              "pagination"
+            ],
+            "properties": {
+              "list": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Song"
+                }
+              },
+              "pagination": {
+                "$ref": "#/components/schemas/PaginationData"
+              }
+            }
+          }
+        }
+      },
+      "SongDetailResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "default": 20000
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/Song"
+          }
+        }
+      },
+      "ScanStatusResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "default": 20000
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "isScanning": {
+                "type": "boolean"
+              },
+              "processedCount": {
+                "type": "integer"
+              },
+              "currentFile": {
+                "type": "string"
+              },
+              "errors": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "AlbumListResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "default": 20000
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "required": [
+              "list"
+            ],
+            "properties": {
+              "list": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/AlbumInfo"
+                }
+              },
+              "pagination": {
+                "$ref": "#/components/schemas/PaginationData"
+              }
+            }
+          }
+        }
+      },
+      "AlbumDetailResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "default": 20000
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "info": {
+                "$ref": "#/components/schemas/AlbumInfo"
+              },
+              "tracks": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Song"
+                }
+              }
+            }
+          }
+        }
+      },
+      "PlaylistListResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "default": 20000
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlaylistInfo"
+            }
+          }
+        }
+      },
+      "PlaylistCreateResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "default": 20000
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "PlaylistDetailResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "default": 20000
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "info": {
+                "$ref": "#/components/schemas/PlaylistInfo"
+              },
+              "tracks": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Song"
+                }
+              }
+            }
+          }
+        }
+      },
+      "CloudSourceListResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "default": 20000
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CloudSource"
+            }
+          }
+        }
+      },
+      "ToggleFavoriteResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "default": 20000
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "isFavorite": {
+                "type": "boolean"
+              },
+              "updatedAt": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          }
+        }
+      },
+      "HomeHeroResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "default": 20000
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "trackId": {
+                "type": "string"
+              },
+              "artistName": {
+                "type": "string"
+              },
+              "albumTitle": {
+                "type": "string"
+              },
+              "images": {
+                "type": "object",
+                "properties": {
+                  "coverArt": {
+                    "type": "string"
+                  },
+                  "fanartBg": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "LibraryStatsResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "default": 20000
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "libraryCount": {
+                "type": "integer"
+              },
+              "storageHealth": {
+                "type": "integer"
+              },
+              "formats": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      },
+      "LyricsResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "default": 20000
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "found",
+                  "not_found"
+                ]
+              },
+              "lrcContent": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              },
+              "trackId": {
+                "type": "string"
+              },
+              "trackName": {
+                "type": "string"
+              },
+              "artist": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "SearchSuggestionsResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "default": 20000
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "keywords": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "SearchHotKeywordsResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "default": 20000
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HotKeyword"
+            }
+          }
+        }
+      },
+      "SearchResultsResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "default": 20000
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "songs": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Song"
+                }
+              },
+              "artists": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/SearchArtist"
+                }
+              },
+              "albums": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/SearchAlbum"
+                }
+              },
+              "playlists": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PlaylistInfo"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

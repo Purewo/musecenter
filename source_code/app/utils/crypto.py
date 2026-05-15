@@ -10,13 +10,13 @@ from itsdangerous import URLSafeTimedSerializer, SignatureExpired, BadSignature
 # 更好的做法是使用 cryptography 的 Fernet
 
 def _get_cipher_suite():
-    secret_key = current_app.config.get('SECRET_KEY')
+    secret_key = (
+        current_app.config.get('STORAGE_ENCRYPT_KEY')
+        or current_app.config.get('SECRET_KEY')
+    )
     if not secret_key:
-        raise ValueError("SECRET_KEY is missing in app config")
-    
-    # Fernet 需要 32 字节的 url-safe base64 key
-    # 这里做一个简单的转换，保证 key 格式合法
-    # 真实场景请使用 KDF (Key Derivation Function)
+        raise ValueError("STORAGE_ENCRYPT_KEY / SECRET_KEY is missing in app config")
+
     key = base64.urlsafe_b64encode(secret_key.ljust(32)[:32].encode())
     return Fernet(key)
 

@@ -83,7 +83,7 @@ def stream_file(track_id, range_header=None, mode='redirect'):
             
             elif redirect_url:
                 # [Redirect Mode] Default behavior: Send 302 to client
-                print(f">>> [Player] 🚀 302 HIT! Redirecting Client to: {redirect_url}")
+                print(f">>> [Player] 302 HIT! Redirecting Client to: {redirect_url}")
                 return redirect(redirect_url)
             else:
                 print(f">>> [Player] 302 received but no Location header found.")

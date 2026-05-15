@@ -3,6 +3,7 @@ import uuid
 import os
 import requests
 from flask import Blueprint, request, Response, stream_with_context, redirect
+from app.utils.auth import require_role
 from app.utils.common import api_response, api_error, BizCode
 from app.utils.crypto import generate_preview_token, verify_preview_token
 from app.extensions import db
@@ -42,6 +43,7 @@ def get_sources():
 
 # URL: /api/storage/sources
 @bp.route('/sources', methods=['POST'], strict_slashes=False)
+@require_role('admin')
 def add_source():
     """添加存储源"""
     data = request.get_json() or {}
@@ -86,6 +88,7 @@ def add_source():
 
 # URL: /api/storage/sources/<id>
 @bp.route('/sources/<source_id>', methods=['DELETE'])
+@require_role('admin')
 def delete_source(source_id):
     """删除存储源"""
     cleanup = request.args.get('cleanupData', 'true').lower() == 'true'
@@ -105,6 +108,7 @@ def delete_source(source_id):
 
 # URL: /api/storage/sources/test
 @bp.route('/sources/test', methods=['POST'])
+@require_role('admin')
 def test_connection():
     """测试连通性 (不保存)"""
     data = request.get_json() or {}
@@ -145,6 +149,7 @@ def test_connection():
 
 # URL: /api/storage/browse
 @bp.route('/browse', methods=['POST'], strict_slashes=False)
+@require_role('admin')
 def browse_storage():
     """
     [v3.4.3] 无状态远程目录浏览 (File Picker)
@@ -203,6 +208,7 @@ def browse_storage():
 # =========================================================================
 
 @bp.route('/preview/sign', methods=['POST'])
+@require_role('admin')
 def sign_preview_url():
     """
     生成预览 Token

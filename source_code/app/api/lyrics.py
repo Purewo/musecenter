@@ -1,6 +1,7 @@
 
 from flask import Blueprint, request
 from app.utils.common import api_response, api_error
+from app.utils.cache import read_lyrics_file
 from app.extensions import db
 from app.models.media import MediaFile
 import syncedlyrics
@@ -44,6 +45,19 @@ def fetch_lyrics():
     media = db.session.get(MediaFile, track_id)
     if not media:
         return api_error(message="Track not found", http_status=404)
+
+    # Local-first: check for manually uploaded lyrics
+    if media.manual_lyrics_id:
+        content = read_lyrics_file(media.manual_lyrics_id)
+        if content:
+            return api_response(data={
+                "status": "found",
+                "trackId": str(media.id),
+                "trackName": media.title,
+                "artist": media.artist,
+                "lrcContent": content,
+                "source": "Manual"
+            })
 
     try:
         search_term_strict = f"{media.title} {media.artist}"

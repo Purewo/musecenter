@@ -1,0 +1,4424 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "SuperSystem Music Core API",
+    "version": "3.8.0",
+    "description": "基于《前端意图驱动架构》重构的音乐中心 API (v3.7.0 Auth & Test Foundation)。\n\n**修改日志 (v3.8.0):**\n* [Feat] **歌曲上传**: 新增 `POST /library/songs/upload` 音频文件上传接口 (admin-only, multipart, 支持 Local/WebDAV)。\n* [Feat] **歌词管理**: 新增 `POST/DELETE /library/songs/{id}/lyrics` 手动歌词上传/删除；`/lyrics/fetch` 本地优先。\n* [Feat] **用户管理**: 新增 `/admin/users` 列表、`/admin/users/{id}/role` 提权降权、`/admin/users/{id}/status` 禁用启用。\n* [Feat] **改密码**: 新增 `POST /auth/change-password`。\n* [Infra] **请求限流**: login 5/min, register 3/min, 超限返回 429。\n* [Infra] **存储源健康检测**: 定时心跳探测，GET /storage/sources 返回 lastCheckAt/lastError。\n* [Infra] Alembic 迁移取代 PRAGMA auto-migration; Scanner 线程安全; 密钥拆分。\n\n**修改日志 (v3.7.0):**\n* [Feat] **JWT 鉴权落地**: `/auth/login`、`/auth/logout` 状态由 `1-pending` 转为 `2-implemented`；新增 `/auth/register`、`/auth/me`。\n* [Feat] **Authorization 头**: `Authorization: Bearer <jwt>`，HS256，access token 默认 24h，无 refresh token。\n* [Governance] **匿名兜底保留**: 公开只读接口（home/library 查询、搜索、播放流）匿名可达，写操作与管理操作需 token。废弃 `X-Role`/`X-Actor` 自定义请求头。\n* [Governance] **角色模型**: `user`(默认) / `admin`。元数据基本字段普通用户可编辑、year/trackNumber 仅 admin；scan/storage 写操作仅 admin。\n* [Schema] User 表新增 `username`、`password_hash`、`role`、`created_at`，启动时通过 ALTER TABLE 自动迁移。\n* [Test] 测试基线切换至 pytest + 内存 SQLite + StaticPool；新增 `tests/test_auth.py` 与端点权限矩阵 `tests/test_require_auth.py`。\n\n**状态图例 (x-status)：**\n* 🟢 `4-stable`: 生产可用\n* 🟡 `2-implemented`: 已实装但仍可能调整\n* 🟡 `2-experimental`: 新增特性\n* ⚪ `1-pending`: 待开发\n\n**修改日志 (v3.6.9):**\n* [Feat] 新增单曲手动封面上传/删除接口。\n* [Governance] 媒体项新增 `coverSource` 返回字段，明确封面来源优先级。\n* [Refactor] 封面缓存目录调整为按来源/实体分层（manual / embedded / folder / remote）。\n\n**修改日志 (v3.6.8):**\n* [Governance] 元数据编辑新增字段级输入校验。\n* [Governance] 元数据编辑新增最小权限分级。",
+    "contact": {
+      "name": "SuperSystem Arch Team"
+    },
+    "x-audience": "internal-frontend"
+  },
+  "servers": [
+    {
+      "url": "https://music.gameuniverse.top/api",
+      "description": "Production",
+      "x-environment": "production"
+    },
+    {
+      "url": "https://dev.music.supersystem.com/v1",
+      "description": "Mock / Dev",
+      "x-environment": "development"
+    }
+  ],
+  "security": [
+    {
+      "BearerAuth": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "Storage",
+      "description": "存储源管理 (Local/SMB/FTP/WebDAV)",
+      "x-ui-domain": "SystemSettings"
+    },
+    {
+      "name": "Library",
+      "description": "核心媒体库与扫描",
+      "x-ui-domain": "MediaLibrary"
+    },
+    {
+      "name": "Playlists",
+      "description": "歌单管理",
+      "x-ui-domain": "MediaLibrary"
+    },
+    {
+      "name": "Player",
+      "description": "播放控制与流媒体",
+      "x-ui-domain": "Player"
+    },
+    {
+      "name": "Auth",
+      "description": "认证与授权",
+      "x-ui-domain": "Authentication"
+    },
+    {
+      "name": "Home",
+      "description": "首页与推荐",
+      "x-ui-domain": "HomeDashboard"
+    },
+    {
+      "name": "User",
+      "description": "用户中心",
+      "x-ui-domain": "UserCenter"
+    },
+    {
+      "name": "Albums",
+      "description": "专辑管理",
+      "x-ui-domain": "MediaLibrary"
+    },
+    {
+      "name": "Lyrics",
+      "description": "歌词服务",
+      "x-ui-domain": "Player"
+    },
+    {
+      "name": "Search",
+      "description": "全局搜索",
+      "x-ui-domain": "Search"
+    },
+    {
+      "name": "Admin",
+      "description": "用户管理 (admin-only)",
+      "x-ui-domain": "SystemSettings"
+    }
+  ],
+  "paths": {
+    "/player/stream": {
+      "get": {
+        "tags": [
+          "Player"
+        ],
+        "summary": "获取音频流",
+        "description": "核心播放接口。支持直链跳转(302)与后端代理(200)两种模式。",
+        "operationId": "getAudioStream",
+        "x-status": "4-stable",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "歌曲 ID"
+          },
+          {
+            "name": "mode",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "redirect",
+                "proxy"
+              ],
+              "default": "redirect"
+            },
+            "description": "流传输模式。\n* `redirect`: 尝试返回 302 跳转到云存储直链 (性能最优，流量不走后端)。\n* `proxy`: 强制后端下载并转发流量 (解决 CORS 跨域、内网穿透或转码需求)。"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Audio Binary (Proxy Mode)",
+            "content": {
+              "audio/mpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "audio/flac": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "Partial Content (Range Request)"
+          },
+          "302": {
+            "description": "Direct Link Redirect (Redirect Mode)",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string",
+                  "format": "uri"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/storage/preview/stream": {
+      "get": {
+        "tags": [
+          "Storage"
+        ],
+        "summary": "流式预览远程文件",
+        "description": "使用 Token 预览文件。支持通过 mode 参数强制代理。",
+        "operationId": "previewStream",
+        "x-status": "2-experimental",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "mode",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "redirect",
+                "proxy"
+              ],
+              "default": "redirect"
+            },
+            "description": "同 player 接口，控制是否强制走代理流量。"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Binary Stream (Proxy Mode)",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "302": {
+            "description": "Direct Link Redirect",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string",
+                  "format": "uri"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/playlists/actions/reorder": {
+      "post": {
+        "summary": "批量重排歌单 (Atomic)",
+        "tags": [
+          "Playlists"
+        ],
+        "operationId": "reorderPlaylists",
+        "x-status": "4-stable",
+        "x-ui-intent": "DragAndDropSort",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "ids"
+                ],
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Ordered List of Playlist IDs"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoidResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/storage/sources": {
+      "get": {
+        "summary": "获取源列表",
+        "tags": [
+          "Storage"
+        ],
+        "operationId": "getStorageSources",
+        "x-status": "4-stable",
+        "responses": {
+          "200": {
+            "description": "List",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageSourceListResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "添加源",
+        "tags": [
+          "Storage"
+        ],
+        "operationId": "addStorageSource",
+        "x-status": "4-stable",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StorageSourceCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageSourceResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/library/actions/scan": {
+      "post": {
+        "summary": "触发扫描",
+        "tags": [
+          "Library"
+        ],
+        "operationId": "triggerLibraryScan",
+        "x-status": "4-stable",
+        "description": "支持三种模式：\n1) 全量扫描：不带任何参数（不推荐，会遍历所有已连接源）；\n2) 限量扫描：传 limit，处理 N 首后立即停止（用于试扫验证 / 调参）；\n3) 单文件刮削：传 targetSourceId + filePath，仅扫描指定的一个文件。",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "targetSourceId": {
+                    "type": "string",
+                    "description": "指定扫描的源 ID。若为空，则扫描所有 status=connected 的源。"
+                  },
+                  "fullRescan": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "是否强制全量重扫（忽略最后修改时间）"
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "处理 N 首歌后立即停止扫描，避免一次性把所有文件刮一遍。"
+                  },
+                  "filePath": {
+                    "type": "string",
+                    "description": "仅刮削单个文件的绝对路径。必须同时指定 targetSourceId。"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Scanner started，data 中回显本次扫描参数。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": { "type": "integer", "example": 20000 },
+                    "message": { "type": "string", "example": "Scanner started" },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "targetSourceId": { "type": "string", "nullable": true },
+                        "limit": { "type": "integer", "nullable": true },
+                        "filePath": { "type": "string", "nullable": true }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "filePath 未配 targetSourceId，或扫描已在进行中"
+          }
+        }
+      }
+    },
+    "/library/actions/scan/stop": {
+      "post": {
+        "summary": "停止当前扫描",
+        "tags": [
+          "Library"
+        ],
+        "operationId": "stopLibraryScan",
+        "x-status": "4-stable",
+        "description": "向运行中的 scanner 发送停止信号。worker 会在下一轮检查（traverse 进入下一文件 / 下一目录）时主动退出。注意：因为底层 PROPFIND/读取 是阻塞的，最坏情况下需要等待当前 IO 超时（~60s）后才会真正结束。",
+        "responses": {
+          "200": {
+            "description": "Stop requested",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/VoidResponse" }
+              }
+            }
+          },
+          "400": {
+            "description": "当前没有扫描在运行"
+          }
+        }
+      }
+    },
+    "/library/songs": {
+      "get": {
+        "summary": "获取歌曲",
+        "tags": [
+          "Library"
+        ],
+        "operationId": "getSongList",
+        "x-status": "4-stable",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PageParam"
+          },
+          {
+            "$ref": "#/components/parameters/PageSizeParam"
+          },
+          {
+            "name": "sourceId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by Source ID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "List",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SongListResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/storage/browse": {
+      "post": {
+        "summary": "远程目录浏览",
+        "tags": [
+          "Storage"
+        ],
+        "operationId": "browseStoragePath",
+        "x-status": "4-stable",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StorageBrowseRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Dir List",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageBrowseResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/storage/preview/sign": {
+      "post": {
+        "summary": "生成预览 Token",
+        "tags": [
+          "Storage"
+        ],
+        "operationId": "signPreviewUrl",
+        "x-status": "2-experimental",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StorageBrowseRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewTokenResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/register": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "operationId": "registerUser",
+        "summary": "注册新用户",
+        "description": "创建一个新的本地账户。用户名最小长度 3、最大 64；密码最小长度 6、最大 128。成功时同步签发 access token，可直接进入登录态。",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数错误（用户名/密码格式不合法）"
+          },
+          "409": {
+            "description": "用户名已存在"
+          }
+        },
+        "x-status": "2-implemented"
+      }
+    },
+    "/auth/login": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "operationId": "loginUser",
+        "summary": "用户登录",
+        "description": "凭用户名/密码换取 access token。响应含 token + 用户信息。\n\n**错误口径：** 凭据错误返回 HTTP 401 + `code=50002`；参数缺失返回 400 + `code=40001`。",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数缺失"
+          },
+          "401": {
+            "description": "凭据错误"
+          }
+        },
+        "x-status": "2-implemented"
+      }
+    },
+    "/auth/logout": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "operationId": "logoutUser",
+        "summary": "登出（无状态）",
+        "description": "JWT 是无状态令牌，登出由客户端丢弃 token 完成。本接口仅作语义占位，永远返回 200。",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoidResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-status": "2-implemented"
+      }
+    },
+    "/auth/me": {
+      "get": {
+        "tags": [
+          "Auth"
+        ],
+        "operationId": "getCurrentUser",
+        "summary": "查询当前用户",
+        "description": "返回 token 所代表的用户信息。匿名/失效 token 返回 HTTP 401 + `code=41001`。",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未携带或 token 失效"
+          }
+        },
+        "x-status": "2-implemented"
+      }
+    },
+    "/home/hero": {
+      "get": {
+        "tags": [
+          "Home"
+        ],
+        "operationId": "getHomeHero",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomeHeroResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/home/stats": {
+      "get": {
+        "tags": [
+          "Home"
+        ],
+        "operationId": "getLibraryStats",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryStatsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/home/new": {
+      "get": {
+        "tags": [
+          "Home"
+        ],
+        "operationId": "getNewArrivals",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 12
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SongListResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/user/profile": {
+      "get": {
+        "tags": [
+          "User"
+        ],
+        "operationId": "getUserProfile",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserProfileResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/user/history": {
+      "get": {
+        "tags": [
+          "User"
+        ],
+        "operationId": "getPlayHistory",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PageParam"
+          },
+          {
+            "$ref": "#/components/parameters/PageSizeParam"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SongListResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/user/favorites": {
+      "get": {
+        "tags": [
+          "User"
+        ],
+        "operationId": "getFavorites",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PageParam"
+          },
+          {
+            "$ref": "#/components/parameters/PageSizeParam"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SongListResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/user/favorites/add": {
+      "post": {
+        "tags": [
+          "User"
+        ],
+        "operationId": "addFavorite",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "id"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Added",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToggleFavoriteResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/storage/sources/{id}": {
+      "delete": {
+        "tags": [
+          "Storage"
+        ],
+        "operationId": "deleteStorageSource",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cleanupData",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": true
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoidResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/storage/sources/test": {
+      "post": {
+        "tags": [
+          "Storage"
+        ],
+        "operationId": "testStorageConnection",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StorageSourceCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "success": {
+                          "type": "boolean"
+                        },
+                        "latencyMs": {
+                          "type": "integer"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/library/status": {
+      "get": {
+        "tags": [
+          "Library"
+        ],
+        "operationId": "getLibraryScanStatus",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScanStatusResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/library/songs/{id}": {
+      "get": {
+        "tags": [
+          "Library"
+        ],
+        "operationId": "getSongDetail",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SongDetailResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/library/covers/{id}": {
+      "get": {
+        "tags": [
+          "Library"
+        ],
+        "operationId": "getCoverImage",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/albums/": {
+      "get": {
+        "tags": [
+          "Albums"
+        ],
+        "operationId": "getAlbumList",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PageParam"
+          },
+          {
+            "$ref": "#/components/parameters/PageSizeParam"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlbumListResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/albums/featured": {
+      "get": {
+        "tags": [
+          "Albums"
+        ],
+        "operationId": "getFeaturedAlbums",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlbumListResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/albums/{id}": {
+      "get": {
+        "tags": [
+          "Albums"
+        ],
+        "operationId": "getAlbumDetail",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlbumDetailResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/playlists/": {
+      "get": {
+        "tags": [
+          "Playlists"
+        ],
+        "operationId": "getMyPlaylists",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaylistListResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Playlists"
+        ],
+        "operationId": "createPlaylist",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaylistCreateResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/playlists/{id}": {
+      "get": {
+        "tags": [
+          "Playlists"
+        ],
+        "operationId": "getPlaylistDetail",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaylistDetailResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Playlists"
+        ],
+        "operationId": "updatePlaylist",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoidResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Playlists"
+        ],
+        "operationId": "deletePlaylist",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoidResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/playlists/{id}/tracks": {
+      "post": {
+        "tags": [
+          "Playlists"
+        ],
+        "operationId": "addPlaylistTracks",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "ids"
+                ],
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoidResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/playlists/{id}/tracks/remove": {
+      "post": {
+        "tags": [
+          "Playlists"
+        ],
+        "operationId": "removePlaylistTracks",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "ids"
+                ],
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoidResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/player/interactions/play": {
+      "post": {
+        "tags": [
+          "Player"
+        ],
+        "operationId": "reportPlayback",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "durationPlayed"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "durationPlayed": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoidResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/player/interactions/favorite": {
+      "post": {
+        "tags": [
+          "Player"
+        ],
+        "operationId": "toggleFavorite",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "id"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToggleFavoriteResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/lyrics/fetch": {
+      "get": {
+        "tags": [
+          "Lyrics"
+        ],
+        "operationId": "getLyrics",
+        "parameters": [
+          {
+            "name": "trackId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LyricsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/lyrics/search": {
+      "get": {
+        "tags": [
+          "Lyrics"
+        ],
+        "operationId": "searchLyrics",
+        "parameters": [
+          {
+            "name": "trackName",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "artist",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LyricsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/search": {
+      "get": {
+        "tags": [
+          "Search"
+        ],
+        "operationId": "searchGlobal",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResultsResponse"
+                }
+              }
+            }
+          }
+        },
+        "description": "兼容说明：后端当前对 `/search` 与 `/search/` 均可处理（strict_slashes=False）。"
+      }
+    },
+    "/search/suggest": {
+      "get": {
+        "tags": [
+          "Search"
+        ],
+        "operationId": "getSearchSuggestions",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchSuggestionsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/search/hot": {
+      "get": {
+        "tags": [
+          "Search"
+        ],
+        "operationId": "getHotKeywords",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchHotKeywordsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/openapi/versions": {
+      "get": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "获取可用 OpenAPI 版本列表",
+        "operationId": "listOpenapiVersions",
+        "x-status": "4-stable",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/openapi/json/latest": {
+      "get": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "获取最新 OpenAPI JSON",
+        "operationId": "getLatestOpenapiJson",
+        "x-status": "4-stable",
+        "responses": {
+          "200": {
+            "description": "JSON"
+          }
+        }
+      }
+    },
+    "/openapi/json/{versionId}": {
+      "get": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "按版本获取 OpenAPI JSON",
+        "operationId": "getOpenapiJsonByVersion",
+        "x-status": "4-stable",
+        "parameters": [
+          {
+            "name": "versionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "如 v3.6.0"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/openapi/doc/latest": {
+      "get": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "获取最新前端接入文档",
+        "operationId": "getLatestFrontendGuide",
+        "x-status": "4-stable",
+        "responses": {
+          "200": {
+            "description": "Markdown"
+          }
+        }
+      }
+    },
+    "/openapi/doc/{versionId}": {
+      "get": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "按版本获取前端接入文档",
+        "operationId": "getFrontendGuideByVersion",
+        "x-status": "4-stable",
+        "parameters": [
+          {
+            "name": "versionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "如 v3.6.0"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Markdown"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/openapi/project/latest": {
+      "get": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "获取最新项目总览文档",
+        "operationId": "getLatestProjectBrief",
+        "x-status": "4-stable",
+        "responses": {
+          "200": {
+            "description": "Markdown"
+          }
+        }
+      }
+    },
+    "/openapi/project/{versionId}": {
+      "get": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "按版本获取项目总览文档",
+        "operationId": "getProjectBriefByVersion",
+        "x-status": "4-stable",
+        "parameters": [
+          {
+            "name": "versionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "如 v3.6.2"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Markdown"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/ops/health/summary": {
+      "get": {
+        "tags": [
+          "Home"
+        ],
+        "summary": "服务健康与运行摘要",
+        "operationId": "getOpsHealthSummary",
+        "x-status": "4-stable",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/ops/library/summary": {
+      "get": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "媒体库质量摘要",
+        "operationId": "getOpsLibrarySummary",
+        "x-status": "4-stable",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/ops/storage/summary": {
+      "get": {
+        "tags": [
+          "Storage"
+        ],
+        "summary": "存储源状态矩阵摘要",
+        "operationId": "getOpsStorageSummary",
+        "x-status": "4-stable",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/ops/errors/recent": {
+      "get": {
+        "tags": [
+          "Home"
+        ],
+        "summary": "最近错误事件列表",
+        "operationId": "getOpsRecentErrors",
+        "x-status": "4-stable",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/library/songs/{id}/metadata": {
+      "patch": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "更新单曲元数据（db_only）",
+        "operationId": "updateSongMetadata",
+        "x-status": "4-stable",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "操作人标识；缺省为 default-user。"
+          },
+          {
+            "name": "X-Role",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "user",
+                "admin",
+                "maintainer"
+              ]
+            },
+            "description": "字段权限级别；admin/maintainer 可编辑 year 与 trackNumber。"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SongMetadataUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request：字段类型/范围/未知字段校验失败"
+          },
+          "403": {
+            "description": "Forbidden：尝试编辑当前角色无权限字段"
+          }
+        }
+      }
+    },
+    "/library/songs/metadata/batch": {
+      "post": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "批量更新元数据（db_only）",
+        "operationId": "batchUpdateSongMetadata",
+        "x-status": "4-stable",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SongMetadataBatchUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request：字段类型/范围/未知字段校验失败"
+          },
+          "403": {
+            "description": "Forbidden：尝试编辑当前角色无权限字段"
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "操作人标识；缺省为 default-user。"
+          },
+          {
+            "name": "X-Role",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "user",
+                "admin",
+                "maintainer"
+              ]
+            },
+            "description": "字段权限级别；admin/maintainer 可编辑 year 与 trackNumber。"
+          }
+        ]
+      }
+    },
+    "/library/songs/{id}/metadata/audits": {
+      "get": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "查询单曲元数据编辑审计记录",
+        "operationId": "getSongMetadataAudits",
+        "x-status": "4-stable",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 20,
+              "maximum": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/library/songs/{id}/metadata/rollback/{auditId}": {
+      "post": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "按审计记录回滚单曲元数据（db_only）",
+        "operationId": "rollbackSongMetadata",
+        "x-status": "4-stable",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "auditId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/library/songs/{id}/cover": {
+      "post": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "上传/替换单曲手动封面",
+        "operationId": "uploadSongCover",
+        "x-status": "4-stable",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "cover"
+                ],
+                "properties": {
+                  "cover": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "jpg/png 图片文件"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request：缺少文件或文件类型非法"
+          },
+          "404": {
+            "description": "Song not found"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "删除单曲手动封面并回退到自动来源",
+        "operationId": "deleteSongCover",
+        "x-status": "4-stable",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "404": {
+            "description": "Song not found"
+          }
+        }
+      }
+    },
+    "/library/songs/upload": {
+      "post": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "上传音频文件（单个或批量）",
+        "description": "Admin 上传音频文件到指定存储源，自动解析元数据并入库。支持 .mp3/.flac/.m4a/.wav，无硬性大小限制（前端建议 >300MB 时弹窗确认）。\n\n**单文件**：使用 `file` 字段，返回结构与老版本兼容（顶层即 song 信息）。\n\n**批量**：使用 `files` 字段（多文件），返回 `{total, successCount, failedCount, ok[], failed[]}`。批量模式下即使部分失败整体仍返回 200，每个文件的成败由 ok/failed 列表区分。前置校验（sourceId 缺失、source 不存在/不可写）会让整批失败并对每个文件单独落一条历史记录。",
+        "operationId": "uploadSong",
+        "x-status": "2-implemented",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "sourceId"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "单文件上传字段（向后兼容）。与 files 二选一。"
+                  },
+                  "files": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "binary"
+                    },
+                    "description": "批量上传字段。提供 files 时进入批量模式，返回 ok/failed 列表。"
+                  },
+                  "sourceId": {
+                    "type": "string",
+                    "description": "目标存储源 ID"
+                  },
+                  "path": {
+                    "type": "string",
+                    "default": "/",
+                    "description": "目标目录路径"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "上传成功（单文件返回 UploadSongResponse；批量返回 UploadSongBatchResponse）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    { "$ref": "#/components/schemas/UploadSongResponse" },
+                    { "$ref": "#/components/schemas/UploadSongBatchResponse" }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数错误 / 格式不支持 / 整批前置校验失败"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "非管理员"
+          }
+        }
+      }
+    },
+    "/library/upload-config": {
+      "get": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "获取上传配置",
+        "description": "返回上传限制参数，前端据此决定是否弹出大文件确认弹窗。匿名可访问。",
+        "operationId": "getUploadConfig",
+        "x-status": "2-implemented",
+        "responses": {
+          "200": {
+            "description": "上传配置",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "example": 20000
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "allowedExtensions": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "example": [".flac", ".m4a", ".mp3", ".wav"]
+                        },
+                        "softLimitMB": {
+                          "type": "integer",
+                          "description": "超过此大小(MB)前端应弹窗确认",
+                          "example": 300
+                        },
+                        "hardLimit": {
+                          "type": "integer",
+                          "nullable": true,
+                          "description": "后端硬限制(bytes)，null表示无限制",
+                          "example": null
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/library/uploads": {
+      "get": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "上传历史列表",
+        "description": "Admin 查看用户上传歌曲文件 / 歌词文件的历史记录（成功 + 失败均记录）。支持按 kind/status 过滤、分页。",
+        "operationId": "listUploadHistory",
+        "x-status": "2-implemented",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["song", "lyrics"]
+            },
+            "description": "事件类型过滤"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["success", "failed"]
+            },
+            "description": "结果状态过滤"
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 1,
+              "minimum": 1
+            }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 20,
+              "minimum": 1,
+              "maximum": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "历史列表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "example": 20000
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "total": {
+                          "type": "integer"
+                        },
+                        "page": {
+                          "type": "integer"
+                        },
+                        "pageSize": {
+                          "type": "integer"
+                        },
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/UploadHistoryItem"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "非管理员"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "清空上传历史",
+        "description": "Admin 清空上传历史记录。可通过 kind/status 限定范围。仅删除历史记录本身，不会动已入库的歌曲文件或数据。",
+        "operationId": "clearUploadHistory",
+        "x-status": "2-implemented",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["song", "lyrics"]
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["success", "failed"]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已清空",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "example": 20000
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "deleted": {
+                          "type": "integer",
+                          "description": "实际删除的记录条数"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "非管理员"
+          }
+        }
+      }
+    },
+    "/library/uploads/{id}": {
+      "delete": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "删除单条上传历史",
+        "description": "Admin 删除单条上传历史。仅删历史记录，不影响关联的歌曲。",
+        "operationId": "deleteUploadHistory",
+        "x-status": "2-implemented",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已删除"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "非管理员"
+          },
+          "404": {
+            "description": "记录不存在"
+          }
+        }
+      }
+    },
+    "/library/songs/{id}/lyrics": {
+      "post": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "上传歌词",
+        "description": "为指定歌曲上传 LRC 歌词。支持 multipart (.lrc/.txt 文件) 或 JSON body。",
+        "operationId": "uploadSongLyrics",
+        "x-status": "2-implemented",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "lyrics": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": ".lrc 或 .txt 文件"
+                  }
+                }
+              }
+            },
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "lrcContent": {
+                    "type": "string",
+                    "description": "LRC 歌词文本内容"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "上传成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LyricsUploadResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "内容为空 / 格式错误"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "非管理员"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "删除手动歌词",
+        "description": "删除手动上传的歌词，歌词获取将回退到外部源搜索。",
+        "operationId": "deleteSongLyrics",
+        "x-status": "2-implemented",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "删除成功"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "非管理员"
+          }
+        }
+      }
+    },
+    "/auth/change-password": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "修改密码",
+        "description": "已登录用户修改自己的密码，需验证旧密码。",
+        "operationId": "changePassword",
+        "x-status": "2-implemented",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "oldPassword",
+                  "newPassword"
+                ],
+                "properties": {
+                  "oldPassword": {
+                    "type": "string"
+                  },
+                  "newPassword": {
+                    "type": "string",
+                    "minLength": 6,
+                    "maxLength": 128
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "密码修改成功"
+          },
+          "401": {
+            "description": "旧密码错误 / 未认证"
+          }
+        }
+      }
+    },
+    "/admin/users": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "用户列表",
+        "description": "获取所有用户（分页），不含密码哈希。",
+        "operationId": "listUsers",
+        "x-status": "2-implemented",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 1
+            }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "用户列表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserListResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "非管理员"
+          }
+        }
+      }
+    },
+    "/admin/users/{id}/role": {
+      "put": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "修改用户角色",
+        "description": "提权或降权用户。不允许 admin 降级自己。",
+        "operationId": "updateUserRole",
+        "x-status": "2-implemented",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "role"
+                ],
+                "properties": {
+                  "role": {
+                    "type": "string",
+                    "enum": [
+                      "user",
+                      "admin"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "角色已更新"
+          },
+          "400": {
+            "description": "不能降级自己 / 无效角色"
+          },
+          "403": {
+            "description": "非管理员"
+          }
+        }
+      }
+    },
+    "/admin/users/{id}/status": {
+      "put": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "启用/禁用用户",
+        "description": "禁用后该用户 token 立即失效（下次请求时检查 is_active）。不能禁用自己。",
+        "operationId": "updateUserStatus",
+        "x-status": "2-implemented",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "active"
+                ],
+                "properties": {
+                  "active": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "状态已更新"
+          },
+          "400": {
+            "description": "不能禁用自己"
+          },
+          "403": {
+            "description": "非管理员"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "PageParam": {
+        "name": "page",
+        "in": "query",
+        "schema": {
+          "type": "integer",
+          "default": 1,
+          "minimum": 1
+        }
+      },
+      "PageSizeParam": {
+        "name": "pageSize",
+        "in": "query",
+        "schema": {
+          "type": "integer",
+          "default": 20,
+          "maximum": 100
+        }
+      }
+    },
+    "securitySchemes": {
+      "BearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    },
+    "schemas": {
+      "PaginationData": {
+        "type": "object",
+        "required": [
+          "page",
+          "pageSize",
+          "total",
+          "totalPages",
+          "hasNextPage"
+        ],
+        "properties": {
+          "page": {
+            "type": "integer"
+          },
+          "pageSize": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
+          },
+          "totalPages": {
+            "type": "integer"
+          },
+          "hasNextPage": {
+            "type": "boolean",
+            "description": "是否还有下一页"
+          }
+        }
+      },
+      "StorageSourceCreateRequest": {
+        "description": "多态请求体，根据 type 字段决定 config 的结构。",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/LocalStorageRequest"
+          },
+          {
+            "$ref": "#/components/schemas/SmbStorageRequest"
+          },
+          {
+            "$ref": "#/components/schemas/FtpStorageRequest"
+          },
+          {
+            "$ref": "#/components/schemas/SftpStorageRequest"
+          },
+          {
+            "$ref": "#/components/schemas/WebdavStorageRequest"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "type",
+          "mapping": {
+            "local": "#/components/schemas/LocalStorageRequest",
+            "smb": "#/components/schemas/SmbStorageRequest",
+            "ftp": "#/components/schemas/FtpStorageRequest",
+            "sftp": "#/components/schemas/SftpStorageRequest",
+            "webdav": "#/components/schemas/WebdavStorageRequest"
+          }
+        }
+      },
+      "LocalStorageRequest": {
+        "type": "object",
+        "required": [
+          "name",
+          "type",
+          "config"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "local"
+            ]
+          },
+          "config": {
+            "type": "object",
+            "required": [
+              "path"
+            ],
+            "properties": {
+              "path": {
+                "type": "string",
+                "description": "本地绝对路径",
+                "example": "/var/media/music"
+              }
+            }
+          }
+        }
+      },
+      "SmbStorageRequest": {
+        "type": "object",
+        "required": [
+          "name",
+          "type",
+          "config"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "smb"
+            ]
+          },
+          "config": {
+            "type": "object",
+            "required": [
+              "host",
+              "username",
+              "password",
+              "share"
+            ],
+            "properties": {
+              "host": {
+                "type": "string",
+                "description": "主机 IP 或域名",
+                "example": "192.168.1.100"
+              },
+              "username": {
+                "type": "string"
+              },
+              "password": {
+                "type": "string"
+              },
+              "share": {
+                "type": "string",
+                "description": "共享文件夹名称",
+                "example": "Public"
+              },
+              "workgroup": {
+                "type": "string",
+                "default": "WORKGROUP"
+              },
+              "path": {
+                "type": "string",
+                "description": "共享内的子路径",
+                "default": "/"
+              }
+            }
+          }
+        }
+      },
+      "FtpStorageRequest": {
+        "type": "object",
+        "required": [
+          "name",
+          "type",
+          "config"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "ftp"
+            ]
+          },
+          "config": {
+            "type": "object",
+            "required": [
+              "host",
+              "username",
+              "password"
+            ],
+            "properties": {
+              "host": {
+                "type": "string",
+                "example": "ftp.example.com"
+              },
+              "port": {
+                "type": "integer",
+                "default": 21
+              },
+              "username": {
+                "type": "string"
+              },
+              "password": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string",
+                "default": "/"
+              }
+            }
+          }
+        }
+      },
+      "SftpStorageRequest": {
+        "type": "object",
+        "required": [
+          "name",
+          "type",
+          "config"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "sftp"
+            ]
+          },
+          "config": {
+            "type": "object",
+            "required": [
+              "host",
+              "username",
+              "password"
+            ],
+            "properties": {
+              "host": {
+                "type": "string",
+                "example": "ssh.example.com"
+              },
+              "port": {
+                "type": "integer",
+                "default": 22
+              },
+              "username": {
+                "type": "string"
+              },
+              "password": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string",
+                "default": "/"
+              }
+            }
+          }
+        }
+      },
+      "WebdavStorageRequest": {
+        "type": "object",
+        "required": [
+          "name",
+          "type",
+          "config"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "webdav"
+            ]
+          },
+          "config": {
+            "type": "object",
+            "required": [
+              "host",
+              "username",
+              "password"
+            ],
+            "properties": {
+              "host": {
+                "type": "string",
+                "example": "webdav.myserver.com"
+              },
+              "port": {
+                "type": "integer",
+                "default": 443
+              },
+              "secure": {
+                "type": "boolean",
+                "default": true,
+                "description": "Use HTTPS"
+              },
+              "username": {
+                "type": "string"
+              },
+              "password": {
+                "type": "string"
+              },
+              "root": {
+                "type": "string",
+                "default": "/dav",
+                "description": "服务挂载点 (Alist=/dav, Nextcloud=/remote.php/webdav)"
+              },
+              "path": {
+                "type": "string",
+                "description": "Base URL Path",
+                "default": "/"
+              }
+            }
+          }
+        }
+      },
+      "StorageBrowseRequest": {
+        "type": "object",
+        "required": [
+          "type",
+          "config"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "smb",
+              "ftp",
+              "sftp",
+              "webdav"
+            ]
+          },
+          "targetPath": {
+            "type": "string",
+            "default": "/"
+          },
+          "config": {
+            "type": "object"
+          }
+        }
+      },
+      "StorageBrowseResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "default": 20000
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "type",
+                "path"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "dir",
+                    "file",
+                    "share"
+                  ]
+                },
+                "path": {
+                  "type": "string"
+                },
+                "size": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "lastModified": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "extension": {
+                  "type": "string",
+                  "nullable": true
+                }
+              }
+            }
+          }
+        }
+      },
+      "PreviewTokenResponse": {
+        "type": "object",
+        "required": [
+          "token",
+          "expiresIn",
+          "streamUrl"
+        ],
+        "properties": {
+          "token": {
+            "type": "string"
+          },
+          "expiresIn": {
+            "type": "integer"
+          },
+          "streamUrl": {
+            "type": "string"
+          }
+        }
+      },
+      "StorageSourceListResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "default": 20000
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StorageSource"
+            }
+          }
+        }
+      },
+      "StorageSourceResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "default": 20000
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/StorageSource"
+          }
+        }
+      },
+      "StorageSource": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "config": {
+            "type": "object"
+          }
+        }
+      },
+      "ScanStatusResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "isScanning": {
+                "type": "boolean"
+              },
+              "phase": {
+                "type": "string",
+                "enum": [
+                  "idle",
+                  "queued",
+                  "connecting",
+                  "listing",
+                  "processing",
+                  "stopping",
+                  "done",
+                  "error"
+                ],
+                "description": "扫描阶段（机器可读）。前端用此值切换 UI 文案/图标。idle=未启动；queued=已收到请求等待线程；connecting=正在连接存储源；listing=正在 PROPFIND 列目录；processing=正在处理音频文件；stopping=收到停止请求收尾中；done=正常结束；error=异常终止"
+              },
+              "phaseDetail": {
+                "type": "string",
+                "description": "阶段详情（人可读）。例如 'PROPFIND /music' 或 '读取元数据 (header 2MB) - song.flac'"
+              },
+              "currentSourceId": {
+                "type": "string",
+                "nullable": true
+              },
+              "currentFile": {
+                "type": "string"
+              },
+              "processedCount": {
+                "type": "integer"
+              },
+              "discoveredCount": {
+                "type": "integer",
+                "description": "本次扫描遍历过程中累计发现的音频文件数。用于估算进度（processedCount / discoveredCount）"
+              },
+              "errors": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "limit": {
+                "type": "integer",
+                "nullable": true,
+                "description": "本次扫描限量上限。null 表示无限制"
+              },
+              "targetPath": {
+                "type": "string",
+                "nullable": true,
+                "description": "本次扫描的单文件路径。null 表示走 traverse 全量模式"
+              },
+              "stopRequested": {
+                "type": "boolean",
+                "description": "是否已请求停止。worker 会在下一轮检查时退出"
+              },
+              "startedAt": {
+                "type": "number",
+                "nullable": true,
+                "description": "扫描启动时间戳（Unix 秒，含小数）。null 表示从未启动过"
+              },
+              "lastUpdatedAt": {
+                "type": "number",
+                "nullable": true,
+                "description": "状态最后一次变更时间戳（Unix 秒）。前端可用 (now - lastUpdatedAt) 判断是否卡住——超过预期阈值即视为可疑"
+              }
+            }
+          }
+        }
+      },
+      "SongListResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer"
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "list": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Song"
+                }
+              },
+              "pagination": {
+                "$ref": "#/components/schemas/PaginationData"
+              }
+            }
+          }
+        }
+      },
+      "Song": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "sourceId",
+          "sourceType"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "统一字符串 ID"
+          },
+          "title": {
+            "type": "string"
+          },
+          "artist": {
+            "type": "string"
+          },
+          "album": {
+            "type": "string"
+          },
+          "duration": {
+            "type": "integer",
+            "description": "Duration in seconds"
+          },
+          "coverUrl": {
+            "type": "string",
+            "format": "uri"
+          },
+          "sourceId": {
+            "type": "string",
+            "description": "来源 ID (用于关联具体设备)"
+          },
+          "sourceType": {
+            "type": "string",
+            "enum": [
+              "local",
+              "smb",
+              "ftp",
+              "webdav"
+            ],
+            "description": "来源类型 (用于前端直接展示图标，无需二次查询)"
+          },
+          "isAvailable": {
+            "type": "boolean",
+            "description": "当前是否可用 (如果源离线则为 false)"
+          },
+          "codec": {
+            "type": "string",
+            "description": "flac/mp3/aac"
+          },
+          "bitrate": {
+            "type": "integer",
+            "description": "kbps"
+          },
+          "sampleRate": {
+            "type": "integer",
+            "description": "Hz"
+          },
+          "size": {
+            "type": "integer",
+            "description": "File size in bytes"
+          }
+        }
+      },
+      "HomeHeroResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "default": 20000
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "trackId": {
+                "type": "string"
+              },
+              "artistName": {
+                "type": "string"
+              },
+              "albumTitle": {
+                "type": "string"
+              },
+              "images": {
+                "type": "object",
+                "properties": {
+                  "coverArt": {
+                    "type": "string"
+                  },
+                  "fanartBg": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "LibraryStatsResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "default": 20000
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "libraryCount": {
+                "type": "integer"
+              },
+              "storageHealth": {
+                "type": "integer"
+              },
+              "formats": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      },
+      "UserProfileResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "default": 20000
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "nickname": {
+                "type": "string"
+              },
+              "avatarUrl": {
+                "type": "string"
+              },
+              "vipLevel": {
+                "type": "integer",
+                "description": "VIP 等级"
+              },
+              "roles": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "user",
+                    "admin",
+                    "vip"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "ToggleFavoriteResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "default": 20000
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "isFavorite": {
+                "type": "boolean"
+              },
+              "updatedAt": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "LyricsResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "default": 20000
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "found",
+                  "not_found"
+                ]
+              },
+              "trackId": {
+                "type": "string"
+              },
+              "trackName": {
+                "type": "string"
+              },
+              "artist": {
+                "type": "string"
+              },
+              "lrcContent": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "SearchResultsResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "default": 20000
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "songs": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Song"
+                }
+              },
+              "artists": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/SearchArtist"
+                }
+              },
+              "albums": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/SearchAlbum"
+                }
+              },
+              "playlists": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PlaylistInfo"
+                }
+              }
+            }
+          }
+        }
+      },
+      "SearchSuggestionsResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer"
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "keywords": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "SearchHotKeywordsResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer"
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HotKeyword"
+            }
+          }
+        }
+      },
+      "SearchArtist": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "songCount": {
+            "type": "integer"
+          },
+          "coverUrl": {
+            "type": "string",
+            "format": "uri",
+            "description": "Artist Avatar (extracted from albums)"
+          }
+        }
+      },
+      "SearchAlbum": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "artist": {
+            "type": "string"
+          },
+          "songCount": {
+            "type": "integer"
+          },
+          "coverUrl": {
+            "type": "string",
+            "format": "uri",
+            "description": "Album Cover Art"
+          }
+        }
+      },
+      "HotKeyword": {
+        "type": "object",
+        "required": [
+          "rank",
+          "keyword",
+          "trend"
+        ],
+        "properties": {
+          "rank": {
+            "type": "integer",
+            "description": "当前排名 (1-based)"
+          },
+          "keyword": {
+            "type": "string",
+            "description": "搜索关键词"
+          },
+          "score": {
+            "type": "string",
+            "description": "热度值/搜索量 (带单位, 如 2.1M)"
+          },
+          "trend": {
+            "type": "string",
+            "enum": [
+              "up",
+              "down",
+              "stable"
+            ],
+            "description": "趋势方向"
+          },
+          "badge": {
+            "type": "string",
+            "nullable": true,
+            "description": "特殊标记: hot/new"
+          }
+        }
+      },
+      "AuthUser": {
+        "type": "object",
+        "required": [
+          "id",
+          "role"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string",
+            "nullable": true
+          },
+          "nickname": {
+            "type": "string",
+            "nullable": true
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "user",
+              "admin"
+            ]
+          },
+          "avatarUrl": {
+            "type": "string",
+            "nullable": true
+          },
+          "vipLevel": {
+            "type": "integer"
+          }
+        }
+      },
+      "RegisterRequest": {
+        "type": "object",
+        "required": [
+          "username",
+          "password"
+        ],
+        "properties": {
+          "username": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 64
+          },
+          "password": {
+            "type": "string",
+            "minLength": 6,
+            "maxLength": 128
+          },
+          "nickname": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "LoginRequest": {
+        "type": "object",
+        "required": [
+          "username",
+          "password"
+        ],
+        "properties": {
+          "username": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          }
+        }
+      },
+      "LoginResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer"
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "required": [
+              "token",
+              "user"
+            ],
+            "properties": {
+              "token": {
+                "type": "string",
+                "description": "JWT access token (HS256)"
+              },
+              "user": {
+                "$ref": "#/components/schemas/AuthUser"
+              }
+            }
+          }
+        }
+      },
+      "MeResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer"
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "required": [
+              "user"
+            ],
+            "properties": {
+              "user": {
+                "$ref": "#/components/schemas/AuthUser"
+              }
+            }
+          }
+        }
+      },
+      "VoidResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "default": 20000
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        }
+      },
+      "AlbumListResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer"
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "list": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/AlbumInfo"
+                }
+              },
+              "pagination": {
+                "$ref": "#/components/schemas/PaginationData"
+              }
+            }
+          }
+        }
+      },
+      "AlbumDetailResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer"
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "info": {
+                "$ref": "#/components/schemas/AlbumInfo"
+              },
+              "tracks": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Song"
+                }
+              }
+            }
+          }
+        }
+      },
+      "PlaylistListResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer"
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlaylistInfo"
+            }
+          }
+        }
+      },
+      "PlaylistCreateResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer"
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "PlaylistDetailResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer"
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "info": {
+                "$ref": "#/components/schemas/PlaylistInfo"
+              },
+              "tracks": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Song"
+                }
+              }
+            }
+          }
+        }
+      },
+      "CloudSourceListResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer"
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StorageSource"
+            }
+          }
+        }
+      },
+      "SongDetailResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer"
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/Song"
+          }
+        }
+      },
+      "SongMetadataPatch": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 256,
+            "description": "歌曲标题；会自动 trim，为空字符串时按 null 处理。"
+          },
+          "artist": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 256,
+            "description": "歌手；会自动 trim，为空字符串时按 null 处理。"
+          },
+          "album": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 256,
+            "description": "专辑名；会自动 trim，为空字符串时按 null 处理。"
+          },
+          "year": {
+            "type": [
+              "string",
+              "integer",
+              "null"
+            ],
+            "description": "年份；仅允许 4 位数字，例如 2024。管理员可编辑。"
+          },
+          "genre": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 64,
+            "description": "流派；会自动 trim，为空字符串时按 null 处理。"
+          },
+          "trackNumber": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 999,
+            "description": "音轨号；null 会按 0 处理。管理员可编辑。"
+          }
+        },
+        "description": "元数据变更补丁。仅允许声明的字段；未知字段会被拒绝。普通用户仅可编辑 title/artist/album/genre，管理员（X-Role: admin|maintainer）可额外编辑 year/trackNumber。",
+        "additionalProperties": false
+      },
+      "SongMetadataUpdateRequest": {
+        "type": "object",
+        "required": [
+          "mode",
+          "patch"
+        ],
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "db_only"
+            ],
+            "default": "db_only"
+          },
+          "patch": {
+            "$ref": "#/components/schemas/SongMetadataPatch"
+          }
+        },
+        "description": "当前仅支持 mode=db_only。请求中建议带 X-Actor 记录操作人；如涉及 year/trackNumber，请同时带 X-Role: admin 或 maintainer。"
+      },
+      "SongMetadataBatchUpdateRequest": {
+        "type": "object",
+        "required": [
+          "mode",
+          "ids",
+          "patch"
+        ],
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "db_only"
+            ],
+            "default": "db_only"
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "patch": {
+            "$ref": "#/components/schemas/SongMetadataPatch"
+          }
+        },
+        "description": "当前仅支持 mode=db_only。请求中建议带 X-Actor 记录操作人；如涉及 year/trackNumber，请同时带 X-Role: admin 或 maintainer。"
+      },
+      "SongCoverUploadResponse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "coverId": {
+            "type": "string"
+          },
+          "coverSource": {
+            "type": "string",
+            "enum": [
+              "manual"
+            ]
+          },
+          "coverUrl": {
+            "type": "string"
+          }
+        }
+      },
+      "SongCoverDeleteResponse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "removedManualCover": {
+            "type": "boolean"
+          },
+          "coverSource": {
+            "type": "string",
+            "enum": [
+              "manual",
+              "embedded",
+              "folder",
+              "remote",
+              "none"
+            ]
+          },
+          "coverUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "UploadSongResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "example": 20000
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "title": {
+                "type": "string"
+              },
+              "artist": {
+                "type": "string"
+              },
+              "album": {
+                "type": "string"
+              },
+              "duration": {
+                "type": "integer"
+              },
+              "filePath": {
+                "type": "string"
+              },
+              "sourceId": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "UploadSongBatchResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "example": 20000
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "total": {
+                "type": "integer"
+              },
+              "successCount": {
+                "type": "integer"
+              },
+              "failedCount": {
+                "type": "integer"
+              },
+              "ok": {
+                "type": "array",
+                "description": "成功入库的歌曲。每项含 id/title/artist/album/duration/filePath/sourceId/filename。",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": { "type": "integer" },
+                    "title": { "type": "string" },
+                    "artist": { "type": "string" },
+                    "album": { "type": "string" },
+                    "duration": { "type": "integer" },
+                    "filePath": { "type": "string" },
+                    "sourceId": { "type": "string" },
+                    "filename": { "type": "string" }
+                  }
+                }
+              },
+              "failed": {
+                "type": "array",
+                "description": "失败列表，整批仍返回 200。",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "filename": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "UploadHistoryItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["song", "lyrics"]
+          },
+          "status": {
+            "type": "string",
+            "enum": ["success", "failed"]
+          },
+          "filename": {
+            "type": "string",
+            "nullable": true
+          },
+          "fileSize": {
+            "type": "integer",
+            "nullable": true,
+            "description": "字节数；歌曲上传为文件大小，歌词上传为 UTF-8 编码后的字节数"
+          },
+          "songId": {
+            "type": "string",
+            "nullable": true,
+            "description": "成功上传歌曲后或对歌词关联的 MediaFile.id；MediaFile 被删除时此字段会被置 NULL"
+          },
+          "sourceId": {
+            "type": "string",
+            "nullable": true
+          },
+          "targetPath": {
+            "type": "string",
+            "nullable": true,
+            "description": "存储源内的目标路径（仅歌曲上传）"
+          },
+          "actor": {
+            "type": "string",
+            "description": "操作者 user id，匿名/兜底为 system"
+          },
+          "error": {
+            "type": "string",
+            "nullable": true,
+            "description": "失败原因；status=success 时为 null"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "LyricsUploadResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "example": 20000
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "lyricsSource": {
+                "type": "string",
+                "enum": [
+                  "manual"
+                ]
+              },
+              "lyricsId": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "UserListResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "example": 20000
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "username": {
+                      "type": "string"
+                    },
+                    "nickname": {
+                      "type": "string"
+                    },
+                    "role": {
+                      "type": "string",
+                      "enum": [
+                        "user",
+                        "admin"
+                      ]
+                    },
+                    "isActive": {
+                      "type": "boolean"
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              },
+              "total": {
+                "type": "integer"
+              },
+              "page": {
+                "type": "integer"
+              },
+              "pageSize": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -20,6 +20,8 @@ class StorageSource(db.Model):
     
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    last_check_at = db.Column(db.DateTime, nullable=True)
+    last_error = db.Column(db.String(512), nullable=True)
 
     @property
     def config(self):
@@ -66,5 +68,7 @@ class StorageSource(db.Model):
             "name": self.name,
             "type": self.type,
             "status": self.status,
-            "config": cfg
+            "config": cfg,
+            "lastCheckAt": self.last_check_at.isoformat() if self.last_check_at else None,
+            "lastError": self.last_error,
         }

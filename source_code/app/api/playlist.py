@@ -1,14 +1,13 @@
 
 import uuid
 from flask import Blueprint, request
+from app.utils.auth import current_user_id, require_auth
 from app.utils.common import api_response
 from app.extensions import db
 from app.models.playlist import Playlist, PlaylistTrack
 from app.models.media import MediaFile
 
 bp = Blueprint('playlist', __name__, url_prefix='/api/playlists')
-
-CURRENT_USER_ID = 'default-user'
 
 def _update_playlist_cover(playlist):
     """
@@ -34,6 +33,7 @@ def _update_playlist_cover(playlist):
         playlist.cover_url = ""
 
 @bp.route('/', methods=['POST'])
+@require_auth
 def create_playlist():
     """创建歌单 - 默认排序追加至末尾"""
     data = request.get_json() or {}
@@ -43,13 +43,14 @@ def create_playlist():
     if not name:
         return api_response(code=40000, message="Playlist name is required", http_status=400)
 
+    user_id = current_user_id()
     # [Logic] 计算当前最大 order，新歌单 = max + 1
-    current_max = db.session.query(db.func.max(Playlist.sort_order)).filter_by(user_id=CURRENT_USER_ID).scalar() or 0
+    current_max = db.session.query(db.func.max(Playlist.sort_order)).filter_by(user_id=user_id).scalar() or 0
     new_order = current_max + 1
 
     new_playlist = Playlist(
         id=uuid.uuid4().hex,
-        user_id=CURRENT_USER_ID,
+        user_id=user_id,
         name=name,
         description=description,
         cover_url='',
@@ -68,13 +69,14 @@ def create_playlist():
 def get_user_playlists():
     """获取我的歌单 - 按 sort_order 升序"""
     # [Logic] Use sort_order asc
-    playlists = Playlist.query.filter_by(user_id=CURRENT_USER_ID).order_by(Playlist.sort_order.asc()).all()
+    playlists = Playlist.query.filter_by(user_id=current_user_id()).order_by(Playlist.sort_order.asc()).all()
     result = []
     for pl in playlists:
         result.append(pl.to_dict())
     return api_response(data=result)
 
 @bp.route('/actions/reorder', methods=['POST'])
+@require_auth
 def reorder_playlists():
     """
     [Atomic Batch Reorder] 批量重排歌单
@@ -87,29 +89,28 @@ def reorder_playlists():
     if not ids or not isinstance(ids, list):
         return api_response(code=40000, message="ids array required", http_status=400)
 
+    user_id = current_user_id()
     # 1. 查找所有涉及的歌单 (确保属于当前用户)
-    playlists = Playlist.query.filter(Playlist.id.in_(ids), Playlist.user_id == CURRENT_USER_ID).all()
-    
+    playlists = Playlist.query.filter(Playlist.id.in_(ids), Playlist.user_id == user_id).all()
+
     # 建立映射以优化查找
     pl_map = {pl.id: pl for pl in playlists}
 
     try:
-        # 2. 遍历 ID 列表，直接更新内存对象的 sort_order
-        # 事务将在函数结束时由 db.session.commit() 统一提交
         for idx, pid in enumerate(ids):
             if pid in pl_map:
                 pl_map[pid].sort_order = idx + 1
-        
+
         db.session.commit()
         return api_response(message="Reorder successful", data=None)
-    
+
     except Exception as e:
         db.session.rollback()
         return api_response(code=50000, message=f"Reorder failed: {str(e)}", http_status=500)
 
 @bp.route('/<playlist_id>', methods=['GET'])
 def get_playlist_detail(playlist_id):
-    pl = Playlist.query.filter_by(id=playlist_id, user_id=CURRENT_USER_ID).first()
+    pl = Playlist.query.filter_by(id=playlist_id, user_id=current_user_id()).first()
     if not pl:
         return api_response(code=40400, message="Playlist not found", http_status=404)
 
@@ -131,17 +132,18 @@ def get_playlist_detail(playlist_id):
     })
 
 @bp.route('/<playlist_id>', methods=['PUT'])
+@require_auth
 def update_playlist_details(playlist_id):
     """
     修改歌单元数据
     [Restriction] 严禁在此修改 'order' / 'sort_order'
     """
-    pl = Playlist.query.filter_by(id=playlist_id, user_id=CURRENT_USER_ID).first()
+    pl = Playlist.query.filter_by(id=playlist_id, user_id=current_user_id()).first()
     if not pl:
         return api_response(code=40400, message="Playlist not found", http_status=404)
 
     data = request.get_json() or {}
-    
+
     # Only allow safe fields
     if 'name' in data: pl.name = data['name']
     if 'description' in data: pl.description = data['description']
@@ -150,8 +152,9 @@ def update_playlist_details(playlist_id):
     return api_response(message="Updated successfully", data=None)
 
 @bp.route('/<playlist_id>', methods=['DELETE'])
+@require_auth
 def delete_playlist(playlist_id):
-    pl = Playlist.query.filter_by(id=playlist_id, user_id=CURRENT_USER_ID).first()
+    pl = Playlist.query.filter_by(id=playlist_id, user_id=current_user_id()).first()
     if not pl:
         return api_response(code=40400, message="Playlist not found", http_status=404)
 
@@ -161,12 +164,14 @@ def delete_playlist(playlist_id):
     return api_response(message="Playlist deleted", data=None)
 
 @bp.route('/<playlist_id>/tracks/reorder', methods=['PUT'])
+@require_auth
 def reorder_tracks(playlist_id):
     return api_response(message="Not fully implemented in v3.3.5 demo", code=20000)
 
 @bp.route('/<playlist_id>/tracks', methods=['POST'])
+@require_auth
 def add_tracks_to_playlist(playlist_id):
-    pl = Playlist.query.filter_by(id=playlist_id, user_id=CURRENT_USER_ID).first()
+    pl = Playlist.query.filter_by(id=playlist_id, user_id=current_user_id()).first()
     if not pl:
         return api_response(code=40400, message="Playlist not found", http_status=404)
 
@@ -185,7 +190,7 @@ def add_tracks_to_playlist(playlist_id):
         new_track = PlaylistTrack(playlist_id=pl.id, song_id=song_id, sort_order=current_max_sort + 1 + i)
         db.session.add(new_track)
         added_count += 1
-    
+
     # [Smart Cover] 添加完成后，刷新 session 并更新封面
     db.session.flush()
     _update_playlist_cover(pl)
@@ -194,8 +199,9 @@ def add_tracks_to_playlist(playlist_id):
     return api_response(data=None, message="Success")
 
 @bp.route('/<playlist_id>/tracks/remove', methods=['POST'])
+@require_auth
 def remove_tracks(playlist_id):
-    pl = Playlist.query.filter_by(id=playlist_id, user_id=CURRENT_USER_ID).first()
+    pl = Playlist.query.filter_by(id=playlist_id, user_id=current_user_id()).first()
     if not pl:
         return api_response(code=40400, message="Playlist not found", http_status=404)
 
@@ -209,7 +215,6 @@ def remove_tracks(playlist_id):
     ).delete(synchronize_session=False)
 
     # [Smart Cover] 删除后，刷新 session 并检查封面是否需要更新
-    # (例如删除了第一首歌，封面应该顺延到第二首)
     db.session.flush()
     _update_playlist_cover(pl)
 

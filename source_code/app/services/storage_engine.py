@@ -44,6 +44,10 @@ class StorageAdapter:
         """Return a flask Response object with generator"""
         raise NotImplementedError
 
+    def write_file(self, path, data):
+        """Write file data to the given path. Returns (success: bool, message: str)."""
+        raise NotImplementedError('this adapter does not support write')
+
     # --- Context Manager Support ---
     def __enter__(self):
         return self
@@ -162,6 +166,15 @@ class LocalAdapter(StorageAdapter):
         except Exception as e:
             return Response(str(e), status=404)
 
+    def write_file(self, path, data):
+        full_path = self._resolve_path(path)
+        os.makedirs(os.path.dirname(full_path), exist_ok=True)
+        if os.path.exists(full_path):
+            return False, 'file already exists'
+        with open(full_path, 'wb') as f:
+            f.write(data)
+        return True, 'ok'
+
 # =========================================================================
 #  2. WebDAV Adapter (URI Prefix)
 # =========================================================================
@@ -247,6 +260,10 @@ class WebDAVAdapter(StorageAdapter):
         if self.service_root != '/' and target.startswith(self.service_root):
             target = target[len(self.service_root):]
         return self.client.get_file_stream(target, range_header)
+
+    def write_file(self, path, data):
+        target = self.root_path.rstrip('/') + '/' + path.lstrip('/')
+        return self.client.put_file(target, data)
 
 # =========================================================================
 #  3. SMB Adapter (URI Prefix + Sanitization)

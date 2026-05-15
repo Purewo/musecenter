@@ -1,44 +1,102 @@
 
 from flask import Blueprint, request, current_app, send_file
+import os
+import time
 import threading
 from urllib.parse import unquote
 from app.extensions import db
 from app.models.media import MediaFile
 from app.models.storage import StorageSource
 from app.models.metadata_audit import MetadataEditAudit
+from app.models.upload_history import UploadHistory
 from app.services.storage_engine import StorageEngine
+from app.utils.auth import current_user_id, current_user_role, require_auth, require_role
 from app.utils.metadata import parse_audio_metadata
 from app.utils.common import api_response, api_error, BizCode
-from app.utils.cache import save_cover_to_cache, save_cover_file, get_cover_absolute_path
+from app.utils.cache import save_cover_to_cache, save_cover_file, get_cover_absolute_path, save_lyrics_file, read_lyrics_file
 import math
 
 bp = Blueprint('library', __name__, url_prefix='/api/library')
 
 # [v3.4.4] Enhanced Status
+# phase 取值（机器可读，前端按值显示对应文案）：
+#   idle              空闲
+#   queued            收到请求但还没起线程
+#   connecting        正在连存储源
+#   listing           正在 PROPFIND / 列目录
+#   processing        正在逐文件刮削
+#   stopping          收到 stop，正在收尾
+#   done              正常结束
+#   error             致命错误结束
 SCAN_STATE = {
     "isScanning": False,
+    "phase": "idle",
+    "phaseDetail": "",
     "currentSourceId": None,
-    "processedCount": 0,
     "currentFile": "",
-    "errors": []
+    "processedCount": 0,
+    "discoveredCount": 0,
+    "errors": [],
+    "limit": None,
+    "targetPath": None,
+    "stopRequested": False,
+    "startedAt": None,
+    "lastUpdatedAt": None,
 }
 
-def scan_single_source(app, source_id, source_config, source_type):
-    """单源扫描逻辑"""
+_SCAN_LOCK = threading.Lock()
+
+
+def _update_scan_state(**kwargs):
+    with _SCAN_LOCK:
+        SCAN_STATE.update(kwargs)
+        SCAN_STATE["lastUpdatedAt"] = time.time()
+
+def scan_single_source(app, source_id, source_config, source_type, limit=None, target_path=None):
+    """单源扫描逻辑
+
+    limit: 命中数量上限后立即停止
+    target_path: 仅扫描该指定文件路径（绝对路径），用于单文件刮削
+    """
     try:
-        SCAN_STATE["currentSourceId"] = source_id
-        
+        _update_scan_state(
+            currentSourceId=source_id,
+            phase="connecting",
+            phaseDetail=f"正在连接存储源 {source_id[:8]}...",
+        )
+
         adapter = StorageEngine.get_adapter(source_type, source_config)
-        
+
         # [v3.5.9] Use Context Manager for persistent connections (SFTP/FTP optimization)
         success, latency, msg = adapter.connect()
         if not success:
             SCAN_STATE["errors"].append(f"Source {source_id} unavailable: {msg}")
+            _update_scan_state(phase="error", phaseDetail=f"连接失败: {msg}")
             return
 
+        _update_scan_state(
+            phase="listing",
+            phaseDetail=f"已连接 ({latency}ms)，正在列出目录 /",
+        )
+
+        def _should_stop():
+            if SCAN_STATE.get("stopRequested"):
+                return True
+            if not SCAN_STATE["isScanning"]:
+                return True
+            if limit is not None and SCAN_STATE["processedCount"] >= limit:
+                return True
+            return False
+
         def traverse(path):
-            if not SCAN_STATE["isScanning"]: return
-            
+            if _should_stop():
+                return
+
+            _update_scan_state(
+                phase="listing",
+                phaseDetail=f"PROPFIND {path}",
+            )
+
             try:
                 files = adapter.list_files(path)
             except Exception as e:
@@ -52,9 +110,15 @@ def scan_single_source(app, source_id, source_config, source_type):
 
             if not files: return
 
+            with _SCAN_LOCK:
+                SCAN_STATE["discoveredCount"] += len(files)
+                SCAN_STATE["lastUpdatedAt"] = time.time()
+
             for f in files:
-                rel_path = f['path'] 
-                
+                if _should_stop():
+                    return
+                rel_path = f['path']
+
                 if f['type'] == 'directory':
                     # [Fix] Prevent deep recursion on system folders.
                     # Since rel_path might be a URI (sftp://...), we check the folder name directly.
@@ -66,7 +130,11 @@ def scan_single_source(app, source_id, source_config, source_type):
 
         def process_audio_file(adapter, file_info, src_id, s_type):
             full_path = file_info['path']
-            SCAN_STATE["currentFile"] = file_info['name']
+            _update_scan_state(
+                phase="processing",
+                phaseDetail=f"读取元数据 (header 2MB)",
+                currentFile=file_info['name'],
+            )
 
             with app.app_context():
                 # [CRITICAL P0 FIX] Data Pollution Prevention
@@ -75,27 +143,32 @@ def scan_single_source(app, source_id, source_config, source_type):
                     source_id=src_id,
                     file_path=full_path
                 ).first()
-                
+
                 if existing:
                     # Update existing record
                     if existing.file_size == file_info['size']:
                         # Skip parsing if size hasn't changed (Optimistic check)
                         db.session.commit()
-                        SCAN_STATE["processedCount"] += 1
+                        with _SCAN_LOCK:
+                            SCAN_STATE["processedCount"] += 1
+                            SCAN_STATE["phaseDetail"] = "已跳过 (size 未变)"
+                            SCAN_STATE["lastUpdatedAt"] = time.time()
                         return
-                
+
                 # ... Proceed with metadata parsing ...
 
                 # [Optimization] Reduce read size for SFTP (10MB -> 2MB is enough for ID3v2/FLAC)
                 header_bytes = adapter.read_bytes(full_path, start=0, length=2 * 1024 * 1024)
 
                 if header_bytes:
+                    _update_scan_state(phaseDetail="解析元数据中")
                     meta = parse_audio_metadata(header_bytes, file_info['name'])
-                    
+
                     # [Smart Scan] Local Deep Scan Fallback
                     if s_type == 'local':
                         is_poor_metadata = (meta.get('title') == file_info['name'])
                         if is_poor_metadata:
+                            _update_scan_state(phaseDetail="本地源元数据不全，全文件重读")
                             full_bytes = adapter.read_bytes(full_path, start=0, length=None)
                             if full_bytes and len(full_bytes) > len(header_bytes):
                                 meta = parse_audio_metadata(full_bytes, file_info['name'])
@@ -120,34 +193,60 @@ def scan_single_source(app, source_id, source_config, source_type):
 
                     if not existing:
                         db.session.add(media)
-                    
+
                     try:
                         db.session.commit()
-                        SCAN_STATE["processedCount"] += 1
+                        with _SCAN_LOCK:
+                            SCAN_STATE["processedCount"] += 1
+                            SCAN_STATE["phaseDetail"] = "已入库"
+                            SCAN_STATE["lastUpdatedAt"] = time.time()
                     except Exception as e:
                         db.session.rollback()
                         SCAN_STATE["errors"].append(f"DB Error {file_info['name']}")
+                else:
+                    SCAN_STATE["errors"].append(f"Read failed {file_info['name']}")
+                    _update_scan_state(phaseDetail=f"读取 header 失败: {file_info['name']}")
 
         # Start traverse with Persistent Session
         with adapter:
-             traverse('/')
+            if target_path:
+                # 单文件模式：直接构造 file_info 跑 process_audio_file
+                file_name = target_path.rstrip('/').split('/')[-1]
+                file_info = {
+                    'name': file_name,
+                    'path': target_path,
+                    'type': 'file',
+                    'size': 0,  # process_audio_file 会重新读 header；size 字段在 existing 比较时若不一致也会触发重解析
+                    'mimeType': 'application/octet-stream'
+                }
+                process_audio_file(adapter, file_info, source_id, source_type)
+            else:
+                traverse('/')
 
     except Exception as e:
         print(f"Error scanning source {source_id}: {e}")
         SCAN_STATE["errors"].append(str(e))
 
-def scanner_task(app, target_source_id=None):
-    """后台扫描线程"""
+def scanner_task(app, target_source_id=None, limit=None, target_path=None):
+    """后台扫描线程
+
+    limit: 全局命中上限（跨源累计）
+    target_path: 仅扫描指定文件路径（绝对路径，单文件刮削）
+    """
+    now = time.time()
     with app.app_context():
-        SCAN_STATE["isScanning"] = True
-        SCAN_STATE["processedCount"] = 0
-        SCAN_STATE["errors"] = []
-        SCAN_STATE["currentFile"] = "Initializing..."
-        SCAN_STATE["currentSourceId"] = None
+        _update_scan_state(
+            isScanning=True, processedCount=0, discoveredCount=0, errors=[],
+            currentFile="", currentSourceId=None,
+            limit=limit, targetPath=target_path, stopRequested=False,
+            phase="queued",
+            phaseDetail="启动扫描线程",
+            startedAt=now,
+        )
 
         try:
             sources_to_scan = []
-            
+
             if target_source_id:
                 src = db.session.get(StorageSource, target_source_id)
                 if src: sources_to_scan.append(src)
@@ -156,36 +255,106 @@ def scanner_task(app, target_source_id=None):
 
             if not sources_to_scan:
                 SCAN_STATE["errors"].append("No valid storage sources found.")
-            
+                _update_scan_state(phase="error", phaseDetail="没有可扫描的存储源")
+
             for source in sources_to_scan:
+                if SCAN_STATE.get("stopRequested"):
+                    break
+                if limit is not None and SCAN_STATE["processedCount"] >= limit:
+                    break
                 print(f">>> Scanning Source: {source.name} ({source.type})")
-                scan_single_source(app, source.id, source.config, source.type)
+                scan_single_source(
+                    app, source.id, source.config, source.type,
+                    limit=limit, target_path=target_path,
+                )
 
         except Exception as e:
             print(f"Scanner Task Fatal Error: {e}")
             SCAN_STATE["errors"].append(str(e))
+            _update_scan_state(phase="error", phaseDetail=f"致命错误: {e}")
         finally:
-            SCAN_STATE["isScanning"] = False
-            SCAN_STATE["currentFile"] = "Done"
-            SCAN_STATE["currentSourceId"] = None
+            stopped = SCAN_STATE.get("stopRequested")
+            final_phase = "done"
+            final_detail = f"完成，共处理 {SCAN_STATE['processedCount']} 首"
+            if stopped:
+                final_phase = "done"
+                final_detail = f"已停止，已处理 {SCAN_STATE['processedCount']} 首"
+            elif SCAN_STATE["errors"]:
+                # 保留 error 状态如果之前已设置；否则标记为 done with errors
+                if SCAN_STATE.get("phase") != "error":
+                    final_detail = f"完成（{SCAN_STATE['processedCount']} 首，{len(SCAN_STATE['errors'])} 个错误）"
+
+            _update_scan_state(
+                isScanning=False,
+                currentFile="",
+                currentSourceId=None,
+                phase=final_phase,
+                phaseDetail=final_detail,
+            )
             print(">>> [Library Scanner] Finished.")
 
 @bp.route('/actions/scan', methods=['POST'])
+@require_role('admin')
 def start_scan():
-    """触发扫描"""
-    if SCAN_STATE["isScanning"]:
-        return api_error("Scan already in progress", BizCode.SCAN_BUSY)
+    """触发扫描
 
-    data = request.get_json() or {}
+    body 参数:
+      - targetSourceId: 可选，仅扫描指定源
+      - limit: 可选 int，处理 N 首后立即停止（用于试扫）
+      - filePath: 可选 str，仅刮削单个文件（绝对路径）
+    """
+    with _SCAN_LOCK:
+        if SCAN_STATE["isScanning"]:
+            return api_error("Scan already in progress", BizCode.SCAN_BUSY)
+        SCAN_STATE["isScanning"] = True
+        SCAN_STATE["phase"] = "queued"
+        SCAN_STATE["phaseDetail"] = "已收到请求，准备启动线程"
+        SCAN_STATE["lastUpdatedAt"] = time.time()
+
+    data = request.get_json(silent=True) or {}
     target_id = data.get('targetSourceId')
-    
+    target_path = data.get('filePath')
+    limit_raw = data.get('limit')
+    try:
+        limit = int(limit_raw) if limit_raw is not None else None
+        if limit is not None and limit <= 0:
+            limit = None
+    except (TypeError, ValueError):
+        limit = None
+
+    # 单文件模式必须指定源（否则不知道读哪个适配器）
+    if target_path and not target_id:
+        with _SCAN_LOCK:
+            SCAN_STATE["isScanning"] = False
+        return api_error("filePath requires targetSourceId", BizCode.PARAM_ERROR)
+
     app = current_app._get_current_object()
 
-    thread = threading.Thread(target=scanner_task, args=(app, target_id))
+    thread = threading.Thread(
+        target=scanner_task,
+        kwargs={
+            'app': app,
+            'target_source_id': target_id,
+            'limit': limit,
+            'target_path': target_path,
+        },
+    )
     thread.daemon = True
     thread.start()
 
-    return api_response(data=None, message="Scanner started")
+    return api_response(
+        data={'limit': limit, 'targetSourceId': target_id, 'filePath': target_path},
+        message="Scanner started",
+    )
+
+@bp.route('/actions/scan/stop', methods=['POST'])
+@require_role('admin')
+def stop_scan():
+    """请求停止当前扫描。worker 会在下一轮检查时退出"""
+    if not SCAN_STATE["isScanning"]:
+        return api_error("No scan in progress", BizCode.PARAM_ERROR)
+    _update_scan_state(stopRequested=True)
+    return api_response(data=None, message="Stop requested")
 
 @bp.route('/status', methods=['GET'])
 def get_scan_status():
@@ -260,7 +429,7 @@ MAX_GENRE_LENGTH = 64
 
 
 def _get_actor_role():
-    role = (request.headers.get('X-Role', 'user') or 'user').strip().lower()
+    role = (current_user_role() or 'user').strip().lower()
     if role in ('admin', 'maintainer'):
         return 'admin'
     return 'user'
@@ -373,6 +542,7 @@ def _validate_cover_upload(file_storage):
 
 
 @bp.route('/songs/<int:id>/metadata', methods=['PATCH'])
+@require_role('admin')
 def update_song_metadata(id):
     media = db.session.get(MediaFile, id)
     if not media:
@@ -381,7 +551,7 @@ def update_song_metadata(id):
     payload = request.get_json() or {}
     mode = payload.get('mode', 'db_only')
     patch = payload.get('patch', {})
-    actor = request.headers.get('X-Actor', 'default-user')
+    actor = current_user_id()
     role = _get_actor_role()
 
     if mode != 'db_only':
@@ -408,12 +578,13 @@ def update_song_metadata(id):
 
 
 @bp.route('/songs/metadata/batch', methods=['POST'])
+@require_role('admin')
 def batch_update_song_metadata():
     payload = request.get_json() or {}
     mode = payload.get('mode', 'db_only')
     ids = payload.get('ids', [])
     patch = payload.get('patch', {})
-    actor = request.headers.get('X-Actor', 'default-user')
+    actor = current_user_id()
     role = _get_actor_role()
 
     if mode != 'db_only':
@@ -471,6 +642,7 @@ def get_song_metadata_audits(id):
 
 
 @bp.route('/songs/<int:id>/metadata/rollback/<int:audit_id>', methods=['POST'])
+@require_role('admin')
 def rollback_song_metadata(id, audit_id):
     media = db.session.get(MediaFile, id)
     if not media:
@@ -480,7 +652,7 @@ def rollback_song_metadata(id, audit_id):
     if not audit or audit.song_id != id:
         return api_error('Audit record not found', BizCode.NOT_FOUND, 404)
 
-    actor = request.headers.get('X-Actor', 'default-user')
+    actor = current_user_id()
 
     try:
         rollback_patch = {}
@@ -508,6 +680,7 @@ def rollback_song_metadata(id, audit_id):
 
 
 @bp.route('/songs/<int:id>/cover', methods=['POST'])
+@require_role('admin')
 def upload_song_cover(id):
     media = db.session.get(MediaFile, id)
     if not media:
@@ -539,6 +712,7 @@ def upload_song_cover(id):
 
 
 @bp.route('/songs/<int:id>/cover', methods=['DELETE'])
+@require_role('admin')
 def delete_song_cover(id):
     media = db.session.get(MediaFile, id)
     if not media:
@@ -558,9 +732,360 @@ def delete_song_cover(id):
     }, message='Song manual cover removed')
 
 
+@bp.route('/songs/<int:id>/lyrics', methods=['POST'])
+@require_role('admin')
+def upload_song_lyrics(id):
+    media = db.session.get(MediaFile, id)
+
+    upload_filename = None
+    upload_size = None
+    if request.content_type and 'multipart' in request.content_type:
+        f = request.files.get('lyrics')
+        if f:
+            upload_filename = f.filename
+
+    def _record(status, error=None):
+        try:
+            db.session.add(UploadHistory(
+                kind='lyrics',
+                status=status,
+                filename=upload_filename,
+                file_size=upload_size,
+                song_id=id if media else None,
+                source_id=media.source_id if media else None,
+                target_path=None,
+                actor=current_user_id() or 'system',
+                error=error,
+            ))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+
+    if not media:
+        _record('failed', error='Song not found')
+        return api_error('Song not found', BizCode.NOT_FOUND, 404)
+
+    lrc_content = None
+
+    if request.content_type and 'multipart' in request.content_type:
+        file = request.files.get('lyrics')
+        if not file:
+            _record('failed', error='lyrics file required')
+            return api_error('lyrics file required', BizCode.PARAM_ERROR)
+        upload_filename = file.filename
+        filename = (file.filename or '').lower()
+        if not filename.endswith(('.lrc', '.txt')):
+            _record('failed', error='file must be .lrc or .txt')
+            return api_error('file must be .lrc or .txt', BizCode.PARAM_ERROR)
+        raw = file.read()
+        upload_size = len(raw)
+        if len(raw) > 500 * 1024:
+            _record('failed', error='file too large (max 500KB)')
+            return api_error('file too large (max 500KB)', BizCode.PARAM_ERROR)
+        lrc_content = raw.decode('utf-8', errors='replace')
+    else:
+        payload = request.get_json(silent=True) or {}
+        lrc_content = payload.get('lrcContent')
+        if lrc_content:
+            upload_size = len(lrc_content.encode('utf-8'))
+
+    if not lrc_content or not lrc_content.strip():
+        _record('failed', error='lyrics content is empty')
+        return api_error('lyrics content is empty', BizCode.PARAM_ERROR)
+
+    lyrics_id = save_lyrics_file(lrc_content)
+    media.manual_lyrics_id = lyrics_id
+    media.lyrics_source = 'manual'
+    db.session.commit()
+
+    _record('success')
+
+    return api_response(data={
+        'lyricsSource': 'manual',
+        'lyricsId': lyrics_id,
+    })
+
+
+@bp.route('/songs/<int:id>/lyrics', methods=['DELETE'])
+@require_role('admin')
+def delete_song_lyrics(id):
+    media = db.session.get(MediaFile, id)
+    if not media:
+        return api_error('Song not found', BizCode.NOT_FOUND, 404)
+
+    had_manual = bool(media.manual_lyrics_id)
+    media.manual_lyrics_id = None
+    media.lyrics_source = 'none'
+    db.session.commit()
+
+    return api_response(data={
+        'removedManualLyrics': had_manual,
+        'lyricsSource': 'none',
+    })
+
+
+ALLOWED_AUDIO_EXTENSIONS = {'.mp3', '.flac', '.m4a', '.wav'}
+WRITABLE_SOURCE_TYPES = {'local', 'webdav'}
+
+
+@bp.route('/upload-config', methods=['GET'])
+def upload_config():
+    return api_response(data={
+        'allowedExtensions': sorted(ALLOWED_AUDIO_EXTENSIONS),
+        'softLimitMB': current_app.config.get('UPLOAD_SOFT_LIMIT_MB', 300),
+        'hardLimit': None,
+    })
+
+
+def _process_one_upload(file_storage, source, target_path_raw, actor):
+    """处理单个文件的上传：写存储 + 入库 + 落历史。
+
+    返回 (ok_payload | None, failed_payload | None)。两者必有其一。
+    """
+    filename = file_storage.filename if file_storage else None
+    file_size = None
+    dest_path = None
+    source_id = source.id if source else None
+
+    def _record(status, song_id=None, error=None, dest=None):
+        try:
+            db.session.add(UploadHistory(
+                kind='song',
+                status=status,
+                filename=filename,
+                file_size=file_size,
+                song_id=song_id,
+                source_id=source_id,
+                target_path=dest or target_path_raw,
+                actor=actor or 'system',
+                error=error,
+            ))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+
+    if not file_storage or not file_storage.filename:
+        msg = 'audio file required'
+        _record('failed', error=msg)
+        return None, {'filename': filename, 'error': msg}
+
+    ext = os.path.splitext(filename)[1].lower()
+    if ext not in ALLOWED_AUDIO_EXTENSIONS:
+        msg = f'unsupported format, allowed: {", ".join(ALLOWED_AUDIO_EXTENSIONS)}'
+        _record('failed', error=msg)
+        return None, {'filename': filename, 'error': msg}
+
+    file_data = file_storage.read()
+    file_size = len(file_data)
+    dest_path = target_path_raw.rstrip('/') + '/' + filename
+
+    try:
+        adapter = StorageEngine.get_adapter(source.type, source.config)
+        success, msg = adapter.write_file(dest_path, file_data)
+        if not success:
+            err = f'write failed: {msg}'
+            _record('failed', error=err, dest=dest_path)
+            return None, {'filename': filename, 'error': err}
+    except Exception as e:
+        err = f'upload error: {str(e)}'
+        _record('failed', error=err, dest=dest_path)
+        return None, {'filename': filename, 'error': err}
+
+    meta = parse_audio_metadata(file_data, filename)
+
+    existing = MediaFile.query.filter_by(source_id=source_id, file_path=dest_path).first()
+    media = existing if existing else MediaFile(file_path=dest_path, source_id=source_id)
+
+    media.file_name = filename
+    media.file_size = file_size
+    media.mime_type = meta.get('mimeType', 'audio/mpeg')
+    media.title = meta.get('title')
+    media.artist = meta.get('artist')
+    media.album = meta.get('album')
+    media.duration = meta.get('duration')
+    media.bitrate = meta.get('bitrate')
+    media.sample_rate = meta.get('sampleRate')
+    media.bits_per_sample = meta.get('bitsPerSample', 0)
+    media.channels = meta.get('channels', 0)
+    media.codec = meta.get('codec')
+    media.year = meta.get('year')
+    media.genre = meta.get('genre')
+    media.track_number = meta.get('trackNumber', 0)
+
+    cover_data = meta.get('coverBase64')
+    if cover_data:
+        cover_id = save_cover_to_cache(cover_data, source='embedded', entity='songs')
+        if cover_id:
+            media.cover_id = cover_id
+            media.cover_source = 'embedded'
+
+    db.session.add(media)
+    db.session.commit()
+
+    _record('success', song_id=media.id, dest=dest_path)
+
+    return {
+        'id': media.id,
+        'title': media.title,
+        'artist': media.artist,
+        'album': media.album,
+        'duration': media.duration,
+        'filePath': media.file_path,
+        'sourceId': media.source_id,
+        'filename': filename,
+    }, None
+
+
+@bp.route('/songs/upload', methods=['POST'])
+@require_role('admin')
+def upload_song():
+    files_multi = request.files.getlist('files')
+    files_multi = [f for f in files_multi if f and f.filename]
+
+    is_batch = len(files_multi) > 0
+    if not is_batch:
+        single = request.files.get('file')
+        files_multi = [single] if (single and single.filename) else []
+
+    source_id = request.form.get('sourceId')
+    target_path_raw = (request.form.get('path', '/').strip() or '/')
+    actor = current_user_id()
+
+    def _record_failure(filename, error, dest=None):
+        try:
+            db.session.add(UploadHistory(
+                kind='song',
+                status='failed',
+                filename=filename,
+                file_size=None,
+                song_id=None,
+                source_id=source_id,
+                target_path=dest or target_path_raw,
+                actor=actor or 'system',
+                error=error,
+            ))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+
+    if not files_multi:
+        if request.content_type and 'multipart' in request.content_type and request.content_length:
+            msg = ('multipart parse failed — if filename contains non-ASCII characters, '
+                   'ensure the client sends UTF-8 encoded Content-Disposition headers')
+            _record_failure(None, msg)
+            return api_error(msg, BizCode.PARAM_ERROR)
+        _record_failure(None, 'audio file required')
+        return api_error('audio file required', BizCode.PARAM_ERROR)
+
+    if not source_id:
+        for f in files_multi:
+            _record_failure(f.filename, 'sourceId required')
+        return api_error('sourceId required', BizCode.PARAM_ERROR)
+
+    source = db.session.get(StorageSource, source_id)
+    if not source:
+        for f in files_multi:
+            _record_failure(f.filename, 'storage source not found')
+        return api_error('storage source not found', BizCode.NOT_FOUND, 404)
+
+    if source.type not in WRITABLE_SOURCE_TYPES:
+        msg = f'source type "{source.type}" does not support upload'
+        for f in files_multi:
+            _record_failure(f.filename, msg)
+        return api_error(msg, BizCode.SOURCE_OFFLINE)
+
+    if not is_batch:
+        ok, failed = _process_one_upload(files_multi[0], source, target_path_raw, actor)
+        if failed:
+            err = failed['error']
+            if 'unsupported format' in err or err == 'audio file required':
+                code = BizCode.PARAM_ERROR
+            elif err.startswith('write failed'):
+                code = BizCode.SOURCE_OFFLINE
+            else:
+                code = BizCode.SERVER_ERROR
+            return api_error(err, code, 500 if code == BizCode.SERVER_ERROR else 400)
+        return api_response(data=ok, message='Song uploaded')
+
+    ok_list, failed_list = [], []
+    for f in files_multi:
+        ok, failed = _process_one_upload(f, source, target_path_raw, actor)
+        if ok:
+            ok_list.append(ok)
+        else:
+            failed_list.append(failed)
+
+    return api_response(data={
+        'total': len(files_multi),
+        'successCount': len(ok_list),
+        'failedCount': len(failed_list),
+        'ok': ok_list,
+        'failed': failed_list,
+    }, message=f'Batch upload finished: {len(ok_list)} ok, {len(failed_list)} failed')
+
+
 @bp.route('/covers/<string:cover_id>', methods=['GET'])
 def get_cover_image(cover_id):
     file_path = get_cover_absolute_path(cover_id)
     if not file_path:
         return "Cover not found", 404
     return send_file(file_path, max_age=86400 * 30)
+
+
+@bp.route('/uploads', methods=['GET'])
+@require_role('admin')
+def list_upload_history():
+    kind = request.args.get('kind')
+    status = request.args.get('status')
+    try:
+        page = max(1, int(request.args.get('page', 1)))
+        page_size = max(1, min(200, int(request.args.get('pageSize', 20))))
+    except (TypeError, ValueError):
+        return api_error('page/pageSize must be integers', BizCode.PARAM_ERROR)
+
+    q = UploadHistory.query
+    if kind in ('song', 'lyrics'):
+        q = q.filter(UploadHistory.kind == kind)
+    if status in ('success', 'failed'):
+        q = q.filter(UploadHistory.status == status)
+
+    total = q.count()
+    rows = (q.order_by(UploadHistory.created_at.desc())
+              .offset((page - 1) * page_size)
+              .limit(page_size)
+              .all())
+
+    return api_response(data={
+        'total': total,
+        'page': page,
+        'pageSize': page_size,
+        'items': [r.to_dict() for r in rows],
+    })
+
+
+@bp.route('/uploads/<int:id>', methods=['DELETE'])
+@require_role('admin')
+def delete_upload_history(id):
+    row = db.session.get(UploadHistory, id)
+    if not row:
+        return api_error('history record not found', BizCode.NOT_FOUND, 404)
+    db.session.delete(row)
+    db.session.commit()
+    return api_response(data={'id': str(id)}, message='History record deleted')
+
+
+@bp.route('/uploads', methods=['DELETE'])
+@require_role('admin')
+def clear_upload_history():
+    kind = request.args.get('kind')
+    status = request.args.get('status')
+
+    q = UploadHistory.query
+    if kind in ('song', 'lyrics'):
+        q = q.filter(UploadHistory.kind == kind)
+    if status in ('success', 'failed'):
+        q = q.filter(UploadHistory.status == status)
+
+    deleted = q.delete(synchronize_session=False)
+    db.session.commit()
+    return api_response(data={'deleted': deleted}, message='History cleared')

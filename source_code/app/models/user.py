@@ -10,6 +10,12 @@ class User(db.Model):
     avatar_url = db.Column(db.String(256))
     vip_level = db.Column(db.Integer, default=0)
 
+    username = db.Column(db.String(64), unique=True, nullable=True, index=True)
+    password_hash = db.Column(db.String(128), nullable=True)
+    role = db.Column(db.String(16), nullable=False, default='user')
+    is_active = db.Column(db.Boolean, nullable=False, default=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
     # [Safe Reference] 使用字符串 'Playlist' 避免导入模块，防止循环依赖
     playlists = db.relationship('Playlist', back_populates='creator', lazy='dynamic')
 

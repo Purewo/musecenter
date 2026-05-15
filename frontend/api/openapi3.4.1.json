@@ -1,0 +1,367 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "SuperSystem Music Core API",
+    "version": "3.4.1",
+    "description": "基于《前端意图驱动架构》重构的音乐中心 API。\n\n**修改日志 (v3.4.1 - 字段标准化)：**\n* [Refactor] **字段重命名**: 统一使用标准网络术语 `host`, `path`, `share` 替代易混淆的 `endpoint`, `rootPath`, `shareName`。\n* [Refactor] **WebDAV**: `useHttps` 重命名为 `secure`。\n\n**状态图例 (x-status)：**\n* 🔴 `0-failed`: 接口无法连通\n* ⚪ `1-pending`: 未开发\n* 🟡 `2-experimental`: 已开发未验证\n* 🟢 `4-stable`: 验证通过",
+    "contact": {
+      "name": "SuperSystem Arch Team"
+    },
+    "x-audience": "internal-frontend"
+  },
+  "servers": [
+    {
+      "url": "https://music.gameuniverse.top/api",
+      "description": "Production",
+      "x-environment": "production"
+    }
+  ],
+  "security": [
+    {
+      "BearerAuth": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "Storage",
+      "description": "存储源管理 (FTP/SMB/Local)",
+      "x-ui-domain": "SystemSettings"
+    },
+    {
+      "name": "Library",
+      "description": "核心媒体库管理",
+      "x-ui-domain": "MediaLibrary"
+    }
+  ],
+  "paths": {
+    "/storage/sources": {
+      "get": {
+        "tags": [
+          "Storage"
+        ],
+        "summary": "获取存储源列表",
+        "description": "返回所有已配置的存储源。注意：响应体中的 config 字段结构会根据 type 不同而变化，且 password 字段会被脱敏。",
+        "operationId": "getStorageSources",
+        "x-status": "2-experimental",
+        "responses": {
+          "200": {
+            "description": "Sources List",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageSourceListResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Storage"
+        ],
+        "summary": "添加存储源",
+        "description": "添加新的挂载点。请求体是多态的，必须根据 type 提供对应的 config 结构。",
+        "operationId": "addStorageSource",
+        "x-status": "2-experimental",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StorageSourceCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageSourceResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/storage/sources/{id}": {
+      "delete": {
+        "tags": [
+          "Storage"
+        ],
+        "summary": "移除存储源",
+        "description": "移除挂载配置。可选是否清理该源下的歌曲数据。",
+        "operationId": "deleteStorageSource",
+        "x-status": "2-experimental",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cleanupData",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": true
+            },
+            "description": "是否同时从数据库删除该源扫描到的歌曲"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoidResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/storage/sources/test": {
+      "post": {
+        "tags": [
+          "Storage"
+        ],
+        "summary": "测试连通性",
+        "description": "测试配置是否有效。请求体结构同创建接口。",
+        "operationId": "testStorageConnection",
+        "x-status": "2-experimental",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StorageSourceCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Test Result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["code", "data"],
+                  "properties": {
+                    "code": {"type": "integer"},
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "success": {"type": "boolean"},
+                        "latencyMs": {"type": "integer"},
+                        "message": {"type": "string"}
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/library/actions/scan": {
+      "post": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "触发扫描 (支持精准扫描)",
+        "description": "触发全库或特定源的扫描任务。扫描是异步的。",
+        "operationId": "triggerLibraryScan",
+        "x-status": "2-experimental",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "targetSourceId": {
+                    "type": "string",
+                    "description": "指定扫描的源 ID。若为空，则扫描所有源 (不推荐)。"
+                  },
+                  "fullRescan": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "是否强制全量重扫（忽略最后修改时间）"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Task Started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoidResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    },
+    "schemas": {
+      "VoidResponse": {
+        "type": "object",
+        "properties": {
+          "code": {"type": "integer", "default": 20000},
+          "message": {"type": "string"},
+          "data": {"nullable": true}
+        }
+      },
+      "StorageSourceCreateRequest": {
+        "description": "多态请求体，根据 type 字段决定 config 的结构。",
+        "oneOf": [
+          { "$ref": "#/components/schemas/LocalStorageRequest" },
+          { "$ref": "#/components/schemas/SmbStorageRequest" },
+          { "$ref": "#/components/schemas/FtpStorageRequest" },
+          { "$ref": "#/components/schemas/WebdavStorageRequest" }
+        ],
+        "discriminator": {
+          "propertyName": "type",
+          "mapping": {
+            "local": "#/components/schemas/LocalStorageRequest",
+            "smb": "#/components/schemas/SmbStorageRequest",
+            "ftp": "#/components/schemas/FtpStorageRequest",
+            "webdav": "#/components/schemas/WebdavStorageRequest"
+          }
+        }
+      },
+      "LocalStorageRequest": {
+        "type": "object",
+        "required": ["name", "type", "config"],
+        "properties": {
+          "name": { "type": "string" },
+          "type": { "type": "string", "enum": ["local"] },
+          "config": {
+            "type": "object",
+            "required": ["path"],
+            "properties": {
+              "path": { "type": "string", "description": "本地绝对路径", "example": "/var/media/music" }
+            }
+          }
+        }
+      },
+      "SmbStorageRequest": {
+        "type": "object",
+        "required": ["name", "type", "config"],
+        "properties": {
+          "name": { "type": "string" },
+          "type": { "type": "string", "enum": ["smb"] },
+          "config": {
+            "type": "object",
+            "required": ["host", "username", "password", "share"],
+            "properties": {
+              "host": { "type": "string", "description": "主机 IP 或域名", "example": "192.168.1.100" },
+              "username": { "type": "string" },
+              "password": { "type": "string" },
+              "share": { "type": "string", "description": "共享文件夹名称", "example": "Public" },
+              "workgroup": { "type": "string", "default": "WORKGROUP" },
+              "path": { "type": "string", "description": "共享内的子路径", "default": "/" }
+            }
+          }
+        }
+      },
+      "FtpStorageRequest": {
+        "type": "object",
+        "required": ["name", "type", "config"],
+        "properties": {
+          "name": { "type": "string" },
+          "type": { "type": "string", "enum": ["ftp"] },
+          "config": {
+            "type": "object",
+            "required": ["host", "username", "password"],
+            "properties": {
+              "host": { "type": "string", "example": "ftp.example.com" },
+              "port": { "type": "integer", "default": 21 },
+              "username": { "type": "string" },
+              "password": { "type": "string" },
+              "path": { "type": "string", "default": "/" }
+            }
+          }
+        }
+      },
+      "WebdavStorageRequest": {
+        "type": "object",
+        "required": ["name", "type", "config"],
+        "properties": {
+          "name": { "type": "string" },
+          "type": { "type": "string", "enum": ["webdav"] },
+          "config": {
+            "type": "object",
+            "required": ["host", "username", "password"],
+            "properties": {
+              "host": { "type": "string", "example": "webdav.myserver.com" },
+              "port": { "type": "integer", "default": 443 },
+              "secure": { "type": "boolean", "default": true, "description": "Use HTTPS" },
+              "username": { "type": "string" },
+              "password": { "type": "string" },
+              "path": { "type": "string", "description": "Base URL Path", "default": "/dav" }
+            }
+          }
+        }
+      },
+      "StorageSource": {
+        "type": "object",
+        "description": "统一的存储源对象，config 字段根据 type 多态变化。",
+        "required": ["id", "name", "type", "status", "config"],
+        "properties": {
+          "id": {"type": "string"},
+          "name": {"type": "string"},
+          "type": {"type": "string", "enum": ["local", "smb", "ftp", "webdav"]},
+          "status": {"type": "string", "enum": ["connected", "offline", "error"]},
+          "config": {
+            "type": "object",
+            "description": "多态配置信息 (已脱敏)",
+            "additionalProperties": true
+          }
+        }
+      },
+      "StorageSourceListResponse": {
+        "type": "object",
+        "properties": {
+          "code": {"type": "integer", "default": 20000},
+          "message": {"type": "string"},
+          "data": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/StorageSource"}
+          }
+        }
+      },
+      "StorageSourceResponse": {
+        "type": "object",
+        "properties": {
+          "code": {"type": "integer", "default": 20000},
+          "message": {"type": "string"},
+          "data": {"$ref": "#/components/schemas/StorageSource"}
+        }
+      }
+    }
+  }
+}

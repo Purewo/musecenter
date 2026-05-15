@@ -48,6 +48,10 @@ class MediaFile(db.Model):
     # 封面来源：manual / embedded / folder / remote / none
     cover_source = db.Column(db.String(32), default='none', index=True)
 
+    # 歌词
+    manual_lyrics_id = db.Column(db.String(64), nullable=True)
+    lyrics_source = db.Column(db.String(32), default='none')
+
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 

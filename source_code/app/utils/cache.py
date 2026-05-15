@@ -15,6 +15,46 @@ def get_cache_root():
     return cache_dir
 
 
+def get_lyrics_cache_root():
+    """获取歌词缓存根目录绝对路径，不存在则创建"""
+    base_dir = os.path.abspath(os.path.dirname(os.path.dirname(os.path.dirname(__file__))))
+    cache_dir = os.path.join(base_dir, 'cache', 'lyrics', 'manual')
+    os.makedirs(cache_dir, exist_ok=True)
+    return cache_dir
+
+
+def save_lyrics_file(content: str) -> str | None:
+    """保存歌词文本到缓存，返回 MD5 ID。"""
+    if not content or not content.strip():
+        return None
+    data = content.encode('utf-8')
+    md5_hash = hashlib.md5(data).hexdigest()
+    cache_dir = get_lyrics_cache_root()
+    file_path = os.path.join(cache_dir, f"{md5_hash}.lrc")
+    if not os.path.exists(file_path):
+        with open(file_path, 'w', encoding='utf-8') as f:
+            f.write(content)
+    return md5_hash
+
+
+def get_lyrics_path(lyrics_id: str) -> str | None:
+    """根据 lyrics_id 获取歌词文件绝对路径，不存在返回 None。"""
+    if not lyrics_id:
+        return None
+    cache_dir = get_lyrics_cache_root()
+    file_path = os.path.join(cache_dir, f"{lyrics_id}.lrc")
+    return file_path if os.path.exists(file_path) else None
+
+
+def read_lyrics_file(lyrics_id: str) -> str | None:
+    """读取歌词文件内容，不存在返回 None。"""
+    path = get_lyrics_path(lyrics_id)
+    if not path:
+        return None
+    with open(path, 'r', encoding='utf-8') as f:
+        return f.read()
+
+
 def get_cache_path(source='embedded', entity='songs'):
     """获取分层缓存目录绝对路径，不存在则创建"""
     cache_dir = os.path.join(get_cache_root(), source, entity)

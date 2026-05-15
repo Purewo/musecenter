@@ -3,10 +3,29 @@ source_code/config_local.py
 
 # Database
 source_code/app.db
+source_code/app.db-journal
 
 # Logs
 source_code/error.log
+source_code/access.log
+source_code/backend.err.log
+source_code/backend.out.log
 *.log
+
+# Runtime cache (cover art / lyrics)
+source_code/cache/
+
+# Test artifacts / scratch files
+source_code/test/
+test_small.mp3
+
+# Frontend bundle archive (source is in frontend/)
+remix_-*.zip
+
+# Frontend build/install
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
 
 # Python
 __pycache__/

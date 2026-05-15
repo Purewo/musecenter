@@ -1,0 +1,6 @@
+{
+  "name": "Remix: 音乐中心SonicFlow - Intelligent Music Player",
+  "description": "A comprehensive music streaming application featuring AI-powered search, listening history, favorites management, and dynamic poster generation using Gemini.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
