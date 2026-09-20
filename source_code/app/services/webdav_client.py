@@ -247,6 +247,10 @@ class WebDAVClient:
         self.base_url = config.get('baseUrl')
         self.username = config.get('username')
         self.password = config.get('password')
+        # Certificate verification remains enabled unless the source
+        # explicitly opts into ignoring HTTPS certificate errors.
+        self.skip_cert_verify = bool(config.get('skipCertVerify', False))
+        self.verify_ssl = not self.skip_cert_verify
 
         # 确保 base_url 以 / 结尾
         if not self.base_url.endswith('/'):
@@ -264,10 +268,14 @@ class WebDAVClient:
                 full_url,
                 data=data,
                 auth=(self.username, self.password),
+                headers={'Content-Type': 'application/octet-stream'},
                 timeout=(30, None),
+                verify=self.verify_ssl,
             )
             if resp.status_code in (200, 201, 204):
                 return True, 'ok'
+            if resp.status_code == 405:
+                return False, 'PUT rejected with 405 Method Not Allowed; the WebDAV source may be read-only or may not allow uploads at this path'
             return False, f'PUT failed: {resp.status_code} {resp.reason}'
         except Exception as e:
             return False, str(e)
@@ -298,7 +306,8 @@ class WebDAVClient:
                 full_url,
                 auth=(self.username, self.password),
                 headers=headers,
-                timeout=60
+                timeout=60,
+                verify=self.verify_ssl,
             )
 
             if response.status_code >= 400:
@@ -342,7 +351,8 @@ class WebDAVClient:
                 headers=headers,
                 stream=True,
                 allow_redirects=False,
-                timeout=20
+                timeout=20,
+                verify=self.verify_ssl,
             )
             
             # [Debug] 显式打印上游返回的状态码
@@ -385,7 +395,8 @@ class WebDAVClient:
                 auth=(self.username, self.password),
                 headers=headers,
                 allow_redirects=True,
-                timeout=10
+                timeout=10,
+                verify=self.verify_ssl,
             )
             if response.status_code in [200, 206]:
                 return response.content

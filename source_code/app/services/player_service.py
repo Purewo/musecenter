@@ -48,6 +48,23 @@ def stream_file(track_id, range_header=None, mode='redirect'):
     # Adapter returns a flask.Response (Local/SMB/FTP) OR a requests.Response (WebDAV)
     upstream = adapter.get_stream_response(media.file_path, range_header)
 
+    # Older upload records used an unqualified path such as /song.flac for
+    # WebDAV. Resolve that legacy path against the source root so already
+    # uploaded songs remain playable without a manual rescan.
+    if source.type == 'webdav' and hasattr(adapter, 'canonical_path'):
+        failed_upstream = upstream is None or (
+            hasattr(upstream, 'status_code') and upstream.status_code >= 400
+        )
+        if failed_upstream:
+            canonical = adapter.canonical_path(media.file_path)
+            if canonical != media.file_path:
+                upstream = adapter.get_stream_response(canonical, range_header)
+                if upstream is not None and (
+                    not hasattr(upstream, 'status_code') or upstream.status_code < 400
+                ):
+                    media.file_path = canonical
+                    db.session.commit()
+
     if not upstream:
         return Response("Upstream connection failed", status=502)
 

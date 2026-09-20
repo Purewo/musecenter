@@ -1,5 +1,5 @@
 
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Song, DownloadItem, UploadItem } from '../types';
 import { 
   Play, 
@@ -23,6 +23,8 @@ import { useStorageSources } from '../hooks/useStorageSources';
 import { useUploadHistory } from '../hooks/useUploadHistory';
 import { LazyImage } from './common/LazyImage';
 
+import { UploadDestination, UploadDestinationModal } from './UploadDestinationModal';
+
 type TabType = 'downloading' | 'downloaded' | 'uploading' | 'uploaded';
 
 interface LocalDownloadsProps {
@@ -33,7 +35,7 @@ interface LocalDownloadsProps {
   onRemoveDownload: (id: string) => void;
   onPlay: (song: Song) => void;
   onClearCompletedDownloads: () => void;
-  onStartUpload: (file: File, destType: 'webdav' | 'backend', destName: string, sourceId?: string, backendPath?: string, onComplete?: () => void) => void;
+  onStartUpload: (file: File | File[], destType: 'webdav' | 'backend', destName: string, sourceId?: string, backendPath?: string, onComplete?: () => void) => void;
   onRemoveUpload: (id: string) => void;
   onClearCompletedUploads: () => void;
   showToast?: (msg: string, type?: any) => void;
@@ -100,8 +102,6 @@ export const LocalDownloads: React.FC<LocalDownloadsProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<TabType>('downloading');
   const [showDestinationModal, setShowDestinationModal] = useState(false);
-  const [selectedDestination, setSelectedDestination] = useState<string>('webdav');
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const { sources: storageSources, loading: sourcesLoading } = useStorageSources();
   const { history: backendUploadHistory, fetchHistory: fetchBackendHistory, loading: historyLoading } = useUploadHistory();
@@ -112,7 +112,7 @@ export const LocalDownloads: React.FC<LocalDownloadsProps> = ({
   const uploadingItems = uploads.filter(u => u.status !== 'completed');
   const completedUploads = uploads.filter(u => u.status === 'completed');
 
-  const activeCount = downloadingItems.length + uploadingItems.length;
+  const activeCount = downloadingItems.length + uploads.filter(u => u.status === 'uploading').length;
 
   const config = getConfig();
   const webDavDestination = config.baseUrl;
@@ -124,34 +124,20 @@ export const LocalDownloads: React.FC<LocalDownloadsProps> = ({
   }, [activeTab, fetchBackendHistory]);
 
   const handleUploadClick = () => {
-      // Set default to first available backend source if available, otherwise webdav
-      if (storageSources && storageSources.length > 0 && selectedDestination === 'webdav') {
-          setSelectedDestination(`backend:${storageSources[0].id}`);
-      }
       setShowDestinationModal(true);
   };
 
-  const handleDestinationConfirm = () => {
-      setShowDestinationModal(false);
-      fileInputRef.current?.click();
-  };
+  const handleFilesSelected = (files: File[], destination: UploadDestination) => {
+      if (showToast) showToast(`已将 ${files.length} 个文件加入上传队列`, 'info');
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-      if (e.target.files && e.target.files.length > 0) {
-          const files = Array.from(e.target.files);
-          if (showToast) showToast(`已将 ${files.length} 个文件加入上传队列`, 'info');
-          
-          if (selectedDestination === 'webdav') {
-              onStartUpload(files, 'webdav', `WebDAV - ${webDavDestination}`);
-          } else if (selectedDestination.startsWith('backend:')) {
-              const sourceId = selectedDestination.split(':')[1];
-              const source = storageSources.find(s => s.id === sourceId);
-              onStartUpload(files, 'backend', `Backend - ${source?.name || sourceId}`, sourceId, '/', () => {
-                  if (showToast) showToast(`上传成功: ${files.length}个文件`, 'success');
-              });
-          }
+      if (destination.type === 'webdav') {
+          onStartUpload(files, 'webdav', destination.name);
+          return;
       }
-      if (e.target.value) e.target.value = '';
+
+      onStartUpload(files, 'backend', destination.name, destination.sourceId, '/', () => {
+          if (showToast) showToast(`上传成功: ${files.length}个文件`, 'success');
+      });
   };
 
   // --- Bulk Actions ---
@@ -180,96 +166,19 @@ export const LocalDownloads: React.FC<LocalDownloadsProps> = ({
   return (
     <div className="flex flex-col h-full bg-slate-50/50 select-none overflow-hidden animate-in fade-in slide-in-from-right-4 duration-300 relative pt-12 md:pt-0">
       
-      <input type="file" multiple ref={fileInputRef} className="hidden" onChange={handleFileChange} />
-
-      {/* Destination Modal */}
-      {showDestinationModal && (
-          <div className="absolute inset-0 z-50 bg-black/20 backdrop-blur-sm flex items-center justify-center p-4">
-              <div className="bg-white rounded-[32px] shadow-2xl p-8 w-full max-w-sm md:w-96 animate-in zoom-in-95 duration-200 border border-white/60">
-                  <h3 className="text-xl font-black text-slate-800 mb-6 flex items-center gap-3">
-                      <div className="p-2 bg-emerald-100 text-emerald-600 rounded-xl"><UploadCloud size={24} /></div>
-                      选择目标位置
-                  </h3>
-                  
-                  <div className="space-y-3 mb-8 max-h-[40vh] overflow-y-auto custom-scrollbar pr-2">
-                       {/* Backend Sources */}
-                       {sourcesLoading ? (
-                           <div className="text-center py-4 text-sm text-slate-400">Loading sources...</div>
-                       ) : (
-                           storageSources.map(source => (
-                               <div 
-                                   key={source.id}
-                                   onClick={() => setSelectedDestination(`backend:${source.id}`)}
-                                   className={`p-4 border-2 rounded-2xl cursor-pointer flex items-center justify-between group transition-colors ${
-                                       selectedDestination === `backend:${source.id}`
-                                       ? 'border-blue-400 bg-gradient-to-r from-blue-50 to-white' 
-                                       : 'border-slate-100 hover:border-slate-200 bg-white'
-                                   }`}
-                               >
-                                   <div className="flex items-center gap-4">
-                                       <div className={`p-2 rounded-full shadow-sm ${selectedDestination === `backend:${source.id}` ? 'bg-white text-blue-500' : 'bg-slate-50 text-slate-500'}`}>
-                                           <Server size={20} />
-                                       </div>
-                                       <div className="flex flex-col">
-                                           <span className="text-sm font-bold text-slate-700">{source.name}</span>
-                                           <span className="text-[10px] text-slate-400 font-mono truncate max-w-[150px] uppercase">API Server</span>
-                                       </div>
-                                   </div>
-                                   <div className={`w-5 h-5 rounded-full border-[3px] shadow-sm ${
-                                       selectedDestination === `backend:${source.id}`
-                                       ? 'border-blue-500 bg-blue-500' 
-                                       : 'border-slate-300 bg-transparent'
-                                   }`}></div>
-                               </div>
-                           ))
-                       )}
-
-                       {/* WebDAV Fallback */}
-                       <div 
-                           onClick={() => setSelectedDestination('webdav')}
-                           className={`p-4 border-2 rounded-2xl cursor-pointer flex items-center justify-between group transition-colors ${
-                               selectedDestination === 'webdav'
-                               ? 'border-blue-400 bg-gradient-to-r from-blue-50 to-white' 
-                               : 'border-slate-100 hover:border-slate-200 bg-white'
-                           }`}
-                       >
-                           <div className="flex items-center gap-4">
-                               <div className={`p-2 rounded-full shadow-sm ${selectedDestination === 'webdav' ? 'bg-white text-blue-500' : 'bg-slate-50 text-slate-500'}`}><Globe size={20} /></div>
-                               <div className="flex flex-col">
-                                   <span className="text-sm font-bold text-slate-700">WebDAV 服务器</span>
-                                   <span className="text-[10px] text-slate-400 font-mono truncate max-w-[150px]">{webDavDestination}</span>
-                               </div>
-                           </div>
-                           <div className={`w-5 h-5 rounded-full border-[3px] shadow-sm ${
-                               selectedDestination === 'webdav'
-                               ? 'border-blue-500 bg-blue-500' 
-                               : 'border-slate-300 bg-transparent'
-                           }`}></div>
-                       </div>
-                       
-                       <div className="p-4 border-2 border-slate-100 bg-slate-50 rounded-2xl opacity-60 flex items-center gap-4 grayscale pointer-events-none">
-                            <div className="bg-white p-2 rounded-full shadow-sm text-slate-400"><HardDrive size={20} /></div>
-                            <span className="text-sm font-bold text-slate-500">本地缓存 (不可用)</span>
-                       </div>
-                  </div>
-
-                  <div className="flex gap-4">
-                      <button 
-                        onClick={() => setShowDestinationModal(false)}
-                        className="flex-1 py-3 rounded-xl text-slate-500 hover:bg-slate-100 font-bold text-sm transition-colors"
-                      >
-                          取消
-                      </button>
-                      <button 
-                        onClick={handleDestinationConfirm}
-                        className="flex-[2] py-3 rounded-xl bg-gradient-to-r from-emerald-400 to-teal-500 hover:from-emerald-500 hover:to-teal-600 text-white font-bold text-sm shadow-lg shadow-emerald-200 transform hover:scale-[1.02] transition-transform"
-                      >
-                          确认
-                      </button>
-                  </div>
-              </div>
-          </div>
-      )}
+      <UploadDestinationModal
+        isOpen={showDestinationModal}
+        onClose={() => setShowDestinationModal(false)}
+        onFilesSelected={handleFilesSelected}
+        sources={storageSources}
+        sourcesLoading={sourcesLoading}
+        webDavDestination={webDavDestination}
+        defaultDestination={storageSources[0] ? {
+          type: 'backend',
+          name: storageSources[0].name,
+          sourceId: storageSources[0].id,
+        } : { type: 'webdav', name: webDavDestination }}
+      />
 
       {/* --- VIBRANT HEADER SECTION --- */}
       <div className="px-4 md:px-8 pt-4 md:pt-8 pb-2 shrink-0">
@@ -546,7 +455,13 @@ export const LocalDownloads: React.FC<LocalDownloadsProps> = ({
                                         </div>
                                     </div>
                                     <div className="flex items-center gap-3 text-xs font-mono w-full md:w-auto justify-between md:justify-end">
-                                        {item.status === 'error' ? <span className="text-red-500 font-bold bg-red-50 px-2 py-1 rounded">失败</span> : <><span className="text-emerald-500 font-bold">{item.currentSpeed}</span><span className="text-slate-300">|</span><span className="text-slate-500">{item.uploadedSize}/{item.totalSize}</span></>}
+                                         {item.status === 'error' ? (
+                                             <span className="text-red-500 font-bold bg-red-50 px-2 py-1 rounded max-w-full truncate" title={item.error || '上传失败'}>
+                                                 远端写入失败：{item.error || '上传失败'}
+                                             </span>
+                                         ) : (
+                                             <><span className="text-emerald-500 font-bold">{item.currentSpeed}</span><span className="text-slate-300">|</span><span className="text-slate-500">{item.uploadedSize}/{item.totalSize}</span></>
+                                         )}
                                     </div>
                                 </div>
                                 <div className="relative h-1.5 md:h-2 w-full bg-slate-100 rounded-full overflow-hidden">

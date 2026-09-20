@@ -98,6 +98,7 @@ export interface StorageSourceConfig {
   share?: string;
   workgroup?: string;
   secure?: boolean;
+  skipCertVerify?: boolean;
   root?: string; // WebDAV mount point
 }
 
@@ -223,5 +224,6 @@ export interface UploadItem {
   uploadedSize: string;
   totalSize: string;
   destination: string;
-  destinationType: 'webdav';
+  destinationType: 'webdav' | 'backend';
+  error?: string;
 }

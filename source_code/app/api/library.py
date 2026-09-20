@@ -47,6 +47,32 @@ SCAN_STATE = {
 _SCAN_LOCK = threading.Lock()
 
 
+def _normalize_webdav_media_paths(source_id, adapter):
+    """Migrate legacy WebDAV media rows to source-qualified paths."""
+    if not hasattr(adapter, 'canonical_path'):
+        return
+
+    changed = False
+    rows = MediaFile.query.filter_by(source_id=source_id).all()
+    for media in rows:
+        canonical = adapter.canonical_path(media.file_path)
+        if canonical == media.file_path:
+            continue
+
+        duplicate = MediaFile.query.filter_by(
+            source_id=source_id,
+            file_path=canonical,
+        ).first()
+        if duplicate and duplicate.id != media.id:
+            db.session.delete(media)
+        else:
+            media.file_path = canonical
+        changed = True
+
+    if changed:
+        db.session.commit()
+
+
 def _update_scan_state(**kwargs):
     with _SCAN_LOCK:
         SCAN_STATE.update(kwargs)
@@ -66,6 +92,9 @@ def scan_single_source(app, source_id, source_config, source_type, limit=None, t
         )
 
         adapter = StorageEngine.get_adapter(source_type, source_config)
+
+        if source_type == 'webdav':
+            _normalize_webdav_media_paths(source_id, adapter)
 
         # [v3.5.9] Use Context Manager for persistent connections (SFTP/FTP optimization)
         success, latency, msg = adapter.connect()
@@ -881,20 +910,32 @@ def _process_one_upload(file_storage, source, target_path_raw, actor):
 
     try:
         adapter = StorageEngine.get_adapter(source.type, source.config)
+        storage_path = dest_path
+        if source.type == 'webdav' and hasattr(adapter, 'canonical_path'):
+            storage_path = adapter.canonical_path(dest_path)
         success, msg = adapter.write_file(dest_path, file_data)
         if not success:
             err = f'write failed: {msg}'
-            _record('failed', error=err, dest=dest_path)
+            _record('failed', error=err, dest=storage_path)
             return None, {'filename': filename, 'error': err}
     except Exception as e:
         err = f'upload error: {str(e)}'
-        _record('failed', error=err, dest=dest_path)
+        _record('failed', error=err, dest=storage_path if 'storage_path' in locals() else dest_path)
         return None, {'filename': filename, 'error': err}
 
     meta = parse_audio_metadata(file_data, filename)
 
-    existing = MediaFile.query.filter_by(source_id=source_id, file_path=dest_path).first()
-    media = existing if existing else MediaFile(file_path=dest_path, source_id=source_id)
+    existing = MediaFile.query.filter_by(source_id=source_id, file_path=storage_path).first()
+    legacy = None
+    if storage_path != dest_path:
+        legacy = MediaFile.query.filter_by(source_id=source_id, file_path=dest_path).first()
+        if existing is None and legacy is not None:
+            legacy.file_path = storage_path
+            existing = legacy
+        elif existing is not None and legacy is not None and existing.id != legacy.id:
+            db.session.delete(legacy)
+
+    media = existing if existing else MediaFile(file_path=storage_path, source_id=source_id)
 
     media.file_name = filename
     media.file_size = file_size
@@ -922,7 +963,7 @@ def _process_one_upload(file_storage, source, target_path_raw, actor):
     db.session.add(media)
     db.session.commit()
 
-    _record('success', song_id=media.id, dest=dest_path)
+    _record('success', song_id=media.id, dest=storage_path)
 
     return {
         'id': media.id,

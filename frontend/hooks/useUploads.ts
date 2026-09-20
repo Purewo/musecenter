@@ -27,34 +27,16 @@ export const useUploads = () => {
         setUploadQueue(prev => [...newItems, ...prev]);
 
         const uploadTask = async (item: UploadItem) => {
-            let lastUpdate = Date.now();
-            let lastLoaded = 0;
-
             const progressCallback = (loaded: number, total: number) => {
-                const now = Date.now();
-                if (now - lastUpdate > 100 || loaded === total) {
-                    const timeDiff = (now - lastUpdate) / 1000;
-                    const bytesDiff = loaded - lastLoaded;
-                    const speedBytes = bytesDiff / timeDiff;
-                    const speedStr = formatSize(speedBytes) + '/S';
-                    
-                    const progress = (loaded / total) * 100;
-
-                    setUploadQueue(prev => prev.map(u => {
-                        if (u.id === item.id) {
-                            return {
-                                ...u,
-                                progress,
-                                currentSpeed: speedStr,
-                                uploadedSize: formatSize(Math.min(loaded, item.file.size)),
-                            };
-                        }
-                        return u;
-                    }));
-
-                    lastUpdate = now;
-                    lastLoaded = loaded;
-                }
+                // Browser progress only measures bytes sent to the local API.
+                // Hold below 100% until the API confirms remote persistence.
+                const progress = total > 0 ? Math.min(95, (loaded / total) * 95) : 0;
+                setUploadQueue(prev => prev.map(u => u.id === item.id ? {
+                    ...u,
+                    progress,
+                    currentSpeed: '发送中',
+                    uploadedSize: formatSize(Math.min(loaded, item.file.size)),
+                } : u));
             };
 
             try {
@@ -77,25 +59,29 @@ export const useUploads = () => {
                             progress: 100,
                             status: 'completed',
                             currentSpeed: '',
-                            uploadedSize: formatSize(item.file.size)
+                            uploadedSize: formatSize(item.file.size),
+                            error: undefined,
                         };
                     }
                     return u;
                 }));
+                return true;
             } catch (e) {
                 console.error("Upload failed for " + item.fileName, e);
+                const message = e instanceof Error ? e.message : String(e || '上传失败');
                 setUploadQueue(prev => prev.map(u => {
                     if (u.id === item.id) {
-                        return { ...u, status: 'error', currentSpeed: 'Failed' };
+                        return { ...u, status: 'error', currentSpeed: '失败', error: message };
                     }
                     return u;
                 }));
+                return false;
             }
         };
 
         // Run concurrently, but browser constraints to 6 max
-        Promise.allSettled(newItems.map(uploadTask)).then(() => {
-            if (onComplete) {
+        Promise.all(newItems.map(uploadTask)).then(results => {
+            if (onComplete && results.every(Boolean)) {
                 onComplete();
             }
         });

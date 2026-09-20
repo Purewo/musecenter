@@ -16,8 +16,10 @@ import { useBackend } from '../../hooks/useBackend';
 import { useStorageSources } from '../../hooks/useStorageSources';
 import { AddSourceModal } from '../cloud/AddSourceModal';
 import { LocalDownloads } from '../LocalDownloads'; 
+import { UploadDestination, UploadDestinationModal } from '../UploadDestinationModal';
 import { apiClient } from '../../utils/apiClient';
 import { useToast } from '../../contexts/ToastContext';
+import { getConfig } from '../../utils/webdav';
 import { 
     Play, 
     Plus, 
@@ -86,7 +88,7 @@ export const MobileLayout: React.FC<MobileLayoutProps> = (props) => {
     const [isSearchOpen, setIsSearchOpen] = useState(false);
     const [showAddSource, setShowAddSource] = useState(false);
     const [cloudSearchQuery, setCloudSearchQuery] = useState('');
-    const fileInputRef = useRef<HTMLInputElement>(null);
+    const [showUploadDestinationModal, setShowUploadDestinationModal] = useState(false);
     
     // Library Tab State (Persisted for navigation)
     const [libraryTab, setLibraryTab] = useState<'playlists' | 'albums' | 'artists'>('playlists');
@@ -98,7 +100,7 @@ export const MobileLayout: React.FC<MobileLayoutProps> = (props) => {
 
     // Cloud State
     const backend = useBackend();
-    const { sources: storageSources, refresh: refreshSources, removeSource } = useStorageSources();
+    const { sources: storageSources, refresh: refreshSources, removeSource, loading: sourcesLoading } = useStorageSources();
     
     // Dynamic Greeting
     const greeting = useMemo(() => {
@@ -194,33 +196,21 @@ export const MobileLayout: React.FC<MobileLayoutProps> = (props) => {
         }
     };
 
-    const handleUploadClick = () => {
-        fileInputRef.current?.click();
-    };
+    const handleUploadClick = () => setShowUploadDestinationModal(true);
 
-    const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-        if (e.target.files && e.target.files.length > 0) {
-             const files = Array.from(e.target.files);
-             if (showToast) showToast(`已将 ${files.length} 个文件加入上传队列，可在"传输"查看进度`, 'info');
-             
-             const dest = props.activeCloudSource === 'backend' 
-                 ? `Backend - ${backend.currentSourceId || 'Root'}`
-                 : `WebDAV`; // Simplify for mobile
-             
-             if (props.activeCloudSource === 'backend') {
-                 if (!backend.currentSourceId || backend.currentSourceId === 'all') {
-                     if (showToast) showToast('请先进入具体存储源后再上传文件', 'error');
-                     return;
-                 }
-                 props.uploads.startUpload(files, 'backend', dest, backend.currentSourceId, backend.currentPath || '/', () => {
-                     backend.refresh();
-                     if (showToast) showToast(`上传完成: ${files.length}个文件`, 'success');
-                 });
-             } else {
-                 props.uploads.startUpload(files, 'webdav', dest);
-             }
+    const handleFilesSelected = (files: File[], destination: UploadDestination) => {
+        if (destination.type === 'webdav') {
+            props.uploads.startUpload(files, 'webdav', destination.name);
+            return;
         }
-        if (e.target.value) e.target.value = '';
+
+        const path = destination.sourceId === backend.currentSourceId && props.activeCloudSource === 'backend'
+            ? backend.currentPath || '/'
+            : '/';
+        props.uploads.startUpload(files, 'backend', destination.name, destination.sourceId, path, () => {
+            backend.refresh();
+            if (showToast) showToast(`上传完成: ${files.length}个文件`, 'success');
+        });
     };
 
     // Handle Smart Navigation (Tap active tab to reset)
@@ -368,7 +358,19 @@ export const MobileLayout: React.FC<MobileLayoutProps> = (props) => {
 
                 return (
                     <>
-                    <input type="file" multiple ref={fileInputRef} className="hidden" onChange={handleFileChange} />
+                    <UploadDestinationModal
+                        isOpen={showUploadDestinationModal}
+                        onClose={() => setShowUploadDestinationModal(false)}
+                        onFilesSelected={handleFilesSelected}
+                        sources={storageSources}
+                        sourcesLoading={sourcesLoading}
+                        webDavDestination={getConfig().baseUrl}
+                        defaultDestination={props.activeCloudSource === 'backend' && backend.currentSourceId && backend.currentSourceId !== 'all'
+                            ? { type: 'backend', name: activeSourceName, sourceId: backend.currentSourceId }
+                            : storageSources[0]
+                                ? { type: 'backend', name: storageSources[0].name, sourceId: storageSources[0].id }
+                                : { type: 'webdav', name: getConfig().baseUrl }}
+                    />
                     <MobileCloudBrowser 
                         files={filesToShow}
                         songsMap={backendSongMap}

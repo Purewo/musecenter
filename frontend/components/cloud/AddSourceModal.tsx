@@ -29,6 +29,7 @@ export const AddSourceModal: React.FC<AddSourceModalProps> = ({ isOpen, onClose,
         if (type === 'webdav') {
             return {
                 secure: false, // Default to HTTP (User request)
+                skipCertVerify: false,
                 port: 5005, // Default Alist port
                 root: '/dav',
                 path: '/'
@@ -240,15 +241,26 @@ export const AddSourceModal: React.FC<AddSourceModalProps> = ({ isOpen, onClose,
                                             </div>
                                         )}
                                         {newSourceType === 'webdav' && (
-                                            <div className="flex items-center gap-2 mt-1">
-                                                <input 
-                                                    type="checkbox" 
-                                                    checked={newSourceConfig.secure === true} 
-                                                    onChange={e => setNewSourceConfig({...newSourceConfig, secure: e.target.checked})} 
-                                                    className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" 
-                                                />
-                                                <label className="text-xs text-slate-600 font-medium">使用 HTTPS</label>
-                                            </div>
+                                         <div className="space-y-2 mt-1">
+                                             <label className="flex items-center gap-2">
+                                                 <input
+                                                     type="checkbox"
+                                                     checked={newSourceConfig.secure === true}
+                                                     onChange={e => setNewSourceConfig({...newSourceConfig, secure: e.target.checked})}
+                                                     className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                                                 />
+                                          <span className="text-xs text-slate-600 font-medium">使用 HTTPS</span>
+                                             </label>
+                                             <label className="flex items-center gap-2">
+                                                 <input
+                                                     type="checkbox"
+                                                     checked={newSourceConfig.skipCertVerify === true}
+                                                     onChange={e => setNewSourceConfig({...newSourceConfig, skipCertVerify: e.target.checked})}
+                                                     className="rounded border-slate-300 text-amber-600 focus:ring-amber-500"
+                                                 />
+                                          <span className="text-xs text-amber-700 font-medium">忽略 HTTPS 证书校验（不安全）</span>
+                                             </label>
+                                         </div>
                                         )}
                                     </div>
                                 )}

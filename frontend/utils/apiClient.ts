@@ -16,7 +16,7 @@ import {
 } from '../types';
 import { formatDuration, formatSize } from './formatters';
 
-let BACKEND_BASE_URL = 'https://sonicmusic.ma1.gameuniverse.top/api';
+let BACKEND_BASE_URL = 'http://127.0.0.1:5003/api';
 
 export const getBackendBaseUrl = () => BACKEND_BASE_URL;
 export const setBackendBaseUrl = (url: string) => {

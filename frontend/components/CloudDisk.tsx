@@ -10,6 +10,7 @@ import { CloudFileBrowser } from './cloud/CloudFileBrowser';
 import { AddSourceModal } from './cloud/AddSourceModal';
 import { ConfirmModal } from './common/ConfirmModal';
 import { useStorageSources } from '../hooks/useStorageSources';
+import { UploadDestination, UploadDestinationModal } from './UploadDestinationModal';
 
 export type CloudSourceType = 'webdav' | 'backend' | 'smb' | 'ftp' | 'sftp' | null;
 
@@ -24,7 +25,7 @@ interface CloudDiskProps {
   currentSort: SortType;
   sortDirection: SortDirection;
   onSort: (type: SortType) => void;
-  onStartUpload: (file: File, destType: 'webdav' | 'backend', destName: string, sourceId?: string, backendPath?: string, onComplete?: () => void) => void;
+  onStartUpload: (file: File | File[], destType: 'webdav' | 'backend', destName: string, sourceId?: string, backendPath?: string, onComplete?: () => void) => void;
   uploadQueue?: UploadItem[];
   searchQuery?: string;
   onToggleLike?: (song: Song) => Promise<boolean | null> | void;
@@ -77,6 +78,7 @@ export const CloudDisk: React.FC<CloudDiskProps> = ({
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [showAddSourceModal, setShowAddSourceModal] = useState(false);
   const [showWebDavConfig, setShowWebDavConfig] = useState(false); // Legacy WebDAV
+  const [showUploadDestinationModal, setShowUploadDestinationModal] = useState(false);
   
   // Delete Confirmation State
   const [deleteConfirmState, setDeleteConfirmState] = useState<{ isOpen: boolean; id: string | null }>({ isOpen: false, id: null });
@@ -93,7 +95,6 @@ export const CloudDisk: React.FC<CloudDiskProps> = ({
   const [backendDisplayFiles, setBackendDisplayFiles] = useState<BackendFile[]>([]);
   const [isRefreshing, setIsRefreshing] = useState(false);
   
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const directConfig = getConfig();
   
   const backend = useBackend();
@@ -233,38 +234,33 @@ export const CloudDisk: React.FC<CloudDiskProps> = ({
       return filesToList;
   }, [activeSource, backendDisplayFiles, webDavSongs, searchQuery, localSearchKeyword, backendSongMap]);
 
-  const handleUploadClick = () => fileInputRef.current?.click();
+  const handleUploadClick = () => setShowUploadDestinationModal(true);
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files.length > 0) {
-        const files = Array.from(e.target.files);
-        
-        if (activeSource === 'backend') {
-            if (!backend.currentSourceId || backend.currentSourceId === 'all') {
-                if (showToast) showToast('请先进入具体存储源后再上传文件', 'error');
-                if (e.target.value) e.target.value = '';
-                return;
-            }
-            try {
-                const config = await apiClient.getUploadConfig();
-                const softLimitMB = config.softLimitMB || 300;
-                const softLimitBytes = softLimitMB * 1024 * 1024;
-                const largeFiles = files.filter(f => f.size > softLimitBytes);
-                
-                if (largeFiles.length > 0) {
-                    setUploadConfirmState({ isOpen: true, files, config, sourceId: backend.currentSourceId, path: backend.currentPath || '/' });
-                } else {
-                    executeUpload(files, backend.currentSourceId, backend.currentPath || '/');
-                }
-            } catch (err: any) {
-                if (showToast) showToast(`获取上传配置失败: ${err.message}`, 'error');
-            }
-        } else {
-            if (showToast) showToast(`开始上传 ${files.length} 个文件`, 'info');
-            onStartUpload(files, 'webdav', `WebDAV - ${directConfig.baseUrl}`);
-        }
-    }
-    if (e.target.value) e.target.value = '';
+  const handleFilesSelected = async (files: File[], destination: UploadDestination) => {
+      if (destination.type === 'webdav') {
+          if (showToast) showToast(`开始上传 ${files.length} 个文件`, 'info');
+          onStartUpload(files, 'webdav', destination.name);
+          return;
+      }
+
+      const path = destination.sourceId === backend.currentSourceId && activeSource === 'backend'
+          ? backend.currentPath || '/'
+          : '/';
+
+      try {
+          const config = await apiClient.getUploadConfig();
+          const softLimitMB = config.softLimitMB || 300;
+          const softLimitBytes = softLimitMB * 1024 * 1024;
+          const largeFiles = files.filter(file => file.size > softLimitBytes);
+
+          if (largeFiles.length > 0) {
+              setUploadConfirmState({ isOpen: true, files, config, sourceId: destination.sourceId, path });
+          } else {
+              executeUpload(files, destination.sourceId, path);
+          }
+      } catch (err: any) {
+          if (showToast) showToast(`获取上传配置失败: ${err.message}`, 'error');
+      }
   };
   
   const executeUpload = (files: File[], sourceId: string, path: string) => {
@@ -545,7 +541,19 @@ export const CloudDisk: React.FC<CloudDiskProps> = ({
   // --- RENDER 3: File List View ---
   return (
     <>
-        <input type="file" multiple ref={fileInputRef} className="hidden" onChange={handleFileChange} />
+        <UploadDestinationModal
+            isOpen={showUploadDestinationModal}
+            onClose={() => setShowUploadDestinationModal(false)}
+            onFilesSelected={handleFilesSelected}
+            sources={storageSources}
+            sourcesLoading={storageLoading}
+            webDavDestination={directConfig.baseUrl}
+            defaultDestination={activeSource === 'backend' && backend.currentSourceId && backend.currentSourceId !== 'all'
+                ? { type: 'backend', name: `Backend - ${backend.currentSourceId}`, sourceId: backend.currentSourceId }
+                : storageSources[0]
+                    ? { type: 'backend', name: storageSources[0].name, sourceId: storageSources[0].id }
+                    : { type: 'webdav', name: directConfig.baseUrl }}
+        />
         <ConfirmModal 
             isOpen={uploadConfirmState.isOpen}
             onClose={() => setUploadConfirmState({ isOpen: false, files: [], config: null, sourceId: '', path: '' })}

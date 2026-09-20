@@ -186,13 +186,19 @@ class WebDAVAdapter(StorageAdapter):
         secure = config.get('secure', True)
         username = config.get('username')
         password = config.get('password')
+        skip_cert_verify = bool(config.get('skipCertVerify', False))
         root = config.get('root', '/')
         if not root.startswith('/'): root = '/' + root
         self.service_root = root if root.endswith('/') else root + '/'
         
         scheme = 'https' if secure else 'http'
         base_url = f"{scheme}://{host}:{port}{root}"
-        self.client = LegacyWebDAVClient({'baseUrl': base_url, 'username': username, 'password': password})
+        self.client = LegacyWebDAVClient({
+            'baseUrl': base_url,
+            'username': username,
+            'password': password,
+            'skipCertVerify': skip_cert_verify,
+        })
         
         # URI Prefix for Uniqueness
         self.uri_prefix = f"webdav://{host}"
@@ -220,6 +226,12 @@ class WebDAVAdapter(StorageAdapter):
              if not p.startswith('/'): p = '/' + p
              return p
         return uri_path
+
+    def canonical_path(self, path):
+        """Return the stable source-qualified path used by MediaFile records."""
+        if path.startswith(self.uri_prefix):
+            return path
+        return self._wrap_path(self.root_path.rstrip('/') + '/' + path.lstrip('/'))
 
     def connect(self):
         t0 = time.time()

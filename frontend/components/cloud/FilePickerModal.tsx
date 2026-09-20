@@ -56,10 +56,15 @@ export const FilePickerModal: React.FC<FilePickerModalProps> = ({
     }, [path]);
 
     useEffect(() => {
-        if (isOpen) {
+        // When the modal opens, currentConfig is reset from props in the
+        // effect above. Wait for that state update before issuing a browse
+        // request, otherwise the first request can contain an empty host
+        // (for example https://None:443/).
+        const configReady = sourceType === 'local' || Boolean(currentConfig?.host);
+        if (isOpen && configReady) {
             loadItems(path, currentConfig);
         }
-    }, [path, currentConfig, isOpen]);
+    }, [path, currentConfig, isOpen, sourceType]);
 
     const stopPreview = () => {
         if (audioRef.current) {
