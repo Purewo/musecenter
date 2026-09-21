@@ -5,3 +5,4 @@ from .media import MediaFile
 from .playlist import Playlist, PlaylistTrack
 from .storage import StorageSource
 from .metadata_audit import MetadataEditAudit
+from .scan_state import ScanState

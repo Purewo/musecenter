@@ -1,10 +1,18 @@
 import os
+import re
 import sys
 import traceback
+from datetime import datetime
 from flask import Flask
 from config import Config
 from app.extensions import db, migrate, limiter
 from flask_cors import CORS
+
+
+_PIONEER_ORIGIN_RE = re.compile(
+    r"^https?://(?:[A-Za-z0-9-]+\.)*pioneer\.fan(?::\d+)?$",
+    re.IGNORECASE,
+)
 
 
 # Windows GBK 控制台无法编码 emoji/CJK 之外的非 GBK 字符。
@@ -25,17 +33,17 @@ def create_app(config_class=Config):
     # [CORS Fix] 全局禁用严格斜杠检查
     app.url_map.strict_slashes = False
 
-    # [CORS Fix] 测试阶段默认全开放，避免前端联调被预检/自定义头阻塞
+    # Production CORS policy: only pioneer.fan and its subdomains.
     CORS(
         app,
-        resources={r"/*": {"origins": "*"}},
+        resources={r"/*": {"origins": _PIONEER_ORIGIN_RE}},
         methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
-        allow_headers=["*"],
-        expose_headers=["*"],
+        allow_headers=["Authorization", "Content-Type", "Range", "Accept", "X-Requested-With"],
+        expose_headers=["Accept-Ranges", "Content-Length", "Content-Range", "Content-Disposition"],
         supports_credentials=False,
-        send_wildcard=True,
+        send_wildcard=False,
         automatic_options=True,
-        vary_header=False,
+        vary_header=True,
     )
 
     db.init_app(app)
@@ -46,9 +54,24 @@ def create_app(config_class=Config):
     register_blueprints(app)
 
     with app.app_context():
-        from app.models import user, playlist, media, storage, metadata_audit, upload_history  # noqa: F401
+        from app.models import user, playlist, media, storage, metadata_audit, upload_history, scan_state  # noqa: F401
 
         db.create_all()
+
+        # The scanner runs in a background thread, but its lock/state must be
+        # shared by all Gunicorn workers through the database.
+        shared_scan_state = db.session.get(scan_state.ScanState, 1)
+        if not shared_scan_state:
+            db.session.add(scan_state.ScanState.default())
+            db.session.commit()
+        elif shared_scan_state.is_scanning:
+            # No scanner thread survives an application restart.
+            shared_scan_state.is_scanning = False
+            shared_scan_state.phase = 'idle'
+            shared_scan_state.phase_detail = '应用重启后恢复空闲'
+            shared_scan_state.stop_requested = False
+            shared_scan_state.last_updated_at = datetime.utcnow()
+            db.session.commit()
 
         # 创建默认用户
         default_user = db.session.get(user.User, 'default-user')
@@ -96,11 +119,30 @@ def create_app(config_class=Config):
         except Exception:
             pass
 
-        response.headers['Access-Control-Allow-Origin'] = '*'
-        response.headers['Access-Control-Allow-Methods'] = 'GET, POST, PUT, PATCH, DELETE, OPTIONS'
-        response.headers['Access-Control-Allow-Headers'] = '*'
-        response.headers['Access-Control-Expose-Headers'] = '*'
-        response.headers['Access-Control-Max-Age'] = '86400'
+        from flask import request
+        origin = request.headers.get('Origin')
+        if origin and _PIONEER_ORIGIN_RE.fullmatch(origin):
+            response.headers.setdefault('Access-Control-Allow-Origin', origin)
+            response.headers.setdefault('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS')
+            response.headers.setdefault(
+                'Access-Control-Allow-Headers',
+                'Authorization, Content-Type, Range, Accept, X-Requested-With',
+            )
+            response.headers.setdefault(
+                'Access-Control-Expose-Headers',
+                'Accept-Ranges, Content-Length, Content-Range, Content-Disposition',
+            )
+            response.headers.setdefault('Access-Control-Max-Age', '86400')
+            response.headers.add('Vary', 'Origin')
+        else:
+            for header in (
+                'Access-Control-Allow-Origin',
+                'Access-Control-Allow-Methods',
+                'Access-Control-Allow-Headers',
+                'Access-Control-Expose-Headers',
+                'Access-Control-Max-Age',
+            ):
+                response.headers.pop(header, None)
         return response
 
     @app.errorhandler(Exception)

@@ -3,12 +3,16 @@ from flask import Blueprint, request, current_app, send_file
 import os
 import time
 import threading
+import json
+from datetime import datetime, timedelta
 from urllib.parse import unquote
+from sqlalchemy import or_, update
 from app.extensions import db
 from app.models.media import MediaFile
 from app.models.storage import StorageSource
 from app.models.metadata_audit import MetadataEditAudit
 from app.models.upload_history import UploadHistory
+from app.models.scan_state import ScanState
 from app.services.storage_engine import StorageEngine
 from app.utils.auth import current_user_id, current_user_role, require_auth, require_role
 from app.utils.metadata import parse_audio_metadata
@@ -28,23 +32,124 @@ bp = Blueprint('library', __name__, url_prefix='/api/library')
 #   stopping          收到 stop，正在收尾
 #   done              正常结束
 #   error             致命错误结束
-SCAN_STATE = {
-    "isScanning": False,
-    "phase": "idle",
-    "phaseDetail": "",
-    "currentSourceId": None,
-    "currentFile": "",
-    "processedCount": 0,
-    "discoveredCount": 0,
-    "errors": [],
-    "limit": None,
-    "targetPath": None,
-    "stopRequested": False,
-    "startedAt": None,
-    "lastUpdatedAt": None,
-}
-
 _SCAN_LOCK = threading.Lock()
+_STALE_SCAN_AFTER = timedelta(minutes=30)
+
+
+def _scan_row():
+    row = db.session.get(ScanState, 1)
+    if row is None:
+        row = ScanState.default()
+        db.session.add(row)
+        db.session.commit()
+    return row
+
+
+def _scan_state_dict(row=None):
+    row = row or _scan_row()
+    try:
+        errors = json.loads(row.errors_json or "[]")
+    except (TypeError, ValueError):
+        errors = []
+    return {
+        "isScanning": bool(row.is_scanning),
+        "phase": row.phase or "idle",
+        "phaseDetail": row.phase_detail or "",
+        "currentSourceId": row.current_source_id,
+        "currentFile": row.current_file or "",
+        "processedCount": row.processed_count or 0,
+        "discoveredCount": row.discovered_count or 0,
+        "errors": errors,
+        "limit": row.scan_limit,
+        "targetPath": row.target_path,
+        "stopRequested": bool(row.stop_requested),
+        "startedAt": row.started_at.timestamp() if row.started_at else None,
+        "lastUpdatedAt": row.last_updated_at.timestamp() if row.last_updated_at else None,
+    }
+
+
+def _update_scan_state(**kwargs):
+    """Persist only the changed fields so all Gunicorn workers share state."""
+    with _SCAN_LOCK:
+        row = _scan_row()
+        field_map = {
+            "isScanning": "is_scanning",
+            "phase": "phase",
+            "phaseDetail": "phase_detail",
+            "currentSourceId": "current_source_id",
+            "currentFile": "current_file",
+            "processedCount": "processed_count",
+            "discoveredCount": "discovered_count",
+            "limit": "scan_limit",
+            "targetPath": "target_path",
+            "stopRequested": "stop_requested",
+        }
+        for key, value in kwargs.items():
+            if key == "errors":
+                setattr(row, "errors_json", json.dumps(value, ensure_ascii=False))
+            elif key in field_map:
+                setattr(row, field_map[key], value)
+        row.last_updated_at = datetime.utcnow()
+        db.session.commit()
+
+
+def _append_scan_error(message):
+    row = _scan_row()
+    try:
+        errors = json.loads(row.errors_json or "[]")
+    except (TypeError, ValueError):
+        errors = []
+    errors.append(str(message))
+    _update_scan_state(errors=errors)
+
+
+def _bump_scan_counts(processed=0, discovered=0, phase_detail=None):
+    with _SCAN_LOCK:
+        row = _scan_row()
+        if processed:
+            row.processed_count = (row.processed_count or 0) + processed
+        if discovered:
+            row.discovered_count = (row.discovered_count or 0) + discovered
+        if phase_detail is not None:
+            row.phase_detail = phase_detail
+        row.last_updated_at = datetime.utcnow()
+        db.session.commit()
+
+
+def _claim_scan(limit=None, target_path=None):
+    """Atomically claim the singleton scan task across all workers."""
+    now = datetime.utcnow()
+    stale_before = now - _STALE_SCAN_AFTER
+    with _SCAN_LOCK:
+        row = _scan_row()
+        result = db.session.execute(
+            update(ScanState)
+            .where(
+                ScanState.id == 1,
+                or_(
+                    ScanState.is_scanning.is_(False),
+                    ScanState.last_updated_at.is_(None),
+                    ScanState.last_updated_at < stale_before,
+                ),
+            )
+            .values(
+                is_scanning=True,
+                phase="queued",
+                phase_detail="已收到请求，准备启动线程",
+                current_source_id=None,
+                current_file="",
+                processed_count=0,
+                discovered_count=0,
+                errors_json="[]",
+                scan_limit=limit,
+                target_path=target_path,
+                stop_requested=False,
+                started_at=now,
+                last_updated_at=now,
+            )
+        )
+        db.session.commit()
+        return result.rowcount == 1
 
 
 def _normalize_webdav_media_paths(source_id, adapter):
@@ -73,11 +178,6 @@ def _normalize_webdav_media_paths(source_id, adapter):
         db.session.commit()
 
 
-def _update_scan_state(**kwargs):
-    with _SCAN_LOCK:
-        SCAN_STATE.update(kwargs)
-        SCAN_STATE["lastUpdatedAt"] = time.time()
-
 def scan_single_source(app, source_id, source_config, source_type, limit=None, target_path=None):
     """单源扫描逻辑
 
@@ -99,7 +199,7 @@ def scan_single_source(app, source_id, source_config, source_type, limit=None, t
         # [v3.5.9] Use Context Manager for persistent connections (SFTP/FTP optimization)
         success, latency, msg = adapter.connect()
         if not success:
-            SCAN_STATE["errors"].append(f"Source {source_id} unavailable: {msg}")
+            _append_scan_error(f"Source {source_id} unavailable: {msg}")
             _update_scan_state(phase="error", phaseDetail=f"连接失败: {msg}")
             return
 
@@ -108,14 +208,19 @@ def scan_single_source(app, source_id, source_config, source_type, limit=None, t
             phaseDetail=f"已连接 ({latency}ms)，正在列出目录 /",
         )
 
+        shared_check = {"at": 0.0, "state": None}
+
         def _should_stop():
-            if SCAN_STATE.get("stopRequested"):
-                return True
-            if not SCAN_STATE["isScanning"]:
-                return True
-            if limit is not None and SCAN_STATE["processedCount"] >= limit:
-                return True
-            return False
+            now_mono = time.monotonic()
+            if shared_check["state"] is None or now_mono - shared_check["at"] >= 0.5:
+                shared_check["state"] = _scan_state_dict()
+                shared_check["at"] = now_mono
+            state = shared_check["state"]
+            return bool(
+                state.get("stopRequested")
+                or not state.get("isScanning")
+                or (limit is not None and state.get("processedCount", 0) >= limit)
+            )
 
         def traverse(path):
             if _should_stop():
@@ -134,14 +239,12 @@ def scan_single_source(app, source_id, source_config, source_type, limit=None, t
                 print(f"[Scan Error] Failed to list {path}: {err_msg}")
                 # If root fails, it's a critical source error
                 if path == '/' or path == adapter.root_path:
-                    SCAN_STATE["errors"].append(f"Root scan failed: {err_msg}")
+                    _append_scan_error(f"Root scan failed: {err_msg}")
                 return
 
             if not files: return
 
-            with _SCAN_LOCK:
-                SCAN_STATE["discoveredCount"] += len(files)
-                SCAN_STATE["lastUpdatedAt"] = time.time()
+            _bump_scan_counts(discovered=len(files))
 
             for f in files:
                 if _should_stop():
@@ -178,10 +281,7 @@ def scan_single_source(app, source_id, source_config, source_type, limit=None, t
                     if existing.file_size == file_info['size']:
                         # Skip parsing if size hasn't changed (Optimistic check)
                         db.session.commit()
-                        with _SCAN_LOCK:
-                            SCAN_STATE["processedCount"] += 1
-                            SCAN_STATE["phaseDetail"] = "已跳过 (size 未变)"
-                            SCAN_STATE["lastUpdatedAt"] = time.time()
+                        _bump_scan_counts(processed=1, phase_detail="已跳过 (size 未变)")
                         return
 
                 # ... Proceed with metadata parsing ...
@@ -225,15 +325,12 @@ def scan_single_source(app, source_id, source_config, source_type, limit=None, t
 
                     try:
                         db.session.commit()
-                        with _SCAN_LOCK:
-                            SCAN_STATE["processedCount"] += 1
-                            SCAN_STATE["phaseDetail"] = "已入库"
-                            SCAN_STATE["lastUpdatedAt"] = time.time()
+                        _bump_scan_counts(processed=1, phase_detail="已入库")
                     except Exception as e:
                         db.session.rollback()
-                        SCAN_STATE["errors"].append(f"DB Error {file_info['name']}")
+                        _append_scan_error(f"DB Error {file_info['name']}")
                 else:
-                    SCAN_STATE["errors"].append(f"Read failed {file_info['name']}")
+                    _append_scan_error(f"Read failed {file_info['name']}")
                     _update_scan_state(phaseDetail=f"读取 header 失败: {file_info['name']}")
 
         # Start traverse with Persistent Session
@@ -254,7 +351,7 @@ def scan_single_source(app, source_id, source_config, source_type, limit=None, t
 
     except Exception as e:
         print(f"Error scanning source {source_id}: {e}")
-        SCAN_STATE["errors"].append(str(e))
+        _append_scan_error(str(e))
 
 def scanner_task(app, target_source_id=None, limit=None, target_path=None):
     """后台扫描线程
@@ -262,7 +359,6 @@ def scanner_task(app, target_source_id=None, limit=None, target_path=None):
     limit: 全局命中上限（跨源累计）
     target_path: 仅扫描指定文件路径（绝对路径，单文件刮削）
     """
-    now = time.time()
     with app.app_context():
         _update_scan_state(
             isScanning=True, processedCount=0, discoveredCount=0, errors=[],
@@ -270,7 +366,6 @@ def scanner_task(app, target_source_id=None, limit=None, target_path=None):
             limit=limit, targetPath=target_path, stopRequested=False,
             phase="queued",
             phaseDetail="启动扫描线程",
-            startedAt=now,
         )
 
         try:
@@ -283,13 +378,14 @@ def scanner_task(app, target_source_id=None, limit=None, target_path=None):
                 sources_to_scan = StorageSource.query.filter_by(status='connected').all()
 
             if not sources_to_scan:
-                SCAN_STATE["errors"].append("No valid storage sources found.")
+                _append_scan_error("No valid storage sources found.")
                 _update_scan_state(phase="error", phaseDetail="没有可扫描的存储源")
 
             for source in sources_to_scan:
-                if SCAN_STATE.get("stopRequested"):
+                state = _scan_state_dict()
+                if state.get("stopRequested"):
                     break
-                if limit is not None and SCAN_STATE["processedCount"] >= limit:
+                if limit is not None and state.get("processedCount", 0) >= limit:
                     break
                 print(f">>> Scanning Source: {source.name} ({source.type})")
                 scan_single_source(
@@ -299,19 +395,20 @@ def scanner_task(app, target_source_id=None, limit=None, target_path=None):
 
         except Exception as e:
             print(f"Scanner Task Fatal Error: {e}")
-            SCAN_STATE["errors"].append(str(e))
+            _append_scan_error(str(e))
             _update_scan_state(phase="error", phaseDetail=f"致命错误: {e}")
         finally:
-            stopped = SCAN_STATE.get("stopRequested")
+            state = _scan_state_dict()
+            stopped = state.get("stopRequested")
             final_phase = "done"
-            final_detail = f"完成，共处理 {SCAN_STATE['processedCount']} 首"
+            final_detail = f"完成，共处理 {state['processedCount']} 首"
             if stopped:
                 final_phase = "done"
-                final_detail = f"已停止，已处理 {SCAN_STATE['processedCount']} 首"
-            elif SCAN_STATE["errors"]:
+                final_detail = f"已停止，已处理 {state['processedCount']} 首"
+            elif state["errors"]:
                 # 保留 error 状态如果之前已设置；否则标记为 done with errors
-                if SCAN_STATE.get("phase") != "error":
-                    final_detail = f"完成（{SCAN_STATE['processedCount']} 首，{len(SCAN_STATE['errors'])} 个错误）"
+                if state.get("phase") != "error":
+                    final_detail = f"完成（{state['processedCount']} 首，{len(state['errors'])} 个错误）"
 
             _update_scan_state(
                 isScanning=False,
@@ -332,14 +429,6 @@ def start_scan():
       - limit: 可选 int，处理 N 首后立即停止（用于试扫）
       - filePath: 可选 str，仅刮削单个文件（绝对路径）
     """
-    with _SCAN_LOCK:
-        if SCAN_STATE["isScanning"]:
-            return api_error("Scan already in progress", BizCode.SCAN_BUSY)
-        SCAN_STATE["isScanning"] = True
-        SCAN_STATE["phase"] = "queued"
-        SCAN_STATE["phaseDetail"] = "已收到请求，准备启动线程"
-        SCAN_STATE["lastUpdatedAt"] = time.time()
-
     data = request.get_json(silent=True) or {}
     target_id = data.get('targetSourceId')
     target_path = data.get('filePath')
@@ -353,9 +442,10 @@ def start_scan():
 
     # 单文件模式必须指定源（否则不知道读哪个适配器）
     if target_path and not target_id:
-        with _SCAN_LOCK:
-            SCAN_STATE["isScanning"] = False
         return api_error("filePath requires targetSourceId", BizCode.PARAM_ERROR)
+
+    if not _claim_scan(limit=limit, target_path=target_path):
+        return api_error("Scan already in progress", BizCode.SCAN_BUSY)
 
     app = current_app._get_current_object()
 
@@ -380,14 +470,15 @@ def start_scan():
 @require_role('admin')
 def stop_scan():
     """请求停止当前扫描。worker 会在下一轮检查时退出"""
-    if not SCAN_STATE["isScanning"]:
+    state = _scan_state_dict()
+    if not state["isScanning"]:
         return api_error("No scan in progress", BizCode.PARAM_ERROR)
-    _update_scan_state(stopRequested=True)
+    _update_scan_state(stopRequested=True, phase="stopping", phaseDetail="已收到停止请求")
     return api_response(data=None, message="Stop requested")
 
 @bp.route('/status', methods=['GET'])
 def get_scan_status():
-    return api_response(data=SCAN_STATE)
+    return api_response(data=_scan_state_dict())
 
 @bp.route('/songs', methods=['GET'])
 def list_library_songs():
