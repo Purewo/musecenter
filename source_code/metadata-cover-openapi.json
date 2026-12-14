@@ -1,0 +1,84 @@
+{
+  "openapi": "3.0.3",
+  "info": {"title": "MuseCenter atomic song metadata artwork editor", "version": "metadata-cover-1.0.0"},
+  "paths": {
+    "/api/library/songs/{id}/metadata-editor": {
+      "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "integer", "minimum": 1}}],
+      "get": {
+        "summary": "Read saved song and restore availability; no mutation or baseline creation",
+        "security": [{"bearerAuth": []}],
+        "responses": {"200": {"description": "Private no-store editor state", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/EditorResponse"}}}}, "401": {"description": "41001 authentication required"}, "403": {"description": "41003 admin required"}, "404": {"description": "40002 missing song"}}
+      },
+      "put": {
+        "summary": "One transaction saves text and keep/upload/clear/restore cover",
+        "security": [{"bearerAuth": []}],
+        "requestBody": {"required": true, "content": {
+          "application/json": {"schema": {"$ref": "#/components/schemas/SavePayload"}},
+          "multipart/form-data": {"schema": {"type": "object", "additionalProperties": false, "required": ["payload", "cover"], "properties": {
+            "payload": {"type": "string", "description": "Exactly one JSON-encoded SavePayload; coverAction=upload"},
+            "cover": {"type": "string", "format": "binary", "description": "Exactly one actual JPEG/PNG file, only with upload"}
+          }}}
+        }},
+        "responses": {
+          "200": {"description": "Saved state with new version, text changed map and auditId", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/EditorResponse"}}}},
+          "400": {"description": "40001 bad JSON/field/mode/version/image, wrong file cardinality or no restore baseline; rollback"},
+          "401": {"description": "41001 authentication required"}, "403": {"description": "41003 admin required"}, "404": {"description": "40002 missing song"},
+          "409": {"description": "40901 stale/repeated/concurrent version; reload saved state and retain draft"},
+          "413": {"description": "40001 image byte cap exceeded"}, "500": {"description": "50000 failed save, transaction rolled back"}
+        }
+      }
+    },
+    "/api/library/songs/{id}/cover": {
+      "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "integer"}}],
+      "post": {"summary": "Legacy immediate upload/save, never a draft upload", "security": [{"bearerAuth": []}],
+        "requestBody": {"required": true, "content": {"multipart/form-data": {"schema": {"type": "object", "required": ["cover"], "properties": {"cover": {"type": "string", "format": "binary"}}}}}},
+        "responses": {"200": {"description": "Existing id/coverId/coverSource/coverUrl envelope, now with actual validation and durable eligible baseline"}, "400": {"description": "40001 invalid image"}, "401": {"description": "41001"}, "403": {"description": "41003"}, "404": {"description": "40002"}, "413": {"description": "40001 too large"}, "500": {"description": "50000 rollback"}}
+      },
+      "delete": {"summary": "Legacy remove-override-and-fallback, distinct from editor clear", "security": [{"bearerAuth": []}], "responses": {"200": {"description": "Existing id/removedManualCover/coverSource/coverUrl; restore references kept"}, "401": {"description": "41001"}, "403": {"description": "41003"}, "404": {"description": "40002"}, "500": {"description": "50000 rollback"}}}
+    },
+    "/api/library/covers/{coverId}": {
+      "parameters": [{"name": "coverId", "in": "path", "required": true, "schema": {"type": "string"}}],
+      "get": {"summary": "Existing image read route: durable DB asset then old cache", "responses": {"200": {"description": "Actual JPEG/PNG MIME; content hash URL; ETag; 30-day max-age; DB images add nosniff"}, "206": {"description": "Byte range"}, "304": {"description": "Matching ETag"}, "404": {"description": "Existing plain-text Cover not found"}}}
+    }
+  },
+  "components": {
+    "securitySchemes": {"bearerAuth": {"type": "http", "scheme": "bearer", "bearerFormat": "JWT"}},
+    "schemas": {
+      "Patch": {"type": "object", "additionalProperties": false, "properties": {
+        "title": {"type": "string", "nullable": true, "maxLength": 256}, "artist": {"type": "string", "nullable": true, "maxLength": 256}, "album": {"type": "string", "nullable": true, "maxLength": 256}, "genre": {"type": "string", "nullable": true, "maxLength": 64},
+        "year": {"nullable": true, "oneOf": [{"type": "string", "pattern": "^([0-9]{4})?$"}, {"type": "integer", "minimum": 1000, "maximum": 9999}]},
+        "trackNumber": {"nullable": true, "oneOf": [{"type": "integer", "minimum": 0, "maximum": 999}, {"type": "string", "description": "Existing numeric-string normalization; empty means 0"}]}
+      }},
+      "SavePayload": {"type": "object", "required": ["expectedVersion"], "additionalProperties": false, "properties": {
+        "expectedVersion": {"type": "integer", "minimum": 1, "description": "Exact latest cover.version; opaque song-row concurrency token"},
+        "mode": {"type": "string", "enum": ["db_only"], "default": "db_only"}, "patch": {"$ref": "#/components/schemas/Patch"},
+        "coverAction": {"type": "string", "enum": ["keep", "upload", "clear", "restore"], "default": "keep"}
+      }},
+      "CoverState": {"type": "object", "required": ["url", "source", "state", "version", "canRestore", "restoreSource", "restoreUrl"], "properties": {
+        "url": {"type": "string", "nullable": true}, "source": {"type": "string", "description": "manual/embedded/none or unchanged legacy automatic source"},
+        "state": {"type": "string", "enum": ["legacy", "manual", "cleared", "original", "first_upload"]}, "version": {"type": "integer", "minimum": 1},
+        "canRestore": {"type": "boolean"}, "restoreSource": {"type": "string", "nullable": true, "enum": ["embedded", "first_upload", null]}, "restoreUrl": {"type": "string", "nullable": true, "description": "Preview only; server restore still requires action and latest version"}
+      }},
+      "EditorResponse": {"type": "object", "required": ["code", "message", "data"], "properties": {
+        "code": {"type": "integer", "enum": [20000]}, "message": {"type": "string"},
+        "data": {"type": "object", "required": ["song", "cover"], "properties": {
+          "song": {"type": "object", "description": "Existing MediaFile.to_dict fields retained; adds coverVersion and coverState. Metadata genre/year/trackNumber remain nullable as before. All shared song reads use the same effective cover."},
+          "cover": {"$ref": "#/components/schemas/CoverState"}, "changed": {"type": "object", "description": "PUT only: text field from/to map"}, "auditId": {"type": "integer", "nullable": true, "description": "PUT only: existing text audit id; null if text unchanged"}
+        }}
+      }}
+    }
+  },
+  "x-client-contract": {
+    "permission": "Reuse persisted user/admin auth. Song metadata editing remains admin-only, distinct from playlist ownership; editor GET/PUT and legacy cover mutations require admin. Anonymous=401/41001, ordinary user=403/41003. Existing public library image reads remain public.",
+    "transaction": "GET and local draft previews are read-only. Upload the selected file only when Save is clicked, with multipart payload JSON plus cover. keep/clear/restore use JSON. No staging endpoint. Text normalization, image inserts, original/first references, explicit visibility, version and text audit commit in one SQL transaction; any validation/DB failure rolls back. Even a successful no-op Save consumes its version. Duplicate/stale writes return 409. No source audio read or write occurs in the editor.",
+    "images": {"formats": ["JPEG", "PNG"], "maxBytes": 10485760, "maxPixels": 25000000, "configKeys": ["PLAYLIST_COVER_MAX_BYTES", "PLAYLIST_COVER_MAX_PIXELS"], "validation": "Reuse playlist_cover.validate_cover_upload: JPG/PNG declared MIME or suffix; bounded bytes; Pillow actual format, verify and full decode; pixel/decompression-bomb protection. Stored MIME comes from decoded format. Invalid/missing/unsupported historical bytes are not claimed recoverable."},
+    "restore": "Prefer immutable original_cover_asset_id, then first_upload_cover_asset_id. New ingestion captures already-extracted valid JPEG/PNG bytes without adding reads/scans. Successful saves promote a proven available legacy embedded cache. GET/cancel never creates a baseline. First eligible successful upload fixes the first reference in the committing transaction. Later upload/clear/restore cannot overwrite either reference. When no target exists, canRestore=false and restore returns 400.",
+    "legacyFirst": "Existing manual overrides cannot prove which historical upload was first. Migration and legacy snapshot mark first_upload_baseline_unknown; such a song never relabels a later upload as the historical first. Existing valid manual bytes may remain durable current artwork, not a fabricated baseline. With no proven original, canRestore remains false. New/unambiguous songs fix their first baseline on first successful upload save.",
+    "clear": "cover_mode=cleared suppresses automatic/manual fallback, retains original cover_id and immutable baseline references. New button must PUT coverAction=clear, not legacy DELETE. All changed song serializers, album/search cover aggregation and playlist selection use MediaFile.effective_cover_id.",
+    "persistence": "song_cover_asset stores SHA-256 content-addressed DB bytes plus legacy MD5 alias. Assets are outside filesystem cache cleanup. MediaFile stores original/first references, unknown-history flag, cover_mode and cover_version. No asset garbage collection is introduced. Back up these rows with the existing DB. Migration adds schema and unknown-history flag only, without scanning storage. Existing cache promotion is lazy in successful saves; old cache data already lost before upgrade cannot be reconstructed. New normal extraction stores immutable original bytes prospectively.",
+    "cacheAndState": "Apply successful PUT data.song/data.cover to every loaded list/detail/queue/current-player song by id; invalidate affected queries. Treat null coverUrl as explicit when cleared; do not add client album/embedded fallback. Reset per-account caches on logout/switch; generation guard/abort prevents late song/account/editor responses from overwriting current state. Disable duplicate submit and keep draft on failure. Discard local object URL/draft on cancel. Version may also advance on existing metadata, ingest or lyrics edits. Images use immutable hash URLs with ETag/30-day cache; editor GET/PUT use private no-store and Vary Authorization. Resolve all application-relative API/asset paths with the existing deployment prefix.",
+    "migration": {"revision": "007_song_cover_state", "downRevision": "006_playlist_cover", "action": "Run Alembic upgrade before serving new models on an existing DB; db.create_all cannot add columns. Integration owns live migration/release. This candidate depends on pinned main only. If independent 007_song_share is integrated too, retain both revisions and add an Alembic merge revision with both down-revisions before upgrade head; do not rename/overwrite/restamp either."},
+    "shareIntegration": "Independent share candidate is retained, not merged. Its scoped cover resolver must use MediaFile.effective_cover_id and song_cover_service.asset_by_id for DB images while preserving share credential/song/expiry validation. Do not expose a global cover URL on the restricted share page or assume every image has a cache file. Restricted media integration is a downstream responsibility.",
+    "compatibility": "Existing PATCH metadata, batch and rollback remain admin-only text APIs, with text-only audits. Legacy POST cover still saves immediately, now with actual validation and durable eligible first baseline. Legacy DELETE still removes override and falls back; never use it as modal clear. Existing playlist explicit snapshot covers remain retained; new selection rejects cleared songs and supports DB assets. No frontend/playback/Range implementation changed. This scoped OpenAPI file is in source_code; global documentation merge belongs to integration."
+  }
+}

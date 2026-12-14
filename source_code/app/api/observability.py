@@ -6,7 +6,7 @@ from app.utils.common import api_response
 from app.extensions import db
 from app.models.media import MediaFile
 from app.models.storage import StorageSource
-from app.api.library import SCAN_STATE
+from app.services.library_scan_state import _scan_state_dict
 
 bp = Blueprint('observability', __name__)
 
@@ -57,7 +57,7 @@ def health_summary():
             'connected': source_connected,
             'offlineOrError': source_offline,
         },
-        'scan': SCAN_STATE,
+        'scan': _scan_state_dict(),
     })
 
 

@@ -1,7 +1,9 @@
+import { SearchSuggestionRows, suggestionKey, useSuggestionSelection } from '../SearchSuggestionRows';
+import { useRankedSearch } from '../../hooks/useRankedSearch';
+import { useSearchHistory } from '../../hooks/useSearchHistory';
 
 import React, { useState, useEffect } from 'react';
-import { Search, X, Clock, Trash2, ArrowRight } from 'lucide-react';
-import { apiClient } from '../../utils/apiClient';
+import { Search, Trash2 } from 'lucide-react';
 
 interface MobileSearchProps {
     isOpen: boolean;
@@ -11,26 +13,19 @@ interface MobileSearchProps {
 
 export const MobileSearch: React.FC<MobileSearchProps> = ({ isOpen, onClose, onSearch }) => {
     const [query, setQuery] = useState('');
-    const [history, setHistory] = useState(['Lo-Fi Mix', 'Pop 2024', 'Jazz']); // Mock history
-    const [suggestions, setSuggestions] = useState<string[]>([]);
+    const history = useSearchHistory(isOpen);
+    const ranked = useRankedSearch('suggest');
+    const composing = React.useRef(false);
+    const suggestions = ranked.suggestions;
+    useEffect(() => { ranked.query(isOpen ? query : ''); }, [query, isOpen, ranked.query]);
 
-    useEffect(() => {
-        if (!query.trim()) {
-            setSuggestions([]);
-            return;
-        }
-        // Debounce search suggestions
-        const timer = setTimeout(() => {
-            apiClient.getSearchSuggestions(query).then(res => setSuggestions(res.keywords)).catch(() => {});
-        }, 300);
-        return () => clearTimeout(timer);
-    }, [query]);
-
+    const selection = useSuggestionSelection(suggestions);
+    const selectSuggestion = (item: (typeof suggestions)[number]) => { ranked.selectSuggestion(item); onClose(); };
     if (!isOpen) return null;
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
-        onSearch(query);
+        if (!composing.current) onSearch(query);
     };
 
     return (
@@ -44,6 +39,9 @@ export const MobileSearch: React.FC<MobileSearchProps> = ({ isOpen, onClose, onS
                         type="text" 
                         value={query}
                         onChange={(e) => setQuery(e.target.value)}
+                        onCompositionStart={() => { composing.current = true; ranked.compositionStart(); }}
+                        onCompositionEnd={e => { composing.current = false; ranked.compositionEnd(e.currentTarget.value); }}
+                        onKeyDown={e => suggestionKey(e, suggestions, selection.index, selection.move, selectSuggestion, () => onSearch(query), onClose)}
                         placeholder="你想听什么？" 
                         className="w-full bg-slate-100 rounded-xl py-3 pl-10 pr-4 text-sm font-medium outline-none focus:ring-2 ring-blue-500/20 text-slate-800"
                     />
@@ -57,19 +55,10 @@ export const MobileSearch: React.FC<MobileSearchProps> = ({ isOpen, onClose, onS
                 {query.trim() ? (
                     /* Suggestions List */
                     <div className="space-y-1">
-                        {suggestions.map((s, i) => (
-                            <div 
-                                key={i} 
-                                onClick={() => onSearch(s)}
-                                className="flex items-center justify-between py-3 border-b border-slate-50 active:bg-slate-50 -mx-2 px-2 rounded-lg"
-                            >
-                                <div className="flex items-center gap-3 text-slate-700">
-                                    <Search size={16} className="text-slate-400" />
-                                    <span className="text-sm font-medium">{s}</span>
-                                </div>
-                                <ArrowRight size={16} className="text-slate-300" />
-                            </div>
-                        ))}
+                        {ranked.error && <div role="alert" className="text-red-500 text-sm">{ranked.error}</div>}
+                        {ranked.status === 'loading' && <div className="text-sm text-slate-400">搜索中…</div>}
+                        {ranked.status === 'ready' && !suggestions.length && <div className="text-sm text-slate-400">未找到匹配项</div>}
+                        <SearchSuggestionRows items={suggestions} activeIndex={selection.index} onSelect={selectSuggestion} />
                     </div>
                 ) : (
                     /* Default State: History & Tags */
@@ -78,17 +67,29 @@ export const MobileSearch: React.FC<MobileSearchProps> = ({ isOpen, onClose, onS
                         <div>
                             <div className="flex items-center justify-between mb-3">
                                 <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider">最近搜索</h3>
-                                <button className="text-slate-300"><Trash2 size={14} /></button>
+                                <button type="button" aria-label="清空搜索历史"
+                                    disabled={!history.list.length || history.status === 'loading' || history.status === 'not_authenticated'}
+                                    onClick={() => { void history.clear(); }}
+                                    className="min-h-11 min-w-11 flex items-center justify-center text-slate-400 disabled:opacity-40 active:text-blue-500"><Trash2 size={16} /></button>
+                            </div>
+                            <div aria-live="polite" className="text-xs text-slate-400 mb-2">
+                                {(history.status === 'idle' || history.status === 'loading') && <p>正在同步搜索历史…</p>}
+                                {history.status === 'not_authenticated' && <p>登录后同步搜索历史</p>}
+                                {history.status === 'ready' && !history.list.length && <p>暂无搜索历史</p>}
+                                {history.status === 'error' && <div role="alert" className="text-red-500">
+                                    <p>{history.error || '搜索历史同步失败'}</p>
+                                    <button type="button" onClick={() => { void history.refresh(); }} className="min-h-11 text-blue-500 font-medium">重试同步</button>
+                                </div>}
                             </div>
                             <div className="flex flex-wrap gap-2">
-                                {history.map((tag, i) => (
-                                    <span 
-                                        key={i} 
+                                {history.list.map(tag => (
+                                    <button type="button"
+                                        key={tag}
                                         onClick={() => onSearch(tag)}
-                                        className="px-3 py-1.5 bg-white border border-slate-100 rounded-lg text-xs font-medium text-slate-600 shadow-sm active:bg-slate-50"
+                                        className="max-w-full min-h-11 px-3 py-1.5 break-words text-left bg-white border border-slate-100 rounded-lg text-xs font-medium text-slate-600 shadow-sm active:bg-slate-50"
                                     >
                                         {tag}
-                                    </span>
+                                    </button>
                                 ))}
                             </div>
                         </div>

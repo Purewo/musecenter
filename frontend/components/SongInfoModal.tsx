@@ -1,9 +1,11 @@
+import { useSongMetadataUpdates } from '../hooks/useSongMetadataUpdates';
+import { songMetadataUpdates } from '../utils/songMetadataUpdates';
 
 import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { X, Disc, FileAudio, HardDrive, Clock, Activity, Server, Cloud, Database, Network, FolderOpen, Edit3, ImagePlus, Save, Trash2, Loader2 } from 'lucide-react';
 import { Song } from '../types';
-import { apiClient } from '../utils/apiClient';
-import { formatSize, formatDuration } from '../utils/formatters';
+import { apiClient, resolveFileUrl } from '../utils/apiClient';
+import { formatSize, formatDuration, songAudioFormat } from '../utils/formatters';
 import { LazyImage } from './common/LazyImage';
 import { useToast } from '../contexts/ToastContext';
 
@@ -28,15 +30,23 @@ export const SongInfoModal: React.FC<SongInfoModalProps> = ({ song, onClose, onU
   const [isAdmin, setIsAdmin] = useState(false);
 
   // We need to re-fetch if cover is uploaded
-  const [coverVersion, setCoverVersion] = useState(1);
+  const request = useRef(0);
+  useSongMetadataUpdates(event => {
+      if (event.kind === 'reset') { request.current++; setDetails(null); return; }
+      if (song.source === 'backend') setDetails(previous => previous ? songMetadataUpdates.reconcileApi(previous) : previous);
+  });
   const lyricsInputRef = useRef<HTMLInputElement>(null);
 
   const fetchDetails = () => {
+    const sequence = ++request.current;
+    const context = songMetadataUpdates.getContext();
     if (song.source === 'backend' && (song.song_id || song.id)) {
       setLoading(true);
       const id = song.song_id || song.id;
       apiClient.getLibrarySongDetail(id)
         .then(data => {
+            if (sequence !== request.current || context !== songMetadataUpdates.getContext()) return;
+            data = songMetadataUpdates.reconcileApi(data);
             setDetails({ ...data, path: (data as any).path || '' });
             setEditForm({
                 title: data.title || '',
@@ -48,7 +58,7 @@ export const SongInfoModal: React.FC<SongInfoModalProps> = ({ song, onClose, onU
             });
         })
         .catch(console.error)
-        .finally(() => setLoading(false));
+        .finally(() => { if (sequence === request.current && context === songMetadataUpdates.getContext()) setLoading(false); });
     } else {
         setDetails(song);
     }
@@ -56,12 +66,14 @@ export const SongInfoModal: React.FC<SongInfoModalProps> = ({ song, onClose, onU
 
   useEffect(() => {
     fetchDetails();
+    let active = true;
     // Check role once
     apiClient.getMe()
         .then(res => {
-            if (res.user && res.user.role === 'admin') setIsAdmin(true);
+            if (active && res.user && res.user.role === 'admin') setIsAdmin(true);
         })
         .catch(() => {});
+    return () => { active = false; request.current++; };
   }, [song]);
 
   const handleSave = async () => {
@@ -110,7 +122,6 @@ export const SongInfoModal: React.FC<SongInfoModalProps> = ({ song, onClose, onU
           showToast("正在上传...", "info");
           await apiClient.uploadSongCover(id, file);
           showToast("封面更新成功", "success");
-          setCoverVersion(v => v + 1);
           fetchDetails();
           if (onUpdate) onUpdate();
       } catch (err: any) {
@@ -125,7 +136,6 @@ export const SongInfoModal: React.FC<SongInfoModalProps> = ({ song, onClose, onU
       try {
           await apiClient.deleteSongCover(id);
           showToast("封面已删除", "success");
-          setCoverVersion(v => v + 1);
           fetchDetails();
           if (onUpdate) onUpdate();
       } catch (err: any) {
@@ -169,13 +179,13 @@ export const SongInfoModal: React.FC<SongInfoModalProps> = ({ song, onClose, onU
   const displayAlbum = details?.album || song.album;
   const displayDuration = formatDuration(details?.duration || (typeof song.duration === 'number' ? song.duration : 0));
   const displaySize = details?.size ? formatSize(details.size) : (song.fileSize || 'Unknown');
-  const displayFormat = details?.codec?.toUpperCase() || (song.url ? song.url.split('.').pop()?.toUpperCase() : 'AUDIO');
+  const formatDetails = details && String(details.id) === String(song.song_id || song.id) ? details : song;
+  const displayFormat = songAudioFormat(formatDetails) || '-';
   
   const bitrate = details?.bitrate ? `${Math.round(details.bitrate / 1000)} kbps` : '-';
   const sampleRate = details?.sampleRate ? `${Math.round(details.sampleRate / 1000)} kHz` : '-';
   
-  const path = details?.path || song.path || song.url;
-  const coverUrl = `${details?.coverUrl || song.coverUrl}?v=${coverVersion}`;
+  const coverUrl = resolveFileUrl(details?.coverUrl === undefined ? song.coverUrl : details.coverUrl);
 
   // Determine Source Style
   const sourceInfo = useMemo(() => {
@@ -206,10 +216,10 @@ export const SongInfoModal: React.FC<SongInfoModalProps> = ({ song, onClose, onU
           ftp: {
               type: 'FTP',
               label: 'FTP 服务器',
-              icon: <Network size={20} className="text-indigo-500 fill-indigo-500/20" />,
-              gradient: 'from-indigo-50 to-violet-50',
-              border: 'border-indigo-100',
-              textColor: 'text-indigo-700',
+              icon: <Network size={20} className="text-blue-500 fill-blue-500/20" />,
+              gradient: 'from-blue-50 to-blue-50',
+              border: 'border-blue-100',
+              textColor: 'text-blue-700',
               iconBg: 'bg-white',
               decIcon: <Network size={100} />
           },
@@ -405,9 +415,6 @@ export const SongInfoModal: React.FC<SongInfoModalProps> = ({ song, onClose, onU
                             </div>
                         </div>
                         
-                        <div className="bg-white/60 rounded-lg p-2.5 text-[11px] text-slate-600 font-mono break-all leading-relaxed border border-white/60 shadow-sm">
-                            {path || '未知路径'}
-                        </div>
                     </div>
                     
                     {/* Decorative Background Icon */}

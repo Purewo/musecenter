@@ -1,6 +1,16 @@
 import os
+import tempfile
 import hashlib
 import base64
+from collections import OrderedDict
+from threading import RLock
+from flask import current_app, has_app_context
+
+
+def _cache_base():
+    if has_app_context() and current_app.config.get('CACHE_DIR'):
+        return os.path.abspath(current_app.config['CACHE_DIR'])
+    return os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'cache')
 
 
 COVER_EXTENSIONS = ['jpg', 'png', 'jpeg']
@@ -9,16 +19,14 @@ DEFAULT_COVER_SCOPE = ('embedded', 'songs')
 
 def get_cache_root():
     """获取封面缓存根目录绝对路径，不存在则创建"""
-    base_dir = os.path.abspath(os.path.dirname(os.path.dirname(os.path.dirname(__file__))))
-    cache_dir = os.path.join(base_dir, 'cache', 'covers')
+    cache_dir = os.path.join(_cache_base(), 'covers')
     os.makedirs(cache_dir, exist_ok=True)
     return cache_dir
 
 
 def get_lyrics_cache_root():
     """获取歌词缓存根目录绝对路径，不存在则创建"""
-    base_dir = os.path.abspath(os.path.dirname(os.path.dirname(os.path.dirname(__file__))))
-    cache_dir = os.path.join(base_dir, 'cache', 'lyrics', 'manual')
+    cache_dir = os.path.join(_cache_base(), 'lyrics', 'manual')
     os.makedirs(cache_dir, exist_ok=True)
     return cache_dir
 
@@ -31,9 +39,18 @@ def save_lyrics_file(content: str) -> str | None:
     md5_hash = hashlib.md5(data).hexdigest()
     cache_dir = get_lyrics_cache_root()
     file_path = os.path.join(cache_dir, f"{md5_hash}.lrc")
-    if not os.path.exists(file_path):
-        with open(file_path, 'w', encoding='utf-8') as f:
-            f.write(content)
+    # Publish complete bytes atomically; never expose a truncated manual lyric.
+    temporary_path = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=cache_dir, delete=False) as f:
+            temporary_path = f.name
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temporary_path, file_path)
+    finally:
+        if temporary_path and os.path.exists(temporary_path):
+            os.unlink(temporary_path)
     return md5_hash
 
 
@@ -46,11 +63,18 @@ def get_lyrics_path(lyrics_id: str) -> str | None:
     return file_path if os.path.exists(file_path) else None
 
 
-def read_lyrics_file(lyrics_id: str) -> str | None:
+def read_lyrics_file(lyrics_id: str, max_bytes: int | None = None) -> str | None:
     """读取歌词文件内容，不存在返回 None。"""
     path = get_lyrics_path(lyrics_id)
     if not path:
         return None
+    if max_bytes is not None:
+        with open(path, 'rb') as f:
+            content = f.read(max_bytes + 1)
+        if len(content) > max_bytes:
+            raise ValueError('Lyric content too large')
+        # Match text-mode universal newlines on every platform.
+        return content.decode('utf-8').replace('\r\n', '\n').replace('\r', '\n')
     with open(path, 'r', encoding='utf-8') as f:
         return f.read()
 
@@ -125,15 +149,46 @@ def save_cover_file(file_storage, source='manual', entity='songs'):
     return _save_cover_bytes(file_data, ext=ext, source=source, entity=entity)
 
 
+_cover_paths = OrderedDict()
+_cover_paths_lock = RLock()
+
+
+def clear_cover_path_cache():
+    with _cover_paths_lock:
+        _cover_paths.clear()
+
+
 def get_cover_absolute_path(cover_id):
     """根据 cover_id 查找本地文件绝对路径（兼容新旧目录结构）"""
     root = get_cache_root()
+    key = (root, cover_id)
+    with _cover_paths_lock:
+        cached = _cover_paths.pop(key, None)
+        if cached and os.path.isfile(cached):
+            _cover_paths[key] = cached
+            return cached
+
+    def remember(path):
+        with _cover_paths_lock:
+            _cover_paths[key] = path
+            while len(_cover_paths) > 512:
+                _cover_paths.popitem(last=False)
+        return path
+
+    # Probe existing write scopes directly; preserve recursive compatibility for
+    # older layouts. Cache positive locations only: newly appearing images must
+    # become available immediately, without a negative-cache timeout.
+    for directory in [('embedded', 'songs'), ('manual', 'songs'), ('remote', 'songs'), ('folder', 'songs'), ()]:
+        for ext in COVER_EXTENSIONS:
+            path = os.path.join(root, *directory, f'{cover_id}.{ext}')
+            if os.path.isfile(path):
+                return remember(path)
 
     for current_root, _, files in os.walk(root):
         for ext in COVER_EXTENSIONS:
             filename = f"{cover_id}.{ext}"
             if filename in files:
-                return os.path.join(current_root, filename)
+                return remember(os.path.join(current_root, filename))
 
     legacy_dir = root
     for ext in COVER_EXTENSIONS:

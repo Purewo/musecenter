@@ -1,9 +1,17 @@
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { apiClient, getBackendBaseUrl, setBackendBaseUrl, mapApiSongToSong } from '../utils/apiClient';
 import { BackendFile, Song } from '../types';
+import { songMetadataUpdates } from '../utils/songMetadataUpdates';
+import { useSongMetadataUpdates } from './useSongMetadataUpdates';
 
 const libraryCache: { [sourceId: string]: { files: BackendFile[], songs: Song[], page: number, hasMore: boolean } } = {};
+let libraryCacheContext: string | null = null;
+const syncCache = () => {
+    const context = songMetadataUpdates.getContext();
+    if (context !== libraryCacheContext) { Object.keys(libraryCache).forEach(key => delete libraryCache[key]); libraryCacheContext = context; }
+    return context;
+};
 
 export const useBackend = () => {
     const [configUrl, setConfigUrl] = useState(getBackendBaseUrl());
@@ -20,6 +28,23 @@ export const useBackend = () => {
     const [page, setPage] = useState(1);
     const [hasMore, setHasMore] = useState(true);
     const [isLoadingMore, setIsLoadingMore] = useState(false);
+    const request = useRef(0);
+    useSongMetadataUpdates(event => {
+        syncCache();
+        if (event.kind === 'reset') {
+            request.current++; setSongs([]); setFiles([]); setHasMore(false); setIsLoading(false); setIsLoadingMore(false);
+            return;
+        }
+        Object.values(libraryCache).forEach(cache => {
+            cache.songs = cache.songs.map(songMetadataUpdates.reconcile);
+            cache.files = cache.files.map(file => ({ ...file, name: cache.songs.find(song => song.id === String(file.id))?.title ?? file.name }));
+        });
+        setSongs(previous => previous.map(songMetadataUpdates.reconcile));
+        setFiles(previous => previous.map(file => {
+            const song = songs.find(item => item.id === String(file.id));
+            return song ? { ...file, name: songMetadataUpdates.reconcile(song).title } : file;
+        }));
+    });
     
     useEffect(() => {
         loadLibrary('all');
@@ -36,12 +61,15 @@ export const useBackend = () => {
     };
 
     const loadLibrary = async (sourceId: string, force = false) => {
+        const context = syncCache(), version = ++request.current;
         if (libraryCache[sourceId] && !force) {
             const cache = libraryCache[sourceId];
+            cache.songs = cache.songs.map(songMetadataUpdates.reconcile);
             setFiles(cache.files);
             setSongs(cache.songs);
             setPage(cache.page);
             setHasMore(cache.hasMore);
+            setIsLoading(false); setIsLoadingMore(false);
             return;
         }
 
@@ -50,6 +78,7 @@ export const useBackend = () => {
         try {
             const querySourceId = sourceId === 'all' ? undefined : sourceId;
             const data = await apiClient.getLibrarySongs(1, 50, querySourceId); 
+            if (context !== syncCache() || version !== request.current) return;
             
             const loadedSongs = data.list.map(mapApiSongToSong);
 
@@ -75,9 +104,9 @@ export const useBackend = () => {
             };
 
         } catch (e: any) {
-            setError(e.message || "Failed to load library");
+            if (context === syncCache() && version === request.current) setError(e.message || "Failed to load library");
         } finally {
-            setIsLoading(false);
+            if (version === request.current) setIsLoading(false);
         }
     };
     
@@ -85,11 +114,13 @@ export const useBackend = () => {
         if (isLoadingMore || !hasMore || !currentSourceId) return;
         
         setIsLoadingMore(true);
+        const context = syncCache(), version = ++request.current;
         const nextPage = page + 1;
 
         try {
             const querySourceId = currentSourceId === 'all' ? undefined : currentSourceId;
             const data = await apiClient.getLibrarySongs(nextPage, 50, querySourceId);
+            if (context !== syncCache() || version !== request.current) return;
             const newSongs = data.list.map(mapApiSongToSong);
             
             const newFiles: BackendFile[] = newSongs.map(s => ({
@@ -115,7 +146,7 @@ export const useBackend = () => {
         } catch (e: any) {
             console.error("Load more failed:", e);
         } finally {
-            setIsLoadingMore(false);
+            if (version === request.current) setIsLoadingMore(false);
         }
     };
 
@@ -129,6 +160,7 @@ export const useBackend = () => {
     const navigateToFolder = (folderName: string) => {};
 
     const updateSong = (updatedSong: Song) => {
+        updatedSong = songMetadataUpdates.reconcile(updatedSong);
         setSongs(prevSongs => prevSongs.map(s => s.id === updatedSong.id ? updatedSong : s));
         const cache = libraryCache[currentSourceId || 'all'];
         if (cache) {

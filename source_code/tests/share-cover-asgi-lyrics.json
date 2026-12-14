@@ -1,0 +1,18 @@
+{
+  "slow_path": "/api/shares/fixture/lyrics",
+  "before": {
+    "adapter": "WsgiToAsgi",
+    "elapsed_ms": 113.24909998802468,
+    "cover_response_ms": 113.2412999868393,
+    "cover_completed_while_task_blocked": false,
+    "controlled_hold_ms": 100
+  },
+  "after": {
+    "adapter": "ShareArtworkASGI",
+    "elapsed_ms": 107.8918999992311,
+    "cover_response_ms": 1.6160999948624521,
+    "cover_completed_while_task_blocked": true,
+    "controlled_hold_ms": 100
+  },
+  "scope": "Actual asgiref adapters; synthetic WSGI app, in-process ASGI messages, no TCP/browser/live preview"
+}

@@ -1,0 +1,331 @@
+{
+  "passed": true,
+  "transport": "real loopback HTTP -> uvicorn/h11 -> production adapter -> Flask/SQLite/send_file; media -> controlled HTTP source",
+  "deadline_ms": 1000,
+  "baseline_timeout_ms": 300,
+  "samples": [
+    {
+      "case": "PreviousDispatch-normal-control",
+      "elapsed_ms": 8.279,
+      "status": 200,
+      "bytes": 111,
+      "while_stream_held": false,
+      "headers": {
+        "Content-Type": "image/png",
+        "Content-Length": "111",
+        "Cache-Control": "public, max-age=2592000",
+        "ETag": "\"4498e7f50434de502323f493bb36568997677cc1e9f3225776837cf00fbe4348\""
+      },
+      "sha256": "4498e7f50434de502323f493bb36568997677cc1e9f3225776837cf00fbe4348",
+      "business_code": null
+    },
+    {
+      "case": "before-held-cover",
+      "exception": "ReadTimeout",
+      "elapsed_ms": 304.25,
+      "status": null,
+      "body_received": false,
+      "while_stream_held": true
+    },
+    {
+      "case": "before-held-share-control",
+      "elapsed_ms": 21.517,
+      "status": 200,
+      "bytes": 111,
+      "while_stream_held": true,
+      "headers": {
+        "Content-Type": "image/png",
+        "Content-Length": "111",
+        "Cache-Control": "no-store"
+      },
+      "sha256": "4498e7f50434de502323f493bb36568997677cc1e9f3225776837cf00fbe4348",
+      "business_code": null
+    },
+    {
+      "case": "ShareArtworkASGI-normal-control",
+      "elapsed_ms": 3.694,
+      "status": 200,
+      "bytes": 111,
+      "while_stream_held": false,
+      "headers": {
+        "Content-Type": "image/png",
+        "Content-Length": "111",
+        "Cache-Control": "public, max-age=2592000",
+        "ETag": "\"4498e7f50434de502323f493bb36568997677cc1e9f3225776837cf00fbe4348\""
+      },
+      "sha256": "4498e7f50434de502323f493bb36568997677cc1e9f3225776837cf00fbe4348",
+      "business_code": null
+    },
+    {
+      "case": "db-cold-held",
+      "elapsed_ms": 4.186,
+      "status": 200,
+      "bytes": 111,
+      "while_stream_held": true,
+      "headers": {
+        "Content-Type": "image/png",
+        "Content-Length": "111",
+        "Cache-Control": "public, max-age=2592000",
+        "ETag": "\"4498e7f50434de502323f493bb36568997677cc1e9f3225776837cf00fbe4348\""
+      },
+      "sha256": "4498e7f50434de502323f493bb36568997677cc1e9f3225776837cf00fbe4348",
+      "business_code": null
+    },
+    {
+      "case": "db-warm-held",
+      "elapsed_ms": 2.169,
+      "status": 200,
+      "bytes": 111,
+      "while_stream_held": true,
+      "headers": {
+        "Content-Type": "image/png",
+        "Content-Length": "111",
+        "Cache-Control": "public, max-age=2592000",
+        "ETag": "\"4498e7f50434de502323f493bb36568997677cc1e9f3225776837cf00fbe4348\""
+      },
+      "sha256": "4498e7f50434de502323f493bb36568997677cc1e9f3225776837cf00fbe4348",
+      "business_code": null
+    },
+    {
+      "case": "db-conditional-held",
+      "elapsed_ms": 1.772,
+      "status": 304,
+      "bytes": 0,
+      "while_stream_held": true,
+      "headers": {
+        "Cache-Control": "public, max-age=2592000",
+        "ETag": "\"4498e7f50434de502323f493bb36568997677cc1e9f3225776837cf00fbe4348\""
+      },
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "business_code": null
+    },
+    {
+      "case": "db-head-held",
+      "elapsed_ms": 1.929,
+      "status": 200,
+      "bytes": 0,
+      "while_stream_held": true,
+      "headers": {
+        "Content-Type": "image/png",
+        "Content-Length": "111",
+        "Cache-Control": "public, max-age=2592000",
+        "ETag": "\"4498e7f50434de502323f493bb36568997677cc1e9f3225776837cf00fbe4348\""
+      },
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "business_code": null
+    },
+    {
+      "case": "db-range-held",
+      "elapsed_ms": 2.131,
+      "status": 206,
+      "bytes": 8,
+      "while_stream_held": true,
+      "headers": {
+        "Content-Type": "image/png",
+        "Content-Length": "8",
+        "Cache-Control": "public, max-age=2592000",
+        "ETag": "\"4498e7f50434de502323f493bb36568997677cc1e9f3225776837cf00fbe4348\"",
+        "Content-Range": "bytes 0-7/111"
+      },
+      "sha256": "4c4b6a3be1314ab86138bef4314dde022e600960d8689a2c8f8631802d20dab6",
+      "business_code": null
+    },
+    {
+      "case": "disk-cold-held",
+      "elapsed_ms": 4.716,
+      "status": 200,
+      "bytes": 111,
+      "while_stream_held": true,
+      "headers": {
+        "Content-Type": "image/png",
+        "Content-Length": "111",
+        "Cache-Control": "public, max-age=2592000",
+        "ETag": "\"1793846334.8123617-111-1564762163\""
+      },
+      "sha256": "4498e7f50434de502323f493bb36568997677cc1e9f3225776837cf00fbe4348",
+      "business_code": null
+    },
+    {
+      "case": "disk-warm-held",
+      "elapsed_ms": 2.436,
+      "status": 200,
+      "bytes": 111,
+      "while_stream_held": true,
+      "headers": {
+        "Content-Type": "image/png",
+        "Content-Length": "111",
+        "Cache-Control": "public, max-age=2592000",
+        "ETag": "\"1793846334.8123617-111-1564762163\""
+      },
+      "sha256": "4498e7f50434de502323f493bb36568997677cc1e9f3225776837cf00fbe4348",
+      "business_code": null
+    },
+    {
+      "case": "disk-conditional-held",
+      "elapsed_ms": 2.463,
+      "status": 304,
+      "bytes": 0,
+      "while_stream_held": true,
+      "headers": {
+        "Cache-Control": "public, max-age=2592000",
+        "ETag": "\"1793846334.8123617-111-1564762163\""
+      },
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "business_code": null
+    },
+    {
+      "case": "disk-head-held",
+      "elapsed_ms": 2.064,
+      "status": 200,
+      "bytes": 0,
+      "while_stream_held": true,
+      "headers": {
+        "Content-Type": "image/png",
+        "Content-Length": "111",
+        "Cache-Control": "public, max-age=2592000",
+        "ETag": "\"1793846334.8123617-111-1564762163\""
+      },
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "business_code": null
+    },
+    {
+      "case": "disk-range-held",
+      "elapsed_ms": 2.118,
+      "status": 206,
+      "bytes": 8,
+      "while_stream_held": true,
+      "headers": {
+        "Content-Type": "image/png",
+        "Content-Length": "8",
+        "Cache-Control": "public, max-age=2592000",
+        "ETag": "\"1793846334.8123617-111-1564762163\"",
+        "Content-Range": "bytes 0-7/111"
+      },
+      "sha256": "4c4b6a3be1314ab86138bef4314dde022e600960d8689a2c8f8631802d20dab6",
+      "business_code": null
+    },
+    {
+      "case": "missing-held",
+      "elapsed_ms": 2.694,
+      "status": 404,
+      "bytes": 15,
+      "while_stream_held": true,
+      "headers": {
+        "Content-Type": "text/html; charset=utf-8",
+        "Content-Length": "15"
+      },
+      "sha256": "88b449f1215e6ee8d6e5b5f5a6bc208e30d4cfeee4e18dbe8fd61b2ef196e9a2",
+      "business_code": null
+    },
+    {
+      "case": "share-held",
+      "elapsed_ms": 3.575,
+      "status": 200,
+      "bytes": 111,
+      "while_stream_held": true,
+      "headers": {
+        "Content-Type": "image/png",
+        "Content-Length": "111",
+        "Cache-Control": "no-store"
+      },
+      "sha256": "4498e7f50434de502323f493bb36568997677cc1e9f3225776837cf00fbe4348",
+      "business_code": null
+    },
+    {
+      "case": "wrong-song-held",
+      "elapsed_ms": 2.448,
+      "status": 403,
+      "bytes": 64,
+      "while_stream_held": true,
+      "headers": {
+        "Content-Type": "application/json",
+        "Content-Length": "64",
+        "Cache-Control": "no-store"
+      },
+      "sha256": "51fc8893ed5b996b53717029dfdfa96cc94ea9597a1524deddc19da977af2c91",
+      "business_code": 41003
+    },
+    {
+      "case": "forged-held",
+      "elapsed_ms": 1.387,
+      "status": 403,
+      "bytes": 64,
+      "while_stream_held": true,
+      "headers": {
+        "Content-Type": "application/json",
+        "Content-Length": "64",
+        "Cache-Control": "no-store"
+      },
+      "sha256": "51fc8893ed5b996b53717029dfdfa96cc94ea9597a1524deddc19da977af2c91",
+      "business_code": 41003
+    },
+    {
+      "case": "share-exact-expiry",
+      "elapsed_ms": 2.834,
+      "status": 410,
+      "bytes": 70,
+      "while_stream_held": false,
+      "headers": {
+        "Content-Type": "application/json",
+        "Content-Length": "70",
+        "Cache-Control": "no-store"
+      },
+      "sha256": "c2dcb23bdcc2a88d0e65a5f11abf2c1d6ced326ad35181ef7b3acdff7c781ce1",
+      "business_code": 41000
+    },
+    {
+      "case": "new-cover-id",
+      "elapsed_ms": 3.538,
+      "status": 200,
+      "bytes": 112,
+      "while_stream_held": false,
+      "headers": {
+        "Content-Type": "image/png",
+        "Content-Length": "112",
+        "Cache-Control": "public, max-age=2592000",
+        "ETag": "\"80f25a8f7d3b0f0516ac4a63b7311963fd3abf03a435e168d8b8b525fcae12ca\""
+      },
+      "sha256": "80f25a8f7d3b0f0516ac4a63b7311963fd3abf03a435e168d8b8b525fcae12ca",
+      "business_code": null
+    },
+    {
+      "case": "old-content-id",
+      "elapsed_ms": 2.935,
+      "status": 200,
+      "bytes": 111,
+      "while_stream_held": false,
+      "headers": {
+        "Content-Type": "image/png",
+        "Content-Length": "111",
+        "Cache-Control": "public, max-age=2592000",
+        "ETag": "\"4498e7f50434de502323f493bb36568997677cc1e9f3225776837cf00fbe4348\""
+      },
+      "sha256": "4498e7f50434de502323f493bb36568997677cc1e9f3225776837cf00fbe4348",
+      "business_code": null
+    },
+    {
+      "case": "removed-file",
+      "elapsed_ms": 5.701,
+      "status": 404,
+      "bytes": 15,
+      "while_stream_held": false,
+      "headers": {
+        "Content-Type": "text/html; charset=utf-8",
+        "Content-Length": "15"
+      },
+      "sha256": "88b449f1215e6ee8d6e5b5f5a6bc208e30d4cfeee4e18dbe8fd61b2ef196e9a2",
+      "business_code": null
+    }
+  ],
+  "cold_definition": "application path cache cleared; OS disk cache not controlled",
+  "upstream_resources": {
+    "opened": 2,
+    "closed": 2
+  },
+  "test_servers_stopped": true,
+  "private_storage_accessed": false,
+  "preview_imported_or_restarted": false,
+  "flask_identity_hook_preserved": true,
+  "stream_bytes_verified": 160044,
+  "limits": "Local synthetic measurements prove queue isolation, not the unique cause of the live modal spinner or external network latency."
+}

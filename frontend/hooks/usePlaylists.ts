@@ -1,44 +1,73 @@
 
-import { useState, useEffect, useCallback } from 'react';
-import { Song, Playlist } from '../types';
-import { apiClient, mapApiSongToSong, resolveFileUrl } from '../utils/apiClient';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { Song, Playlist, PlaylistEdit } from '../types';
+import { apiClient, mapApiSongToSong } from '../utils/apiClient';
+import { mapApiPlaylist, createPlaylistRequestGuard } from '../utils/playlistState';
+import { PlaylistEditError, toPlaylistEditError } from '../utils/apiErrors';
+import { accountSession } from '../utils/accountSession';
+import { useAccountSession } from './useAccountSession';
+import { PROFILE_CHANGED } from '../utils/profileEvents';
+import { useSongMetadataUpdates } from './useSongMetadataUpdates';
 
 export const usePlaylists = () => {
+    const session = useAccountSession();
+    const [dataGeneration, setDataGeneration] = useState(-1);
+    const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
     const [playlists, setPlaylists] = useState<Playlist[]>([]);
     const [isLoading, setIsLoading] = useState(false);
+    const [error, setError] = useState<PlaylistEditError | null>(null);
+    const [savingPlaylistIds, setSavingPlaylistIds] = useState<string[]>([]);
+    const guard = useRef(createPlaylistRequestGuard());
+    const listSequence = useRef(0);
+    const metadataUpdates = useSongMetadataUpdates(event => {
+        if (event.kind === 'saved') setPlaylists(previous => previous.map(playlist => ({
+            ...playlist, songs: playlist.songs?.map(metadataUpdates.reconcile),
+        })));
+    });
 
     const loadPlaylists = useCallback(async () => {
+        const auth = await accountSession.ensure();
+        if (auth.status !== 'ready') return;
         setIsLoading(true);
+        setStatus('loading');
+        const sequence = ++listSequence.current;
+        const isCurrent = guard.current.listRead();
         try {
             const list = await apiClient.getPlaylists();
-            
-            const mapped = list.map(p => ({
-                id: p.id,
-                name: p.name,
-                description: p.description,
-                trackCount: p.trackCount,
-                // Fix: Ensure cover is empty if no tracks to prevents stale images
-                coverUrl: (p.trackCount === 0) ? '' : resolveFileUrl(p.coverUrl),
-                songs: []
-            }));
-
-            // Backend typically returns sorted by order
-            setPlaylists(mapped);
+            if (isCurrent() && accountSession.isCurrent(auth)) {
+                setPlaylists(prev => list.map(info => mapApiPlaylist(info, prev.find(pl => pl.id === info.id))));
+                setDataGeneration(auth.generation);
+                setStatus('ready');
+                setError(null);
+            }
         } catch (e) {
-            console.error("Failed to load playlists", e);
-            setPlaylists([]);
+            if (isCurrent() && accountSession.isCurrent(auth)) { setError(toPlaylistEditError(e)); setStatus('error'); }
         } finally {
-            setIsLoading(false);
+            if (sequence === listSequence.current && accountSession.isCurrent(auth)) setIsLoading(false);
         }
     }, []);
 
     useEffect(() => {
-        loadPlaylists();
-    }, []);
+        setPlaylists([]); setError(null); setSavingPlaylistIds([]);
+        guard.current = createPlaylistRequestGuard();
+        setDataGeneration(-1); setStatus('loading');
+        if (session.status === 'ready') void loadPlaylists();
+    }, [session.generation, session.status, loadPlaylists]);
+
+    useEffect(() => {
+        const changed = (event: Event) => {
+            if ((event as CustomEvent).detail?.keys?.includes('playlists')) void loadPlaylists();
+        };
+        window.addEventListener(PROFILE_CHANGED, changed);
+        return () => window.removeEventListener(PROFILE_CHANGED, changed);
+    }, [loadPlaylists]);
 
     const createPlaylist = async (name: string, description?: string) => {
+        const auth = await accountSession.ensure();
+        if (auth.status !== 'ready') return null;
         try {
             const plObj = await apiClient.createPlaylist(name, description);
+            if (!accountSession.isCurrent(auth)) return null;
             
             if (plObj && plObj.id) {
                 const plData: Playlist = { 
@@ -48,7 +77,7 @@ export const usePlaylists = () => {
                     trackCount: 0,
                     songs: []
                 };
-                setPlaylists(prev => [...prev, plData]);
+                setPlaylists(prev => prev.some(pl => pl.id === plData.id) ? prev : [...prev, plData]);
                 return plData.id;
             }
             return null;
@@ -58,22 +87,53 @@ export const usePlaylists = () => {
         }
     };
     
+    const savePlaylist = useCallback(async (id: string, edit: PlaylistEdit): Promise<Playlist> => {
+        const auth = await accountSession.ensure();
+        if (auth.status !== 'ready') throw new PlaylistEditError('请先登录并验证账号', 'auth');
+        const finish = guard.current.beginWrite(id);
+        setSavingPlaylistIds(prev => [...prev, id]);
+        setError(null);
+        try {
+            const info = await apiClient.savePlaylist(id, edit);
+            if (!accountSession.isCurrent(auth)) throw new PlaylistEditError('账号已切换，已忽略旧响应', 'auth');
+            if (!info || info.id !== id || !['auto', 'upload', 'song'].includes(info.coverSource)) {
+                throw new PlaylistEditError('歌单服务版本不匹配，请稍后重试', 'contract');
+            }
+            const saved = mapApiPlaylist(info);
+            // The list and selected detail both derive from this one state array.
+            setPlaylists(prev => prev.some(pl => pl.id === id)
+                ? prev.map(pl => pl.id === id ? mapApiPlaylist(info, pl) : pl)
+                : [...prev, saved]);
+            return saved;
+        } catch (e) {
+            const failure = toPlaylistEditError(e);
+            if (accountSession.isCurrent(auth)) setError(failure);
+            throw failure;
+        } finally {
+            finish();
+            if (accountSession.isCurrent(auth)) {
+                setSavingPlaylistIds(prev => prev.filter(value => value !== id));
+                void loadPlaylists(); // Any event-triggered GET during the write was intentionally invalidated.
+            }
+        }
+    }, [loadPlaylists]);
+
+    // Retained for existing text-only call sites; new UI uses the throwing API.
     const updatePlaylist = async (id: string, name: string, description?: string): Promise<boolean> => {
         try {
-            await apiClient.updatePlaylist(id, name, description);
-            setPlaylists(prev => prev.map(p => 
-                p.id === id ? { ...p, name: name, description: description || p.description } : p
-            ));
+            await savePlaylist(id, { name, description });
             return true;
-        } catch (e) {
-            console.error("Failed to update playlist", e);
+        } catch {
             return false;
         }
-    }
+    };
 
     const deletePlaylist = async (id: string) => {
+        const auth = await accountSession.ensure();
+        if (auth.status !== 'ready') return false;
         try {
             await apiClient.deletePlaylist(id);
+            if (!accountSession.isCurrent(auth)) return false;
             setPlaylists(prev => prev.filter(p => p.id !== id));
             return true;
         } catch (e) {
@@ -82,37 +142,27 @@ export const usePlaylists = () => {
         }
     };
 
-    const fetchPlaylistDetails = async (id: string) => {
+    const fetchPlaylistDetails = useCallback(async (id: string) => {
+        const auth = await accountSession.ensure();
+        if (auth.status !== 'ready') return;
+        const isCurrent = guard.current.detailRead(id);
         try {
             const data = await apiClient.getPlaylistDetail(id);
-            
             const mappedSongs = data.tracks.map(mapApiSongToSong);
-            const info = data.info || {};
-            
-            // Fix: Logic to prevent stale cover if playlist is empty (backend sync fix)
-            // Even if backend returns a coverUrl, we ignore it if there are no tracks.
-            let finalCoverUrl = resolveFileUrl((info as any).coverUrl);
-            if (mappedSongs.length === 0) {
-                finalCoverUrl = '';
-            }
-            
-            setPlaylists(prev => prev.map(pl => 
-                pl.id === id ? { 
-                    ...pl, 
-                    ...info, 
-                    coverUrl: finalCoverUrl,
-                    songs: mappedSongs, 
-                    trackCount: mappedSongs.length 
-                } : pl
-            ));
+            if (isCurrent() && accountSession.isCurrent(auth)) setPlaylists(prev => prev.some(pl => pl.id === id)
+                ? prev.map(pl => pl.id === id ? mapApiPlaylist(data.info, pl, mappedSongs) : pl)
+                : [...prev, mapApiPlaylist(data.info, undefined, mappedSongs)]);
         } catch (e) {
-            console.error("Failed to fetch playlist detail", e);
+            if (isCurrent() && accountSession.isCurrent(auth)) setError(toPlaylistEditError(e));
         }
-    };
+    }, []);
 
     const getPlaylistTracks = async (id: string): Promise<Song[] | null> => {
+        const auth = await accountSession.ensure();
+        if (auth.status !== 'ready') return null;
         try {
             const data = await apiClient.getPlaylistDetail(id);
+            if (!accountSession.isCurrent(auth)) return null;
             return data.tracks.map(mapApiSongToSong);
         } catch (e) {
             console.error("Failed to get playlist tracks", e);
@@ -121,11 +171,14 @@ export const usePlaylists = () => {
     };
 
     const addToPlaylist = async (playlistId: string, song: Song): Promise<boolean> => {
+        const auth = await accountSession.ensure();
+        if (auth.status !== 'ready') return false;
         if (!song.song_id && !song.id) return false;
         const trackId = song.song_id || song.id;
         
         try {
             await apiClient.addTracksToPlaylist(playlistId, [trackId]);
+            if (!accountSession.isCurrent(auth)) return false;
             await fetchPlaylistDetails(playlistId);
             return true;
         } catch (e) {
@@ -135,9 +188,12 @@ export const usePlaylists = () => {
     };
 
     const removeFromPlaylist = async (playlistId: string, song: Song): Promise<boolean> => {
+        const auth = await accountSession.ensure();
+        if (auth.status !== 'ready') return false;
         const trackId = song.song_id || song.id;
         try {
             await apiClient.removeTracksFromPlaylist(playlistId, [trackId]);
+            if (!accountSession.isCurrent(auth)) return false;
             
             setPlaylists(prev => prev.map(pl => {
                 if (pl.id === playlistId) {
@@ -145,7 +201,7 @@ export const usePlaylists = () => {
                     
                     // Optimistic update: If playlist becomes empty, reset coverUrl immediately
                     let newCoverUrl = pl.coverUrl;
-                    if (newSongs.length === 0) {
+                    if (newSongs.length === 0 && (!pl.coverSource || pl.coverSource === 'auto')) {
                         newCoverUrl = '';
                     }
 
@@ -169,9 +225,10 @@ export const usePlaylists = () => {
         }
     };
 
+    const visiblePlaylists = session.status === 'ready' && dataGeneration === session.generation ? playlists : [];
     const getPlaylist = (id: string | null) => {
         if (!id) return null;
-        return playlists.find(p => p.id === id) || null;
+        return visiblePlaylists.find(p => p.id === id) || null;
     };
 
     const updatePlaylistTrack = (playlistId: string, songId: string, updates: Partial<Song>) => {
@@ -186,6 +243,8 @@ export const usePlaylists = () => {
     };
 
     const reorderPlaylists = async (fromIndex: number, toIndex: number) => {
+        const auth = await accountSession.ensure();
+        if (auth.status !== 'ready') return;
         const newOrder = [...playlists];
         const [removed] = newOrder.splice(fromIndex, 1);
         newOrder.splice(toIndex, 0, removed);
@@ -200,13 +259,19 @@ export const usePlaylists = () => {
         } catch (e) {
             console.error("Failed to reorder playlists on server", e);
             // Revert state if failed
-            loadPlaylists();
+            if (accountSession.isCurrent(auth)) loadPlaylists();
         }
     };
 
     return {
-        playlists,
-        isLoading,
+        playlists: visiblePlaylists,
+        status: session.status === 'ready' ? (status === 'error' ? 'error' : dataGeneration === session.generation ? status : 'loading') : session.status,
+        total: session.status === 'ready' && status === 'ready' && dataGeneration === session.generation ? visiblePlaylists.length : null,
+        isLoading: session.status === 'loading' || (session.status === 'ready' && (isLoading || (dataGeneration !== session.generation && status !== 'error'))),
+        error: session.status === 'ready' ? error : null,
+        savingPlaylistIds: session.status === 'ready' && dataGeneration === session.generation ? savingPlaylistIds : [],
+        loadPlaylists,
+        savePlaylist,
         createPlaylist,
         updatePlaylist,
         deletePlaylist,

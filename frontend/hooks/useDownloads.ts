@@ -1,9 +1,13 @@
 
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef, useCallback, useEffect } from 'react';
 import { Song, DownloadItem } from '../types';
 import { getConfig, getAuthHeaders } from '../utils/webdav';
 import { formatSize } from '../utils/formatters';
-import { getBackendBaseUrl } from '../utils/apiClient';
+import { getBackendBaseUrl, TOKEN_KEY } from '../utils/apiClient';
+import { accountSession, SessionSnapshot } from '../utils/accountSession';
+import { saveConfirmedDownload, supportsConfirmedSave, SaveHandle, DownloadLedgerError } from '../utils/downloadLedger';
+import { useAccountSession } from './useAccountSession';
+import { useConfirmedDownloads } from './useConfirmedDownloads';
 
 interface PartialDownload {
     chunks: Uint8Array[];
@@ -13,10 +17,25 @@ interface PartialDownload {
 }
 
 export const useDownloads = () => {
+  const session = useAccountSession();
+  const confirmed = useConfirmedDownloads();
+  const taskSessions = useRef(new Map<string, SessionSnapshot>());
+  const saveHandles = useRef(new Map<string, SaveHandle>());
+  const starting = useRef(new Set<string>());
+  const [queueGeneration, setQueueGeneration] = useState(-1);
   const [downloadQueue, setDownloadQueue] = useState<DownloadItem[]>([]);
   const downloadControllers = useRef<Map<string, AbortController>>(new Map());
   // Store partial data for resumption: { [id]: { chunks, received, total } }
   const downloadBufferRef = useRef<Map<string, PartialDownload>>(new Map());
+  useEffect(() => {
+      const clear = () => {
+          downloadControllers.current.forEach(controller => controller.abort());
+          downloadControllers.current.clear(); downloadBufferRef.current.clear();
+          taskSessions.current.clear(); saveHandles.current.clear(); starting.current.clear();
+      };
+      clear(); setDownloadQueue([]); setQueueGeneration(session.generation);
+      return clear;
+  }, [session.generation]);
 
   // Helper for browser fallback
   const downloadViaBrowser = (url: string, filename: string) => {
@@ -33,11 +52,14 @@ export const useDownloads = () => {
       
       // Cleanup the iframe after a delay to ensure the request has started
       setTimeout(() => {
-          document.body.removeChild(iframe);
+          iframe.remove();
       }, 60000); // 60s timeout
   };
 
   const executeDownload = useCallback(async (item: DownloadItem, resume: boolean = false) => {
+      if (downloadControllers.current.has(item.id)) return;
+      const auth = taskSessions.current.get(item.id);
+      if (!auth || !accountSession.isCurrent(auth)) return;
       const config = getConfig();
       const rawUrl = item.song.url || '';
       
@@ -104,14 +126,24 @@ export const useDownloads = () => {
 
       const controller = new AbortController();
       downloadControllers.current.set(item.id, controller);
-
+      const isCurrent = () => accountSession.isCurrent(auth) && !controller.signal.aborted && downloadControllers.current.get(item.id) === controller;
+      setDownloadQueue(prev => prev.map(d => d.id === item.id ? { ...d, phase: 'transferring' } : d));
       try {
+          // Attach the existing token only to this backend's API, never signed cloud URLs.
+          if (item.song.source !== 'webdav') {
+              const target = new URL(fetchUrl, location.origin);
+              const backend = new URL(getBackendBaseUrl(), location.origin);
+              const token = localStorage.getItem(TOKEN_KEY);
+              if (token && target.origin === backend.origin && target.pathname.startsWith(backend.pathname.replace(/\/$/, '') + '/')) fetchHeaders = { ...fetchHeaders, Authorization: `Bearer ${token}` };
+          }
+
           const response = await fetch(fetchUrl, {
               method: 'GET',
               headers: fetchHeaders,
               signal: controller.signal,
               referrerPolicy: 'no-referrer' // Critical for Cloud Storage hotlink protection
           });
+          if (!isCurrent()) return;
 
           if (!response.ok && response.status !== 206) {
               throw new Error(`Download failed: ${response.status} ${response.statusText}`);
@@ -170,6 +202,7 @@ export const useDownloads = () => {
           // Reading loop
           while(true) {
               const { done, value } = await reader.read();
+              if (!isCurrent()) { await reader.cancel(); return; }
               if (done) break;
 
               // Store chunk
@@ -213,11 +246,9 @@ export const useDownloads = () => {
           
           // Re-assemble Blob from ALL chunks in buffer
           const finalBuffer = downloadBufferRef.current.get(item.id)!;
+          if (!isCurrent()) return;
+          if (finalBuffer.totalLength && finalBuffer.receivedLength !== finalBuffer.totalLength) throw new Error('Incomplete download body');
           const blob = new Blob(finalBuffer.chunks, { type: finalBuffer.contentType || 'audio/mpeg' });
-          const downloadUrl = window.URL.createObjectURL(blob);
-          
-          const a = document.createElement('a');
-          a.href = downloadUrl;
           
           // Determine filename
           let filename = `${item.song.title} - ${item.song.artist}.mp3`;
@@ -230,19 +261,30 @@ export const useDownloads = () => {
                filename = `${item.song.title} - ${item.song.artist}.${ext}`;
           }
           
-          a.download = filename;
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
-          window.URL.revokeObjectURL(downloadUrl);
+          const handle = saveHandles.current.get(item.id);
+          if (handle) {
+              setDownloadQueue(prev => prev.map(d => d.id === item.id ? { ...d, phase: 'saving', currentSpeed: '正在保存' } : d));
+              await saveConfirmedDownload(auth.identity!, item.song, handle.name || filename, blob, handle, isCurrent);
+              if (!isCurrent()) return;
+              setDownloadQueue(prev => prev.filter(task => task.id !== item.id));
+              downloadControllers.current.delete(item.id); downloadBufferRef.current.delete(item.id);
+              taskSessions.current.delete(item.id); saveHandles.current.delete(item.id);
+              return; // Durable ledger supplies both completed list and count.
+          }
+          const downloadUrl = window.URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = downloadUrl; a.download = filename;
+          document.body.appendChild(a); a.click(); a.remove();
+          setTimeout(() => window.URL.revokeObjectURL(downloadUrl), 60000);
 
           setDownloadQueue(prev => prev.map(d => {
               if (d.id === item.id) {
                   return {
                       ...d,
-                      progress: 100,
-                      status: 'completed',
-                      currentSpeed: '',
+                      progress: 0,
+                      status: 'unverified',
+                      confirmation: 'browser_handoff',
+                      currentSpeed: '已交给浏览器，无法确认保存',
                       downloadedSize: formatSize(finalBuffer.receivedLength),
                       totalSize: formatSize(finalBuffer.receivedLength)
                   };
@@ -254,6 +296,13 @@ export const useDownloads = () => {
           downloadBufferRef.current.delete(item.id); // Clear memory
 
       } catch (err: any) {
+          if (!isCurrent()) return;
+          if (saveHandles.current.has(item.id)) {
+              if (err instanceof DownloadLedgerError) confirmed.reportError(err.message);
+              setDownloadQueue(prev => prev.map(task => task.id === item.id ? { ...task, status: 'error', currentSpeed: err.message || '保存或记录失败' } : task));
+              downloadControllers.current.delete(item.id); downloadBufferRef.current.delete(item.id); saveHandles.current.delete(item.id);
+              return;
+          }
           if (err.name === 'AbortError') {
               console.log('[Download] Download paused/aborted');
               // Note: We DO NOT clear downloadBufferRef here, allowing resume.
@@ -275,15 +324,16 @@ export const useDownloads = () => {
 
               downloadViaBrowser(fetchUrl, filename);
 
-              // Mark as completed in UI (External handoff)
+              // Native browser handoff has no observable save confirmation.
               setDownloadQueue(prev => prev.map(d => {
                   if (d.id === item.id) {
                       return {
                           ...d,
-                          progress: 100,
-                          status: 'completed',
-                          currentSpeed: 'Browser',
-                          downloadedSize: item.totalSize || '-',
+                          progress: 0,
+                          status: 'unverified',
+                          confirmation: 'browser_handoff',
+                          currentSpeed: '浏览器接管，保存结果未知',
+                          downloadedSize: '-',
                           totalSize: item.totalSize || '-'
                       };
                   }
@@ -295,34 +345,69 @@ export const useDownloads = () => {
               downloadBufferRef.current.delete(item.id);
           }
       }
-  }, []);
+  }, [confirmed.reportError]);
 
   const handleStartDownload = (song: Song) => {
+      const auth = accountSession.getSnapshot();
+      if (auth.status !== 'ready' || starting.current.has(song.id) || downloadControllers.current.has(song.id)) return;
       const existing = downloadQueue.find(d => d.id === song.id);
       if (existing) {
-          if (existing.status === 'paused' || existing.status === 'error') {
+          if (existing.status === 'paused' && (saveHandles.current.has(song.id) || !supportsConfirmedSave())) {
               // Attempt resume
               handleDownloadAction.resume(song.id);
+              return;
           }
-          return;
+          if (!['unverified', 'error', 'paused'].includes(existing.status)) return;
       }
+      starting.current.add(song.id);
+      const attempt = { ...auth };
+      taskSessions.current.set(song.id, attempt);
 
       const newItem: DownloadItem = {
           id: song.id,
           song: song,
           progress: 0,
           status: 'downloading',
-          currentSpeed: 'Waiting...',
+          phase: supportsConfirmedSave() ? 'selecting_save' : 'transferring',
+          currentSpeed: supportsConfirmedSave() ? '请选择保存位置' : '正在开始下载',
           downloadedSize: '0.0 MB',
           totalSize: song.fileSize || 'Unknown'
       };
 
-      setDownloadQueue(prev => [newItem, ...prev]);
-      executeDownload(newItem, false);
+      setDownloadQueue(prev => [newItem, ...prev.filter(task => task.id !== song.id)]);
+      if (supportsConfirmedSave()) {
+          // Invoke the picker synchronously inside the user action, before fetching.
+          const extension = song.url?.match(/\.(flac|wav|m4a|ogg|mp3)(\?|$)/i)?.[1] || 'mp3';
+          const filename = (song.title + ' - ' + song.artist + '.' + extension).replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_');
+          let choice: Promise<SaveHandle>;
+          try { choice = (window as any).showSaveFilePicker({ suggestedName: filename }); }
+          catch (error) {
+              starting.current.delete(song.id);
+              setDownloadQueue(prev => prev.map(task => task.id === song.id ? { ...task, status: 'error', currentSpeed: error instanceof Error ? error.message : '无法打开保存位置' } : task));
+              return;
+          }
+          choice.then((handle: SaveHandle) => {
+              if (!accountSession.isCurrent(auth) || taskSessions.current.get(song.id) !== attempt) return;
+              saveHandles.current.set(song.id, handle);
+              void executeDownload(newItem, false);
+          }).catch((error: Error) => {
+              if (!accountSession.isCurrent(auth) || taskSessions.current.get(song.id) !== attempt) return;
+              setDownloadQueue(prev => prev.map(task => task.id === song.id ? { ...task, status: 'error', currentSpeed: error.name === 'AbortError' ? '已取消保存' : error.message } : task));
+          }).finally(() => { if (taskSessions.current.get(song.id) === attempt) starting.current.delete(song.id); });
+      } else {
+          starting.current.delete(song.id);
+          void executeDownload(newItem, false);
+      }
   };
 
   const handleDownloadAction = {
       pause: (id: string) => {
+          if (downloadQueue.find(d => d.id === id)?.phase === 'saving') return;
+          if (starting.current.has(id)) {
+              taskSessions.current.delete(id); starting.current.delete(id);
+              setDownloadQueue(prev => prev.map(task => task.id === id ? { ...task, status: 'error', currentSpeed: '已取消待选保存位置' } : task));
+              return;
+          }
           const controller = downloadControllers.current.get(id);
           if (controller) {
               controller.abort();
@@ -332,27 +417,36 @@ export const useDownloads = () => {
       },
       resume: (id: string) => {
           const item = downloadQueue.find(d => d.id === id);
-          if (item) {
+          if (item?.status === 'paused' && !downloadControllers.current.has(id) && !starting.current.has(id)) {
+              if (supportsConfirmedSave() && !saveHandles.current.has(id)) { handleStartDownload(item.song); return; }
               setDownloadQueue(prev => prev.map(d => d.id === id ? { ...d, status: 'downloading', currentSpeed: 'Resuming...' } : d));
               executeDownload(item, true); // TRUE for resume
           }
       },
       remove: (id: string) => {
+          if (confirmed.records.some(record => record.recordId === id)) { confirmed.remove(id); return; }
           const controller = downloadControllers.current.get(id);
           if (controller) {
               controller.abort();
               downloadControllers.current.delete(id);
           }
           downloadBufferRef.current.delete(id); // Clear data
+          taskSessions.current.delete(id); saveHandles.current.delete(id); starting.current.delete(id);
           setDownloadQueue(prev => prev.filter(d => d.id !== id));
       },
       clearCompleted: () => {
+          confirmed.clear();
           setDownloadQueue(prev => prev.filter(d => d.status !== 'completed'));
       }
   };
 
   return {
-    downloadQueue,
+    downloadQueue: session.status !== 'ready' ? [] : [
+      ...confirmed.records.map(record => ({ id: record.recordId, song: record.songSnapshot, progress: 100, status: 'completed' as const, confirmation: 'file_system_access_close' as const, currentSpeed: '', downloadedSize: formatSize(record.byteLength), totalSize: formatSize(record.byteLength) })),
+      ...(queueGeneration === session.generation ? downloadQueue : []),
+    ],
+    confirmedDownloads: confirmed,
+    refresh: confirmed.refresh,
     handleStartDownload,
     handleDownloadAction
   };

@@ -1,0 +1,166 @@
+{
+  "fixture": "40 synthetic directories, generated PNG, 1ms injected delay per os.walk directory; old resolver vs new resolver on same fixture",
+  "cold_definition": "empty application path-location cache, not OS disk/page cache or browser/network cache",
+  "lookup_samples": [
+    {
+      "temperature": "cold",
+      "before_lookup_ms": 66.61049998365343,
+      "after_lookup_ms": 0.2620999875944108,
+      "before_directories": 43,
+      "after_directories": 0
+    },
+    {
+      "temperature": "hot",
+      "before_lookup_ms": 67.49010001658462,
+      "after_lookup_ms": 0.2452000044286251,
+      "before_directories": 43,
+      "after_directories": 0
+    },
+    {
+      "temperature": "hot",
+      "before_lookup_ms": 66.45009998464957,
+      "after_lookup_ms": 0.26309999520890415,
+      "before_directories": 43,
+      "after_directories": 0
+    }
+  ],
+  "wsgi_samples": [
+    {
+      "temperature": "cold",
+      "segment": "detail",
+      "elapsed_ms": 1.8811999761965126,
+      "http_status": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer"
+      },
+      "body": {
+        "code": 20000,
+        "data": {
+          "createdAt": 1800000000,
+          "expiresAt": 1800086400,
+          "shareId": "dbf2542f4afd4ce6a982bdf45682bbcd",
+          "sharer": {
+            "avatarUrl": null,
+            "nickname": "MusicLover"
+          },
+          "song": {
+            "artist": "Fixture",
+            "coverUrl": "/api/shares/eyJ2IjoxLCJzaGFyZUlkIjoiZGJmMjU0MmY0YWZkNGNlNmE5ODJiZGY0NTY4MmJiY2QiLCJzb25nSWQiOiIxIn0.WK78s8_F4byDWocgjUi2M--vrBQ/cover",
+            "duration": 0,
+            "id": "1",
+            "title": "Synthetic"
+          }
+        },
+        "message": "success"
+      },
+      "wire_sha256": "4a1462826bc666bebe87acda29155ed88636ecc9087c4475a88736aa5c70168e"
+    },
+    {
+      "temperature": "cold",
+      "segment": "image",
+      "elapsed_ms": 2.6775999867822975,
+      "http_status": 200,
+      "headers": {
+        "Content-Type": "image/png",
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer"
+      },
+      "body": null,
+      "wire_sha256": "f441360cb45f8418e5de0a14ff3d7fb93db9749ca572741e62565388bc80f275"
+    },
+    {
+      "temperature": "hot",
+      "segment": "detail",
+      "elapsed_ms": 1.2960000021848828,
+      "http_status": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer"
+      },
+      "body": {
+        "code": 20000,
+        "data": {
+          "createdAt": 1800000000,
+          "expiresAt": 1800086400,
+          "shareId": "dbf2542f4afd4ce6a982bdf45682bbcd",
+          "sharer": {
+            "avatarUrl": null,
+            "nickname": "MusicLover"
+          },
+          "song": {
+            "artist": "Fixture",
+            "coverUrl": "/api/shares/eyJ2IjoxLCJzaGFyZUlkIjoiZGJmMjU0MmY0YWZkNGNlNmE5ODJiZGY0NTY4MmJiY2QiLCJzb25nSWQiOiIxIn0.WK78s8_F4byDWocgjUi2M--vrBQ/cover",
+            "duration": 0,
+            "id": "1",
+            "title": "Synthetic"
+          }
+        },
+        "message": "success"
+      },
+      "wire_sha256": "4a1462826bc666bebe87acda29155ed88636ecc9087c4475a88736aa5c70168e"
+    },
+    {
+      "temperature": "hot",
+      "segment": "image",
+      "elapsed_ms": 2.0828000269830227,
+      "http_status": 200,
+      "headers": {
+        "Content-Type": "image/png",
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer"
+      },
+      "body": null,
+      "wire_sha256": "f441360cb45f8418e5de0a14ff3d7fb93db9749ca572741e62565388bc80f275"
+    },
+    {
+      "temperature": "hot",
+      "segment": "detail",
+      "elapsed_ms": 1.2379999971017241,
+      "http_status": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer"
+      },
+      "body": {
+        "code": 20000,
+        "data": {
+          "createdAt": 1800000000,
+          "expiresAt": 1800086400,
+          "shareId": "dbf2542f4afd4ce6a982bdf45682bbcd",
+          "sharer": {
+            "avatarUrl": null,
+            "nickname": "MusicLover"
+          },
+          "song": {
+            "artist": "Fixture",
+            "coverUrl": "/api/shares/eyJ2IjoxLCJzaGFyZUlkIjoiZGJmMjU0MmY0YWZkNGNlNmE5ODJiZGY0NTY4MmJiY2QiLCJzb25nSWQiOiIxIn0.WK78s8_F4byDWocgjUi2M--vrBQ/cover",
+            "duration": 0,
+            "id": "1",
+            "title": "Synthetic"
+          }
+        },
+        "message": "success"
+      },
+      "wire_sha256": "4a1462826bc666bebe87acda29155ed88636ecc9087c4475a88736aa5c70168e"
+    },
+    {
+      "temperature": "hot",
+      "segment": "image",
+      "elapsed_ms": 2.38540000282228,
+      "http_status": 200,
+      "headers": {
+        "Content-Type": "image/png",
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer"
+      },
+      "body": null,
+      "wire_sha256": "f441360cb45f8418e5de0a14ff3d7fb93db9749ca572741e62565388bc80f275"
+    }
+  ],
+  "transport": "Flask in-process WSGI; no TCP/proxy/browser",
+  "limits": "Measured local synthetic work only; not a live blank-image diagnosis or external one-second promise."
+}

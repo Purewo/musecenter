@@ -20,16 +20,7 @@ import {
 } from 'lucide-react';
 import { StorageSource, Song } from '../../types';
 import { apiClient, mapApiSongToSong } from '../../utils/apiClient';
-import { LazyImage } from '../common/LazyImage';
-
-const SOURCE_THEMES = [
-    { bg: 'bg-gradient-to-br from-pink-400 to-rose-500', shadow: 'shadow-rose-200/50', border: 'border-rose-200/30', text: 'text-white', sub: 'text-rose-100', iconBg: 'bg-white/20 text-white' },
-    { bg: 'bg-gradient-to-br from-violet-500 to-purple-600', shadow: 'shadow-purple-200/50', border: 'border-purple-200/30', text: 'text-white', sub: 'text-purple-100', iconBg: 'bg-white/20 text-white' },
-    { bg: 'bg-gradient-to-br from-cyan-400 to-blue-500', shadow: 'shadow-blue-200/50', border: 'border-blue-200/30', text: 'text-white', sub: 'text-blue-100', iconBg: 'bg-white/20 text-white' },
-    { bg: 'bg-gradient-to-br from-amber-400 to-orange-500', shadow: 'shadow-orange-200/50', border: 'border-orange-200/30', text: 'text-white', sub: 'text-orange-100', iconBg: 'bg-white/20 text-white' },
-    { bg: 'bg-gradient-to-br from-emerald-400 to-teal-500', shadow: 'shadow-emerald-200/50', border: 'border-emerald-200/30', text: 'text-white', sub: 'text-emerald-100', iconBg: 'bg-white/20 text-white' },
-    { bg: 'bg-gradient-to-br from-indigo-400 to-indigo-600', shadow: 'shadow-indigo-200/50', border: 'border-indigo-200/30', text: 'text-white', sub: 'text-indigo-100', iconBg: 'bg-white/20 text-white' },
-];
+import { SourcePosterGallery, uniqueSourcePosters } from './SourcePosterGallery';
 
 // Global cache to store previews across component mounts
 // Key: Source ID, Value: Array of Songs (max 3) with valid covers
@@ -56,7 +47,7 @@ const SourceCard: React.FC<SourceCardProps> = ({
     scanProgress,
     deletingId
 }) => {
-    const theme = SOURCE_THEMES[index % SOURCE_THEMES.length];
+
     const isScanningThis = isScanning && scanProgress.sourceId === source.id;
     
     // Initialize state from cache if available
@@ -85,9 +76,7 @@ const SourceCard: React.FC<SourceCardProps> = ({
                         const allSongs = data.list.map(mapApiSongToSong);
                         
                         // Filter: Find first 3 songs that actually have a coverUrl
-                        const validCovers = allSongs
-                            .filter(s => s.coverUrl && s.coverUrl.trim().length > 0)
-                            .slice(0, 3);
+                        const validCovers = uniqueSourcePosters(allSongs);
 
                         // Save to cache
                         sourcePreviewCache.set(source.id, validCovers);
@@ -105,56 +94,22 @@ const SourceCard: React.FC<SourceCardProps> = ({
         return () => { isMounted = false; };
     }, [source.id, source.status]); // Remove 'previews' dependency to avoid loops
 
-    const renderCoverLayer = (layerIndex: number, previewIndex: number) => {
-        const song = previews[previewIndex];
-        const hasCover = song && song.coverUrl;
-
-        // Fallback Icon logic
-        const Icon = source.type === 'webdav' ? Globe : 
-                     source.type === 'ftp' ? Network :
-                     source.type === 'smb' ? FolderOpen : HardDrive;
-
-        if (hasCover) {
-            return (
-                <LazyImage 
-                    src={song.coverUrl!} 
-                    className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110" 
-                />
-            );
-        }
-
-        // Only show big icon on top layer if no covers at all
-        if (layerIndex === 0 && previews.length === 0) {
-             return (
-                <div className="w-full h-full flex items-center justify-center bg-white/20 backdrop-blur-md">
-                    <Icon size={56} className="text-white drop-shadow-md opacity-80" />
-                </div>
-             );
-        }
-
-        // Colored placeholder for other layers
-        return (
-            <div className={`w-full h-full flex items-center justify-center ${layerIndex === 0 ? 'bg-white/20' : 'bg-white/10'} backdrop-blur-sm`}>
-                <Music size={layerIndex === 0 ? 40 : 24} className="text-white opacity-40" />
-            </div>
-        );
-    };
-
     return (
         <div 
-            onClick={() => onSelect(source.id)}
+
             // OPTIMIZATION: Removed transition-all to prevent grid resize lag
-            className={`h-[200px] rounded-[28px] shadow-xl transition-transform hover:scale-[1.02] group relative cursor-pointer overflow-hidden ${theme.bg} ${theme.shadow} ${theme.text}`}
+            className={`group relative cursor-pointer overflow-hidden text-slate-800`}
         >
+            <button type="button" onClick={() => onSelect(source.id)} aria-label={`打开存储节点 ${source.name}`} className="absolute inset-0 z-20 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500" />
             {/* Action Buttons - High Z-Index */}
             <div 
-                className="absolute top-4 right-4 flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity z-[60]"
+                className="absolute top-2 right-2 flex gap-2 z-[60]"
                 onClick={(e) => e.stopPropagation()} 
             >
                 <button 
                     type="button"
                     onClick={(e) => { e.stopPropagation(); onScan(source.id); }} 
-                    className="p-2 bg-white/20 hover:bg-white/40 text-white rounded-full transition-colors backdrop-blur-md hover:scale-110 active:scale-95 cursor-pointer" 
+                    className="p-3 bg-white/80 border border-slate-200 hover:bg-blue-50 hover:text-blue-600 text-slate-500 rounded-full transition-colors focus-visible:outline-blue-500 cursor-pointer"
                     title="扫描数据源"
                 >
                     <ScanSearch size={16} className={isScanningThis ? "animate-pulse" : ""}/>
@@ -162,7 +117,7 @@ const SourceCard: React.FC<SourceCardProps> = ({
                 <button 
                     type="button"
                     onClick={(e) => onDelete(source.id, e)} 
-                    className="p-2 bg-white/20 hover:bg-red-500 text-white rounded-full transition-all backdrop-blur-md hover:scale-110 active:scale-95 shadow-sm cursor-pointer" 
+                    className="p-3 bg-white/80 border border-slate-200 hover:bg-rose-50 hover:text-rose-600 text-slate-500 rounded-full transition-colors focus-visible:outline-blue-500 disabled:opacity-40 cursor-pointer"
                     title="移除数据源"
                     disabled={deletingId === source.id}
                 >
@@ -170,70 +125,17 @@ const SourceCard: React.FC<SourceCardProps> = ({
                 </button>
             </div>
             
-            {/* --- Dynamic Stacked Poster Effect (Right Side) --- */}
-            <div className="absolute right-0 top-0 h-full w-1/2 pointer-events-none">
-                <div className="relative w-full h-full flex items-center justify-center translate-x-4">
-                    
-                    {/* Layer 3 (Bottom) */}
-                    <div className="absolute w-24 h-24 rounded-xl shadow-lg transform rotate-12 translate-x-12 transition-transform duration-700 ease-out group-hover:translate-x-16 group-hover:rotate-[25deg] overflow-hidden bg-black/10 border border-white/10">
-                        {renderCoverLayer(2, 2)}
+            <div className="flex flex-col px-3 pb-3 pt-14 relative z-10 pointer-events-none">
+                <SourcePosterGallery songs={previews} />
+                <h3 className="text-center text-lg font-bold leading-snug line-clamp-2 break-words" title={source.name}>{source.name}</h3>
+                {isScanningThis ? (
+                    <div className="mt-2 flex items-center justify-center gap-2 text-xs text-slate-600 min-w-0">
+                        <span className="font-bold shrink-0">{scanProgress.count}</span>
+                        <span className="truncate" title={scanProgress.current}>{scanProgress.current || '处理中...'}</span>
                     </div>
-                    
-                    {/* Layer 2 (Middle) */}
-                    <div className="absolute w-28 h-28 rounded-2xl shadow-xl transform rotate-6 translate-x-6 transition-transform duration-500 ease-out group-hover:translate-x-8 group-hover:rotate-12 overflow-hidden bg-black/10 border border-white/20">
-                        {renderCoverLayer(1, 1)}
-                    </div>
-                    
-                    {/* Layer 1 (Top) */}
-                    <div className="absolute w-32 h-32 rounded-[20px] shadow-2xl border border-white/40 flex items-center justify-center transform -rotate-3 transition-transform duration-300 ease-out group-hover:rotate-0 group-hover:scale-105 group-hover:-translate-x-2 overflow-hidden bg-white/10">
-                        {renderCoverLayer(0, 0)}
-                    </div>
-                </div>
-            </div>
-
-            {/* --- Content (Left Side) --- */}
-            <div className="flex flex-col h-full justify-between p-6 relative z-10 pointer-events-none w-2/3">
-                <div>
-                    <div className={`w-10 h-10 rounded-xl flex items-center justify-center mb-3 backdrop-blur-md shadow-inner ${theme.iconBg}`}>
-                        {isScanningThis ? (
-                            <Loader2 size={20} className="animate-spin" />
-                        ) : source.type === 'webdav' ? <Globe size={20} /> : 
-                        source.type === 'ftp' ? <Network size={20} /> :
-                        source.type === 'smb' ? <FolderOpen size={20} /> : <HardDrive size={20} />}
-                    </div>
-                    <h3 className="text-2xl font-black leading-tight line-clamp-2 pr-2 drop-shadow-sm">{source.name}</h3>
-                    <div className="flex items-center gap-2 mt-2">
-                        <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-white/20 backdrop-blur-md border border-white/10 ${theme.sub}`}>{source.type}</span>
-                        {source.status === 'connected' && <span className="w-2 h-2 rounded-full bg-emerald-300 shadow-[0_0_8px_rgba(110,231,183,0.8)]"></span>}
-                        {previews.length > 0 && <span className="text-[10px] font-bold bg-white/20 px-1.5 py-0.5 rounded text-white/90">{previews.length}+</span>}
-                    </div>
-                </div>
-                
-                {/* Status Bar - Improved for Chinese Characters (Vertical Centering + No Parent Truncate) */}
-                <div className={`mt-4 bg-black/10 px-3 py-2 rounded-lg backdrop-blur-sm border ${theme.border} max-w-full relative z-20 flex items-center min-h-[32px]`}>
-                    {isScanningThis ? (
-                        <div className="flex items-center gap-2 text-xs text-white/90 w-full overflow-hidden">
-                            <span className="font-bold shrink-0">{scanProgress.count}</span>
-                            <span className="truncate font-medium">{scanProgress.current || '处理中...'}</span>
-                        </div>
-                    ) : (
-                        <div className="flex flex-col w-full text-xs overflow-hidden">
-                            <span className="font-medium text-white/90 truncate tracking-wide">
-                                {source.config?.host || source.config?.path || '本地路径'}
-                            </span>
-                            {source.status === 'error' && source.last_error && (
-                                <span className="text-red-200/90 mt-0.5 truncate font-medium text-[10px]" title={source.last_error}>
-                                    {source.last_error}
-                                </span>
-                            )}
-                            {source.last_check_at && source.status === 'connected' && (
-                                <span className="text-white/60 mt-0.5 truncate text-[10px]">
-                                    健康检测: {new Date(source.last_check_at).toLocaleString()}
-                                </span>
-                            )}
-                        </div>
-                    )}
-                </div>
+                ) : source.status === 'error' && source.last_error ? (
+                    <p className="mt-2 text-center text-xs text-rose-600 truncate" title={source.last_error}>{source.last_error}</p>
+                ) : null}
             </div>
         </div>
     );
@@ -306,12 +208,12 @@ export const CloudSourceGrid: React.FC<CloudSourceGridProps> = ({
     };
 
     return (
-        <div className="flex flex-col h-full bg-gradient-to-br from-indigo-50/50 via-white to-pink-50/30 select-none overflow-y-auto custom-scrollbar animate-in fade-in duration-500">
+        <div className="flex flex-col h-full bg-gradient-to-br from-blue-50/50 via-white to-pink-50/30 select-none overflow-y-auto custom-scrollbar animate-in fade-in duration-500">
             
             <div className="px-10 pt-12 pb-8 flex items-end justify-between">
                 <div>
                     <h1 className="text-4xl font-black text-slate-800 flex items-center gap-3 tracking-tight">
-                        <Database size={36} className="text-indigo-600" />
+                        <Database size={36} className="text-blue-600" />
                         云端资源
                     </h1>
                     <p className="text-slate-500 mt-2 text-base font-medium">从单一节点统管您的音乐宇宙。</p>
@@ -329,7 +231,7 @@ export const CloudSourceGrid: React.FC<CloudSourceGridProps> = ({
                     )}
                     <button 
                         onClick={() => setShowBackendConfig(true)} 
-                        className="p-2.5 bg-white border border-slate-200 text-slate-500 hover:text-indigo-600 hover:border-indigo-200 rounded-xl transition-all shadow-sm hover:shadow-md"
+                        className="p-2.5 bg-white border border-slate-200 text-slate-500 hover:text-blue-600 hover:border-blue-200 rounded-xl transition-all shadow-sm hover:shadow-md"
                         title="后端设置"
                     >
                         <Settings size={20} />
@@ -341,13 +243,13 @@ export const CloudSourceGrid: React.FC<CloudSourceGridProps> = ({
             <div className="px-10 mb-10">
                 <div className="flex items-center justify-between mb-5">
                     <h2 className="text-lg font-bold text-slate-700 flex items-center gap-2">
-                        <span className="w-2 h-6 bg-indigo-500 rounded-full"></span>
+                        <span className="w-2 h-6 bg-blue-500 rounded-full"></span>
                         存储节点
-                        <span className="text-[10px] bg-indigo-100 text-indigo-600 px-2 py-0.5 rounded-full font-extrabold uppercase tracking-wide">已连接</span>
+                        <span className="text-[10px] bg-blue-100 text-blue-600 px-2 py-0.5 rounded-full font-extrabold uppercase tracking-wide">已连接</span>
                     </h2>
                     <button 
                         onClick={onAddSource}
-                        className="flex items-center gap-2 px-4 py-2 bg-white border-2 border-indigo-100 hover:border-indigo-300 text-indigo-600 rounded-xl font-bold text-xs transition-all shadow-sm hover:shadow-md hover:-translate-y-0.5"
+                        className="flex items-center gap-2 px-4 py-2 bg-white border-2 border-blue-100 hover:border-blue-300 text-blue-600 rounded-xl font-bold text-xs transition-all shadow-sm hover:shadow-md hover:-translate-y-0.5"
                     >
                         <Plus size={16} /> 添加数据源
                     </button>
@@ -415,7 +317,7 @@ export const CloudSourceGrid: React.FC<CloudSourceGridProps> = ({
                      <div className="bg-white rounded-[28px] shadow-2xl w-full max-w-md p-6 animate-in zoom-in-95 duration-200 border border-white/50">
                          <div className="flex items-center justify-between mb-6">
                              <h2 className="text-xl font-black text-slate-800 flex items-center gap-2">
-                                 <Server size={22} className="text-indigo-600" /> API 设置
+                                 <Server size={22} className="text-blue-600" /> API 设置
                              </h2>
                              <button onClick={() => setShowBackendConfig(false)} className="p-2 hover:bg-slate-100 rounded-full transition-colors text-slate-400 hover:text-slate-600">
                                  <X size={20} />
@@ -429,7 +331,7 @@ export const CloudSourceGrid: React.FC<CloudSourceGridProps> = ({
                                     type="text" 
                                     value={tempUrl} 
                                     onChange={e => setTempUrl(e.target.value)} 
-                                    className="w-full bg-slate-50 border border-slate-200 rounded-xl py-3 px-4 text-sm focus:border-indigo-500 outline-none font-mono text-slate-700" 
+                                    className="w-full bg-slate-50 border border-slate-200 rounded-xl py-3 px-4 text-sm focus:border-blue-500 outline-none font-mono text-slate-700"
                                     placeholder="https://sonicmusic.ma1.gameuniverse.top"
                                  />
                                  <p className="text-[10px] text-slate-400 mt-2 ml-1 leading-relaxed">
@@ -440,7 +342,7 @@ export const CloudSourceGrid: React.FC<CloudSourceGridProps> = ({
                              
                              <div className="pt-4 flex gap-3">
                                  <button type="button" onClick={() => setShowBackendConfig(false)} className="flex-1 py-3 text-slate-500 hover:bg-slate-100 rounded-xl font-bold text-sm transition-colors">取消</button>
-                                 <button type="submit" className="flex-[1.5] py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold text-sm transition-all shadow-lg shadow-indigo-200 flex items-center justify-center gap-2">
+                                 <button type="submit" className="flex-[1.5] py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold text-sm transition-all shadow-lg shadow-blue-200 flex items-center justify-center gap-2">
                                      <Save size={16} /> 保存更改
                                  </button>
                              </div>

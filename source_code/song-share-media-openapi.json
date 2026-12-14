@@ -1,0 +1,178 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "MuseCenter scoped share media supplement",
+    "version": "song-share-media-1.0.0"
+  },
+  "paths": {
+    "/api/shares/{shareToken}/stream": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "shareToken",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "maxLength": 1024
+          }
+        },
+        {
+          "in": "query",
+          "name": "songId",
+          "required": false,
+          "schema": {
+            "type": "string"
+          },
+          "description": "Consistency assertion only; mismatch 403, invalid/repeated/unknown query keys 400."
+        }
+      ],
+      "get": {
+        "security": [],
+        "summary": "Play only the parent share song",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Range",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Range",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Falls back to full representation"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Full bound audio; HEAD has matching length with no body"
+          },
+          "206": {
+            "description": "Matching single byte range with Content-Range and Content-Length"
+          },
+          "416": {
+            "description": "Unsatisfiable byte range, Content-Range: bytes */size and zero body"
+          },
+          "400": {
+            "description": "Sanitized JSON error; see x-media-contract.errors"
+          },
+          "403": {
+            "description": "Sanitized JSON error; see x-media-contract.errors"
+          },
+          "404": {
+            "description": "Sanitized JSON error; see x-media-contract.errors"
+          },
+          "410": {
+            "description": "Sanitized JSON error; see x-media-contract.errors"
+          },
+          "500": {
+            "description": "Sanitized JSON error; see x-media-contract.errors"
+          },
+          "502": {
+            "description": "Sanitized JSON error; see x-media-contract.errors"
+          },
+          "503": {
+            "description": "Sanitized JSON error; see x-media-contract.errors"
+          }
+        }
+      },
+      "head": {
+        "security": [],
+        "summary": "Validate share and inspect audio headers without a body",
+        "responses": {
+          "200": {
+            "description": "Full bound audio; HEAD has matching length with no body"
+          },
+          "400": {
+            "description": "Sanitized JSON error; see x-media-contract.errors"
+          },
+          "403": {
+            "description": "Sanitized JSON error; see x-media-contract.errors"
+          },
+          "404": {
+            "description": "Sanitized JSON error; see x-media-contract.errors"
+          },
+          "410": {
+            "description": "Sanitized JSON error; see x-media-contract.errors"
+          },
+          "500": {
+            "description": "Sanitized JSON error; see x-media-contract.errors"
+          },
+          "502": {
+            "description": "Sanitized JSON error; see x-media-contract.errors"
+          },
+          "503": {
+            "description": "Sanitized JSON error; see x-media-contract.errors"
+          }
+        }
+      }
+    }
+  },
+  "x-prerequisite": {
+    "version": "song-share-1.0.0",
+    "commit": "a3d14d5b4f15861573cc18c43f25b323c0afbd11",
+    "file": "song-share-openapi.json"
+  },
+  "x-media-contract": {
+    "streamUrl": "/api/shares/{shareToken}/stream",
+    "coverUrl": "/api/shares/{shareToken}/cover, or null in song.coverUrl when unavailable",
+    "avatarUrl": "/api/shares/{shareToken}/avatar when the existing business validator selects a safe local avatar; otherwise its vetted public HTTPS avatar or null",
+    "metadataUrl": "/api/shares/{shareToken}",
+    "urlResolution": "Logical /api paths: use the existing frontend API/proxy base, preserving deployment prefix. No backend hostname or private upstream URL is returned. Full independent page URL remains the frontend contract, using business pagePath.",
+    "authentication": "Parent share credential in path; no login JWT, recipient account or storage credential is required or accepted as a substitute. No child token is minted.",
+    "binding": "resolve_song_share is called before adapter I/O and after open/prefetch. Only grant.song.file_path and grant.source.config are used. No caller path/source/url/mode overrides.",
+    "expiry": "Same fixed createdAt <= server_now < expiresAt as metadata/cover/avatar. expiresAt = createdAt + 86400 seconds. No renewal on GET/HEAD/refresh/Range. No child media authorization can outlive the parent because no child credential exists.",
+    "ongoingTransfer": "Before each streamed chunk the fixed expiry is checked; stop reading/yielding at expiry, with no retry/renewal. A blocking read can finish before this check and its bytes are discarded after expiry. Already received or buffered bytes cannot be recalled. A partial transfer can end before advertised Content-Length.",
+    "range": "Single bytes=start-end / start- / -suffix: 206 with exact Content-Range, Content-Length and Accept-Ranges. Full GET: 200. Unsatisfiable single byte range: 416, Content-Range bytes */size, zero body. Malformed/unknown-unit/multiple ranges are ignored as full GET; Range longer than 4096 characters is 400. A WebDAV server may ignore a valid Range and return full 200. Invalid/mismatched upstream 206/416 headers are 502.",
+    "headConditional": "HEAD validates the same parent and opens/stats the bound resource, closes it without reading body, returns full representation headers with no body; ignores Range. No ETag/Last-Modified and no 304 bypass. If-Range cannot be verified and causes full GET.",
+    "privacy": "Forced backend proxy for all share streams. No upstream Location, Set-Cookie, Content-Disposition, ETag, private paths or arbitrary adapter headers/body errors. Only validated byte headers and safe persisted audio MIME are returned. Upstream credentials remain server-side.",
+    "redirects": "Existing WebDAV initial stream is reused with redirects disabled, identity encoding and timeout 20s. Follow at most 3 redirects server-side with a separate trust_env=False session, cleared cookies, only Range/Accept-Encoding headers, no auth or Referer, redirects disabled and connect/read timeouts 5/15s. Reject unsafe schemes/userinfo/fragments/HTTPS downgrade; cross-origin DNS results must all be global addresses. Requests still performs its own connection resolution; this is not a claim of DNS pinning or live upstream verification.",
+    "adapters": "Existing StorageEngine/adapter factory and shared bounded reader are reused. Local: real file stat/read. SMB: attribute preflight and bounded retrieve offsets. SFTP: stat/seek with finite connect/auth/channel/read timeouts. WebDAV: upstream 200/206/416 and read-only canonical fallback on 404. Existing FTP byte streaming is unimplemented and is reported as 503, never empty successful audio.",
+    "errors": {
+      "400": [
+        40000,
+        "请求无效"
+      ],
+      "403": [
+        41003,
+        "分享无效"
+      ],
+      "404_song": [
+        40401,
+        "歌曲不可用"
+      ],
+      "404_share": [
+        40400,
+        "分享不存在"
+      ],
+      "410": [
+        41000,
+        "分享已失效"
+      ],
+      "502": [
+        50200,
+        "歌曲暂不可用"
+      ],
+      "503": [
+        50300,
+        "歌曲暂不可用"
+      ],
+      "500": [
+        50000,
+        "分享暂不可用"
+      ]
+    },
+    "errorEnvelope": "JSON {code,message,data:null}, except 416 has zero-length body. HEAD never has a body. Failures after response headers are sent terminate the stream without injecting error text.",
+    "cacheHeaders": {
+      "Cache-Control": "no-store",
+      "Referrer-Policy": "no-referrer",
+      "X-Content-Type-Options": "nosniff"
+    },
+    "normalPlayback": "Existing /api/player/stream policy (legacy public library playback), signed preview functions, JWT decorators and protected writes are unchanged. This does not retrofit authorization on legacy public APIs. Local/SMB/SFTP now share corrected full/partial/unsatisfiable range responses; existing normal range tests pass.",
+    "frontendConsumer": "Derive the scoped streamUrl from the same opaque shareToken after public info succeeds; do not use login stream/download URL or request a new POST on page open/retry. Use song.coverUrl and sharer.avatarUrl as returned. No unrelated queue/library/account/scan/download loaders. Try normal autoplay and retain an accessible play button. Product page copy stays minimal; do not render this developer contract.",
+    "integrationConsumer": "Consume the exact business candidate and media delta, or restore the cumulative bundle based on main 4359506f1eaa1c65df4ad261631fdf730566d881. Apply existing migration 007 during authorized integration; no new schema migration here. Run controlled release/health/proxy checks with selected ports later, preserve live runtime data. Credential lifetime does not promise temporary preview uptime. 已交付，待用户浏览器验收。"
+  }
+}

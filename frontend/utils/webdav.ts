@@ -1,12 +1,8 @@
 
 import { Song } from '../types';
 
-// Restored Demo Configuration
-const DEFAULT_CONFIG = {
-  baseUrl: 'https://alist.gameuniverse.top/dav/私有云/music/', 
-  username: 'music',
-  password: '123456'
-};
+// No implicit storage connection; users can still configure legacy WebDAV explicitly.
+const DEFAULT_CONFIG = { baseUrl: '', username: '', password: '' };
 
 // Storage key for WebDAV config (versioned to avoid conflicts)
 const STORAGE_KEY = 'muse_webdav_config_v11_demo';
@@ -19,7 +15,7 @@ const getStoredConfig = () => {
             // Validate baseUrl
             if (parsed.baseUrl) {
                 try {
-                    new URL(parsed.baseUrl); 
+                    new URL(parsed.baseUrl);
                     return parsed;
                 } catch (e) {
                     console.warn("[WebDAV] Stored baseUrl is invalid, reverting to default.", parsed.baseUrl);
@@ -57,16 +53,24 @@ export const getAuthHeaders = () => {
 };
 
 export const uploadFileToWebDav = (
-    file: File, 
-    onProgress: (loaded: number, total: number) => void
+    file: File,
+    onProgress: (loaded: number, total: number) => void,
+    signal?: AbortSignal
 ): Promise<void> => {
     return new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest();
+        const abort = () => { xhr.abort(); reject(new DOMException('Upload cancelled', 'AbortError')); };
+        if (signal?.aborted) { abort(); return; }
+        signal?.addEventListener('abort', abort, { once: true });
+        xhr.onloadend = () => signal?.removeEventListener('abort', abort);
+        xhr.onabort = () => reject(new DOMException('Upload cancelled', 'AbortError'));
+        xhr.ontimeout = () => reject(new Error('Upload timed out'));
+
         const uploadUrl = currentConfig.baseUrl + encodeURIComponent(file.name);
-        
+
         xhr.open('PUT', uploadUrl, true);
         xhr.setRequestHeader('Authorization', 'Basic ' + btoa(`${currentConfig.username}:${currentConfig.password}`));
-        
+
         xhr.upload.onprogress = (e) => {
             if (e.lengthComputable) {
                 onProgress(e.loaded, e.total);
@@ -74,6 +78,7 @@ export const uploadFileToWebDav = (
         };
 
         xhr.onload = () => {
+            if (signal?.aborted) return;
             if (xhr.status >= 200 && xhr.status < 300) {
                 resolve();
             } else {
@@ -111,7 +116,7 @@ export const fetchWebDavSongs = async (): Promise<Song[]> => {
   try {
     const url = currentConfig.baseUrl;
     console.log(`[WebDAV] Fetching: ${url}`);
-    
+
     const xmlBody = `<?xml version="1.0" encoding="utf-8" ?>
     <D:propfind xmlns:D="DAV:">
       <D:prop>
@@ -140,12 +145,12 @@ export const fetchWebDavSongs = async (): Promise<Song[]> => {
     const text = await response.text();
     const parser = new DOMParser();
     const xmlDoc = parser.parseFromString(text, "text/xml");
-    
+
     let responses = xmlDoc.getElementsByTagNameNS("DAV:", "response");
     if (responses.length === 0) {
         responses = xmlDoc.getElementsByTagName("response");
     }
-    
+
     const songs: Song[] = [];
 
     Array.from(responses).forEach((resp, index) => {
@@ -182,7 +187,7 @@ export const fetchWebDavSongs = async (): Promise<Song[]> => {
       let title = displayName;
       let artist = 'Unknown Artist';
       const nameWithoutExt = displayName.replace(/\.[^/.]+$/, "");
-      
+
       if (nameWithoutExt.includes('-')) {
         const parts = nameWithoutExt.split('-');
         artist = parts[0].trim();
@@ -215,13 +220,13 @@ export const fetchWebDavSongs = async (): Promise<Song[]> => {
         title: title,
         artist: artist,
         album: 'Cloud Disk',
-        duration: '', 
+        duration: '',
         coverUrl: '', // Removed picsum to prevent network spam
         isFavorite: false,
         quality: displayName.toLowerCase().endsWith('.flac') ? 'SQ' : 'HQ',
         fileSize: sizeMb,
         sizeBytes: sizeBytes,
-        url: fullUrl, 
+        url: fullUrl,
         isVip: false,
         source: 'webdav'
       });

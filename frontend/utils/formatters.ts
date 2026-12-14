@@ -4,6 +4,18 @@
  * @param seconds - The duration in seconds.
  * @returns Formatted time string.
  */
+export function normalizeAudioFormat(value: unknown): string | null {
+    if (typeof value !== 'string') return null;
+    const labels: Record<string, string> = { flac:'FLAC', mp3:'MP3', m4a:'M4A', mp4:'M4A',
+        wav:'WAV', wave:'WAV', aac:'AAC', alac:'ALAC', ogg:'OGG', opus:'OPUS', aiff:'AIFF', aif:'AIFF', wma:'WMA' };
+    const key = value.trim().toLowerCase();
+    return Object.prototype.hasOwnProperty.call(labels, key) ? labels[key] : null;
+}
+/** Explicit null is authoritative; only old payloads fall back to known codec. */
+export function songAudioFormat(song: { audioFormat?: unknown; codec?: unknown }): string | null {
+    return normalizeAudioFormat(song.audioFormat === undefined ? song.codec : song.audioFormat);
+}
+
 export const formatDuration = (seconds: number): string => {
     if (isNaN(seconds) || !isFinite(seconds)) return "00:00";
     

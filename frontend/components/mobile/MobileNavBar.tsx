@@ -125,9 +125,9 @@ export const MobileNavBar: React.FC<MobileNavBarProps> = ({
                 icon={Library} 
                 active={currentView === View.PLAYLISTS || currentView === View.FAVORITES || currentView === View.LOCAL_DOWNLOADS} 
                 onClick={() => onNavigate(View.PLAYLISTS)} 
-                colorClass="text-violet-500"
-                bgClass="bg-violet-50"
-                fillClass="fill-violet-100"
+                colorClass="text-blue-500"
+                bgClass="bg-blue-50"
+                fillClass="fill-blue-100"
             />
             <NavItem 
                 icon={User} 

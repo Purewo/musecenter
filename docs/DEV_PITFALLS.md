@@ -32,3 +32,10 @@
 - **影响范围**：发布验收、联调、线上可用性判断。
 - **预防措施**：后续每次功能验收必须同时验证本地 + 公网。
 - **关联提交/文件**：`README.md`, `docs/PROJECT_PROGRESS.md`, `docs/DEV_PITFALLS.md`
+
+## 2026-10-29｜歌曲编辑字段未贯通返回契约
+- **现象**：歌曲信息弹窗读取 `genre/year/trackNumber` 触发 5 条 TypeScript 错误，已有值也无法回填。
+- **根因**：数据库列和编辑接口已存在，但 `MediaFile.to_dict()`、`ApiSong` 和 `Song` schema 未同步补齐。
+- **修复方案**：同时补齐后端序列化、前端可空类型和 v3.8.1 接口契约。
+- **预防措施**：元数据修改测试必须通过歌曲详情接口回读，覆盖空值和序号 `0`；前端构建之外单独运行 `tsc --noEmit`。
+- **关联文件**：`source_code/app/models/media.py`, `frontend/types.ts`, `source_code/tests/test_metadata_editing.py`, `openapi/openapi-v3.8.1/`。

@@ -9,6 +9,7 @@ import pytest
 from app.extensions import db
 from app.models.media import MediaFile
 from app.models.storage import StorageSource
+from app.models.upload_history import UploadHistory
 
 
 def _make_minimal_mp3():
@@ -64,7 +65,7 @@ def test_upload_song_to_local(client, local_source, admin_headers):
     )
     assert resp.status_code == 200
     body = resp.get_json()
-    assert body['code'] == 20000
+    assert type(body['code']) is int and body['code'] == 20000
     assert body['data']['sourceId'] == src.id
     assert body['data']['filePath'] == '/test-song.mp3'
 
@@ -75,6 +76,44 @@ def test_upload_song_to_local(client, local_source, admin_headers):
     media = MediaFile.query.filter_by(source_id=src.id, file_path='/test-song.mp3').first()
     assert media is not None
     assert media.file_size == len(mp3_data)
+
+
+def test_upload_write_failure_returns_explicit_failure_contract(
+    client, local_source, admin_headers, monkeypatch
+):
+    src, _ = local_source
+
+    class FailingAdapter:
+        def write_file(self, path, data):
+            return False, 'simulated remote failure'
+
+    monkeypatch.setattr(
+        'app.services.library_uploads.StorageEngine.get_adapter',
+        lambda *_args: FailingAdapter(),
+    )
+
+    resp = client.post(
+        '/api/library/songs/upload',
+        data={
+            'file': (io.BytesIO(_make_minimal_mp3()), 'remote-failure.mp3'),
+            'sourceId': src.id,
+            'path': '/',
+        },
+        content_type='multipart/form-data',
+        headers=admin_headers,
+    )
+
+    body = resp.get_json()
+    assert resp.status_code == 400
+    assert type(body['code']) is int and body['code'] == 50001
+    assert body['data'] is None
+    assert body['message'] == 'write failed: simulated remote failure'
+    assert MediaFile.query.filter_by(
+        source_id=src.id, file_path='/remote-failure.mp3'
+    ).first() is None
+    history = UploadHistory.query.one()
+    assert history.status == 'failed' and history.song_id is None
+    assert history.error == body['message']
 
 
 def test_upload_rejects_unsupported_format(client, local_source, admin_headers):
@@ -245,7 +284,9 @@ def test_batch_upload_partial_failure(client, local_source, admin_headers):
         headers=admin_headers,
     )
     assert resp.status_code == 200
-    data = resp.get_json()['data']
+    body = resp.get_json()
+    assert type(body['code']) is int and body['code'] == 20000
+    data = body['data']
     assert data['total'] == 2
     assert data['successCount'] == 1
     assert data['failedCount'] == 1

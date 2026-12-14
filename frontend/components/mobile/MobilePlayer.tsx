@@ -1,3 +1,4 @@
+import { usePlayerProgress, usePlayerQueue } from '../../hooks/usePlayerSubscriptions';
 
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { motion, useAnimation, AnimatePresence, useDragControls } from 'framer-motion';
@@ -28,8 +29,10 @@ import { Song, PlayMode } from '../../types';
 import { DynamicBackground } from '../NowPlayingBackgrounds';
 import { LazyImage } from '../common/LazyImage';
 import { formatDuration } from '../../utils/formatters';
-import { apiClient } from '../../utils/apiClient';
+import { useSongLyrics } from '../../hooks/useSongLyrics';
+import { useManualLyrics } from '../../contexts/ManualLyricsContext';
 import { generateCoverStyle } from '../../utils/generativeArt';
+import { activeLyricIndex } from '../../utils/lyrics';
 
 // Workaround for framer-motion type mismatch
 const MotionDiv = motion.div as any;
@@ -82,10 +85,12 @@ export const MobilePlayer: React.FC<MobilePlayerProps> = ({
     const dragControls = useDragControls(); // Manually control drag gestures
     const [isLyricsMode, setIsLyricsMode] = useState(false);
     const [isQueueOpen, setIsQueueOpen] = useState(false);
-    const [lyrics, setLyrics] = useState<{time: number, text: string}[]>([]);
+    const reader = useSongLyrics(song);
+    const { lines: lyrics, plainText, loading: isLoadingLyrics } = reader;
+    const lyricsSource = reader.data?.source || '';
+    const editor = useManualLyrics();
+    const canEditLyrics = editor.canEdit && /^\d+$/.test(String(song.song_id || song.id || ''));
     const [activeLineIndex, setActiveLineIndex] = useState(0);
-    const [isLoadingLyrics, setIsLoadingLyrics] = useState(false); // New loading state
-    const [lyricsSource, setLyricsSource] = useState<string>('');
     const [isDraggingProgress, setIsDraggingProgress] = useState(false);
     const [dragTime, setDragTime] = useState(0);
     
@@ -103,39 +108,7 @@ export const MobilePlayer: React.FC<MobilePlayerProps> = ({
     // Generative Style for missing cover
     const genStyle = useMemo(() => !song.coverUrl ? generateCoverStyle(song.id, song.title) : {}, [song.id, song.title]);
 
-    // --- Lyrics Fetching ---
-    useEffect(() => {
-        if (!song.id && !song.song_id) return;
-        const id = song.song_id || song.id;
-        
-        // Immediate Reset on Song Change
-        setLyrics([]); 
-        setLyricsSource('');
-        setActiveLineIndex(0);
-        setIsLoadingLyrics(true);
-
-        apiClient.getLyrics(id).then(data => {
-            if (data.source) setLyricsSource(data.source);
-            if (data.lrcContent) {
-                const lines = data.lrcContent.split('\n').map(line => {
-                    const match = line.match(/\[(\d{2}):(\d{2}(?:\.\d{2,3})?)\](.*)/);
-                    if (match) {
-                        return {
-                            time: parseInt(match[1]) * 60 + parseFloat(match[2]),
-                            text: match[3].trim()
-                        };
-                    }
-                    return null;
-                }).filter(Boolean) as any[];
-                setLyrics(lines);
-            } else {
-                setLyrics([]);
-            }
-        })
-        .catch(() => setLyrics([]))
-        .finally(() => setIsLoadingLyrics(false));
-        
-    }, [song.id]);
+    useEffect(() => { setActiveLineIndex(0); }, [song.id, song.song_id]);
 
     // Scroll to current song in queue when opened
     useEffect(() => {
@@ -174,7 +147,7 @@ export const MobilePlayer: React.FC<MobilePlayerProps> = ({
         const container = lyricsContainerRef.current;
         if (lyrics.length === 0) return;
 
-        const lineEl = container.children[index + 1] as HTMLElement; // +1 for top spacer
+        const lineEl = container.querySelector<HTMLElement>(`[data-mobile-lyric-index="${index}"]`);
         
         if (lineEl) {
             const containerHeight = container.clientHeight;
@@ -201,8 +174,7 @@ export const MobilePlayer: React.FC<MobilePlayerProps> = ({
     useEffect(() => {
         if (lyrics.length === 0) return;
         
-        const idx = lyrics.findIndex(l => l.time > currentTime) - 1;
-        const activeIdx = idx < 0 ? 0 : idx;
+        const activeIdx = Math.max(0, activeLyricIndex(lyrics, currentTime, 0));
         
         if (activeIdx !== activeLineIndex) {
             setActiveLineIndex(activeIdx);
@@ -271,7 +243,7 @@ export const MobilePlayer: React.FC<MobilePlayerProps> = ({
             dragConstraints={{ top: 0, bottom: 0 }}
             dragElastic={{ top: 0, bottom: 0.2 }}
             onDragEnd={handleDragEnd}
-            style={{ touchAction: 'none' }} 
+            style={{ touchAction: 'pan-y' }}
         >
             <DynamicBackground song={song} bgMode={bgMode} isPlaying={isPlaying} />
             
@@ -297,6 +269,7 @@ export const MobilePlayer: React.FC<MobilePlayerProps> = ({
                 </button>
             </div>
 
+            {canEditLyrics && <button type="button" onClick={() => editor.open(song)} className="relative z-10 mx-6 mb-2 min-h-11 shrink-0 rounded-xl bg-white/10 px-4 py-3 text-sm font-semibold">补充 / 替换歌词</button>}
             {/* Middle Section: Flexible Area for Cover OR Lyrics */}
             <div className="relative z-10 flex-1 min-h-0 w-full flex flex-col items-center justify-center px-6">
                 
@@ -327,12 +300,12 @@ export const MobilePlayer: React.FC<MobilePlayerProps> = ({
                             <>
                                 {lyricsSource && (
                                     <div className="text-[10px] text-white/30 font-medium tracking-widest mb-4 opacity-70">
-                                        {lyricsSource === 'manual' ? 'USER LYRICS' : 'AUTO LYRICS'}
+                                        {lyricsSource.toLowerCase() === 'manual' ? 'USER LYRICS' : 'AUTO LYRICS'}
                                     </div>
                                 )}
                                 {lyrics.map((l, i) => (
                                     <p 
-                                        key={i} 
+                                        key={i} data-mobile-lyric-index={i}
                                         onClick={(e) => {
                                             e.stopPropagation(); 
                                             onSeek(l.time);
@@ -349,8 +322,14 @@ export const MobilePlayer: React.FC<MobilePlayerProps> = ({
                                     </p>
                                 ))}
                             </>
+                        ) : plainText ? (
+                            <div className="px-4 py-6"><p className="mb-4 text-sm text-white/50">纯文本歌词 · 无时间轴，不能同步滚动</p><p className="whitespace-pre-wrap break-words text-lg leading-9">{plainText}</p></div>
                         ) : (
-                            <p className="text-white/40 italic py-20 font-medium">纯音乐 / 暂无歌词</p>
+                            <div className="py-12 space-y-4">
+                                <p className="text-white/60">{reader.error ? '歌词暂时无法读取' : '暂无歌词'}</p>
+                                {reader.error && <button type="button" className="min-h-12 px-5 rounded-xl bg-white/10" onClick={() => { void reader.refresh(); }}>重试读取</button>}
+                                {canEditLyrics && <button type="button" className="min-h-12 px-5 rounded-xl bg-blue-500" onClick={() => editor.open(song)}>上传或粘贴歌词</button>}
+                            </div>
                         )}
 
                         <div className="w-full h-[50%] pointer-events-none"></div>
@@ -402,7 +381,7 @@ export const MobilePlayer: React.FC<MobilePlayerProps> = ({
                                         ) : (
                                             <Music2 size={12} className="text-white/40 shrink-0" />
                                         )}
-                                        {isLoadingLyrics ? "加载中..." : (lyrics[activeLineIndex]?.text || "...")}
+                                        {isLoadingLyrics ? "加载中..." : (lyrics[activeLineIndex]?.text || (plainText ? "纯文本歌词 · 点击查看" : reader.error ? "歌词读取失败 · 点击重试" : "暂无歌词 · 点击查看"))}
                                     </p>
                                 </div>
                             </MotionDiv>
@@ -632,4 +611,9 @@ export const MobilePlayer: React.FC<MobilePlayerProps> = ({
             </AnimatePresence>
         </MotionDiv>
     );
+};
+
+export const SubscribedMobilePlayer: React.FC<Omit<MobilePlayerProps, 'currentTime' | 'duration' | 'playQueue'>> = props => {
+    const progress = usePlayerProgress(); const queue = usePlayerQueue();
+    return <MobilePlayer {...props} {...progress} {...queue} />;
 };

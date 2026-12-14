@@ -1,3 +1,9 @@
+import type { PlaybackCollectionDetail } from '../../types';
+import { collectionIdentity, type AlbumNavigate } from '../../utils/albumCover';
+import type { useProfileCollections } from '../../hooks/useProfileCollections';
+import { AccountCollectionStatus } from '../profile/AccountCollectionStatus';
+import { ProfileSongCollection } from '../profile/ProfileSongCollection';
+import { MobileLibrary } from '../mobile/MobileLibrary';
 
 import React from 'react';
 import { View, Song, Playlist, CloudSourceType } from '../../types';
@@ -11,20 +17,27 @@ import { PlaylistDetail } from '../PlaylistDetail';
 import { CloudDisk } from '../CloudDisk';
 import { LocalDownloads } from '../LocalDownloads';
 import { SearchResults } from '../SearchResults';
-import { usePlayerContext } from '../../contexts/PlayerContext'; // Import player context
+import { usePlayerShell } from '../../hooks/usePlayerSubscriptions';
+ // Import player context
 import { useToast } from '../../contexts/ToastContext';
 
 interface ViewContainerProps {
+  profileData: ReturnType<typeof useProfileCollections>;
+  downloadEntry: {tab:'downloading'|'downloaded';sequence:number};
+  onNavigatePlaylist: (id: string) => void;
+  openCreateModal: () => void;
+  openEditModal?: (id: string) => void;
   currentView: View;
   activePlaylistId: string | null;
-  activeAlbum: { info: any, songs: Song[] } | null;
+  activeAlbum: PlaybackCollectionDetail | null;
   activeCloudSource: CloudSourceType;
   // Navigation Actions
   onNavigate: (view: View) => void;
-  onPlayAlbum: (id: string) => void;
+  onPlayAlbum: AlbumNavigate;
   // Data
   historySongs: Song[];
   historyLoading: boolean;
+  history: any;
   isLibrarySyncing: boolean;
   freshSongs: Song[];
   playlists: any; // PlaylistManager
@@ -52,6 +65,8 @@ interface ViewContainerProps {
 const MotionDiv = motion.div as any;
 
 export const ViewContainer: React.FC<ViewContainerProps> = ({
+  profileData, downloadEntry, onNavigatePlaylist, openCreateModal,
+  openEditModal,
   currentView,
   activePlaylistId,
   activeAlbum,
@@ -60,6 +75,7 @@ export const ViewContainer: React.FC<ViewContainerProps> = ({
   onPlayAlbum,
   historySongs,
   historyLoading,
+  history,
   isLibrarySyncing,
   freshSongs,
   playlists,
@@ -77,7 +93,7 @@ export const ViewContainer: React.FC<ViewContainerProps> = ({
   toggleSort,
   committedSearchQuery
 }) => {
-  const player = usePlayerContext(); // Access player for Play Next
+  const player = usePlayerShell();
   const { showToast } = useToast();
 
   const handlePlayNext = (song: Song) => {
@@ -101,46 +117,15 @@ export const ViewContainer: React.FC<ViewContainerProps> = ({
                     isLibrarySyncing={webDavLibrary.isLoading}
                   />
               );
-          case View.RECENTLY_PLAYED:
-              return (
-                  <RecentlyPlayed 
-                      songs={sortedSongs.length > 0 ? sortedSongs : historySongs} 
-                      isLoading={false} 
-                      isLoadingMore={false}
-                      hasMore={false}
-                      error={null}
-                      currentSongId={null} 
-                      isPlaying={false} 
-                      onPlay={handlePlaySong}
-                      onContextMenu={handleContextMenu}
-                      onToggleLike={handleToggleLike} 
-                      onLoadMore={() => {}}
-                      onRefresh={() => {}}
-                      onBack={() => onNavigate(View.HOME)}
-                      // Pass Sort Props
-                      currentSort={sortType}
-                      sortDirection={sortDirection}
-                      onSort={toggleSort}
-                  />
-              );
+          case View.PLAYLISTS:
+              return profileData.collections.playlists.status !== 'ready'
+                ? <AccountCollectionStatus state={profileData.collections.playlists} onRetry={() => { void (profileData.session.status === 'ready' ? profileData.refresh() : profileData.retryIdentity()); }} />
+                : <div className="h-full overflow-y-auto pb-32 max-w-4xl mx-auto"><MobileLibrary playlists={playlists.playlists} onNavigatePlaylist={onNavigatePlaylist} onCreatePlaylist={openCreateModal} /></div>;
           case View.FAVORITES:
-             return (
-                 <PlaylistDetail 
-                    playlist={{ id: 'favorites', name: 'My Collection', trackCount: favorites.songs.length, songs: favorites.songs }}
-                    songs={sortedSongs} 
-                    currentSongId={null} 
-                    isPlaying={false}
-                    onPlay={(s, o) => handlePlaySong(s, o, sortedSongs)}
-                    onContextMenu={handleContextMenu}
-                    currentSort={sortType}
-                    sortDirection={sortDirection}
-                    onSort={toggleSort}
-                    onUpdate={async () => false} 
-                    onToggleLike={handleToggleLike}
-                    // Removed variant="simple" to restore desktop layout
-                    onPlayNext={handlePlayNext}
-                 />
-             );
+          case View.RECENTLY_PLAYED: {
+              const kind = currentView === View.FAVORITES ? 'favorites' : 'history';
+              return <ProfileSongCollection onPlayNext={player.handlePlayNext} currentSongId={player.currentSong?.id || null} isPlaying={player.isPlaying} onRetry={() => { void (profileData.session.status === 'ready' ? profileData.refresh() : profileData.retryIdentity()); }} kind={kind} state={profileData.collections[kind]} manager={kind === 'favorites' ? favorites : history} songs={sortedSongs} onPlay={handlePlaySong} onContextMenu={(e, song) => handleContextMenu(e, song, sortedSongs)} onToggleLike={handleToggleLike} onBack={() => onNavigate(View.HOME)} currentSort={sortType} sortDirection={sortDirection} onSort={toggleSort} />;
+          }
           case View.FRESH_ARRIVALS:
              return (
                  <PlaylistDetail 
@@ -153,10 +138,10 @@ export const ViewContainer: React.FC<ViewContainerProps> = ({
                         songs: freshSongs 
                     }}
                     songs={sortedSongs}
-                    currentSongId={null}
-                    isPlaying={false}
+                    currentSongId={player.currentSong?.id ?? null}
+                    isPlaying={player.isPlaying}
                     onPlay={(s, o) => handlePlaySong(s, o, sortedSongs)}
-                    onContextMenu={handleContextMenu}
+                    onContextMenu={(e, song) => handleContextMenu(e, song, sortedSongs)}
                     currentSort={sortType}
                     sortDirection={sortDirection}
                     onSort={toggleSort}
@@ -173,10 +158,10 @@ export const ViewContainer: React.FC<ViewContainerProps> = ({
              
              if (activeAlbum && activeAlbum.info) {
                  pl = {
-                     id: activeAlbum.info.id,
+                     id: collectionIdentity(activeAlbum.info),
                      name: activeAlbum.info.name || activeAlbum.info.title || 'Unknown Album',
                      description: `${activeAlbum.info.artist || 'Unknown Artist'} • ${activeAlbum.info.songCount || 0} Songs`,
-                     coverUrl: activeAlbum.info.coverUrl,
+                     coverUrl: activeAlbum.info.coverUrl, coverCandidates: activeAlbum.info.coverCandidates,
                      trackCount: activeAlbum.songs.length,
                      songs: sortedSongs,
                      createdAt: new Date().toISOString(),
@@ -190,14 +175,15 @@ export const ViewContainer: React.FC<ViewContainerProps> = ({
                  <PlaylistDetail 
                     playlist={pl}
                     songs={sortedSongs}
-                    currentSongId={null}
-                    isPlaying={false}
+                    currentSongId={player.currentSong?.id ?? null}
+                    isPlaying={player.isPlaying}
                     onPlay={(s, o) => handlePlaySong(s, o, sortedSongs)}
-                    onContextMenu={handleContextMenu}
+                    onContextMenu={(e, song) => handleContextMenu(e, song, sortedSongs)}
                     currentSort={sortType}
                     sortDirection={sortDirection}
                     onSort={toggleSort}
-                    onUpdate={activeAlbum ? async () => false : playlists.updatePlaylist} 
+                    onUpdate={activeAlbum ? async () => false : playlists.updatePlaylist}
+                    onEdit={!activeAlbum && pl && playlists.getPlaylist(pl.id) ? openEditModal : undefined}
                     onToggleLike={handleToggleLike}
                     variant="default" 
                     onBack={activeAlbum ? () => onNavigate(View.HOME) : undefined}
@@ -208,12 +194,12 @@ export const ViewContainer: React.FC<ViewContainerProps> = ({
              return (
                  <CloudDisk 
                     songs={sortedSongs}
-                    currentSongId={null}
-                    isPlaying={false}
+                    currentSongId={player.currentSong?.id ?? null}
+                    isPlaying={player.isPlaying}
                     onPlay={(s, o, ctx) => handlePlaySong(s, o, ctx || sortedSongs)}
                     activeSource={activeCloudSource}
                     onSourceChange={setActiveCloudSource}
-                    onContextMenu={handleContextMenu}
+                    onContextMenu={(e, song, context) => handleContextMenu(e, song, context ?? sortedSongs)}
                     currentSort={sortType}
                     sortDirection={sortDirection}
                     onSort={toggleSort}
@@ -229,7 +215,10 @@ export const ViewContainer: React.FC<ViewContainerProps> = ({
              );
           case View.LOCAL_DOWNLOADS:
               return (
-                  <LocalDownloads 
+                  <LocalDownloads key={downloadEntry.sequence}
+                      initialTab={downloadEntry.tab}
+                      confirmedState={downloads.confirmedDownloads}
+                      onRetryDownloads={downloads.refresh}
                       downloads={downloads.downloadQueue}
                       uploads={uploads.uploadQueue}
                       onPause={downloads.handleDownloadAction.pause}
@@ -247,8 +236,8 @@ export const ViewContainer: React.FC<ViewContainerProps> = ({
               return (
                   <SearchResults 
                       query={committedSearchQuery}
-                      currentSongId={null}
-                      isPlaying={false}
+                      currentSongId={player.currentSong?.id ?? null}
+                      isPlaying={player.isPlaying}
                       onPlay={handlePlaySong}
                       onContextMenu={handleContextMenu}
                       onToggleLike={handleToggleLike} 
@@ -267,9 +256,9 @@ export const ViewContainer: React.FC<ViewContainerProps> = ({
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -15, scale: 0.99 }}
               transition={{ duration: 0.25, ease: "easeOut" }}
-              className="h-full w-full overflow-hidden"
+              className="h-full w-full overflow-hidden flex flex-col min-h-0"
           >
-              {renderContent()}
+              <div className="flex-1 min-h-0 overflow-hidden">{renderContent()}</div>
           </MotionDiv>
       </AnimatePresence>
   );

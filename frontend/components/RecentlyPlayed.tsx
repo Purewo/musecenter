@@ -8,6 +8,7 @@ import { SortType, SortDirection } from '../hooks/useSongSort';
 import { SortMenu } from './SortMenu';
 
 interface RecentlyPlayedProps {
+  total?: number | null;
   songs: Song[];
   isLoading: boolean;
   isLoadingMore: boolean;
@@ -28,6 +29,7 @@ interface RecentlyPlayedProps {
 }
 
 export const RecentlyPlayed: React.FC<RecentlyPlayedProps> = ({ 
+    total,
     songs,
     isLoading,
     isLoadingMore,
@@ -49,10 +51,7 @@ export const RecentlyPlayed: React.FC<RecentlyPlayedProps> = ({
   const [isSearchActive, setIsSearchActive] = useState(false);
   const [localFilter, setLocalFilter] = useState('');
 
-  // Auto-refresh on mount
-  useEffect(() => {
-      onRefresh();
-  }, []);
+  // The shared collection manager owns initial loading and account refresh.
 
   // --- Infinite Scroll Observer ---
   const observer = useRef<IntersectionObserver | null>(null);
@@ -94,7 +93,7 @@ export const RecentlyPlayed: React.FC<RecentlyPlayedProps> = ({
                     <Clock size={40} className="text-blue-600" />
                     最近播放
                 </h1>
-                <span className="text-sm font-bold text-slate-400 mt-2 ml-1">{songs.length} 首歌曲</span>
+                <span className="text-sm font-bold text-slate-400 mt-2 ml-1">{total == null ? '数量读取中' : total + ' 首歌曲'}</span>
             </div>
             
             <button

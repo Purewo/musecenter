@@ -1,0 +1,911 @@
+{
+  "schema_version": "1.0",
+  "inventory_baseline_sha": "6655a5156c306db860ce3b523c22807a4cd56d01",
+  "policy": "One explicit id per execution. No implicit all/glob. Listing/validation never executes tests. Classifications describe current source; review changed/new scripts before opt-in.",
+  "categories": [
+    "pure_logic",
+    "non_browser_integration",
+    "fixture_required",
+    "service_fixture",
+    "support_only",
+    "user_browser",
+    "external_manual",
+    "typecheck"
+  ],
+  "environment": {
+    "node": "ready project environment; use exact package-lock; apply process_environment including ESBUILD_BINARY_PATH",
+    "python": "Only for opted-in stdio fixture integrations; exact product python_executable and process_environment JSON"
+  },
+  "checks": [
+    {
+      "id": "tests-player-subscriptions",
+      "path": "tests/playerSubscriptions.test.mjs",
+      "module": "playback",
+      "owner": "frontend_core",
+      "category": "pure_logic",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [],
+      "output_env": [],
+      "required_git_commits": [],
+      "source_sha256": "72b2c40ed26625499821165949f7a0961aa96aff5b0ae2720c70d10a1cb756f5",
+      "conditions": "Production store notification counts and stable latest action forwarding; no browser/DOM/listener."
+    },
+    {
+      "id": "tests-app-shell",
+      "path": "tests/appShell.test.mjs",
+      "module": "playback",
+      "owner": "frontend_core",
+      "category": "non_browser_integration",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [],
+      "output_env": [],
+      "required_git_commits": [],
+      "source_sha256": "51cc9112b939342ad4d97ef52624ce4da03d0fac1314d3b8796c88cf2497504b",
+      "conditions": "Production collection/navigation/overlay hooks with deterministic hook/API fixtures; static SSR overlay renderer; listener guard; no browser/live API."
+    },
+    {
+      "id": "tests-collection-identity",
+      "path": "tests/collectionIdentity.test.mjs",
+      "module": "artwork",
+      "owner": "frontend_core",
+      "category": "non_browser_integration",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [],
+      "output_env": [],
+      "required_git_commits": [],
+      "source_sha256": "8142978209bad6579283fce0f96bc438661868b58888fbc0140325ca0308c9b5",
+      "conditions": "Vite middleware SSR module loading with listener guard; mocked API, opaque collection keys and source wiring only; no browser/live backend."
+    },
+    {
+      "id": "typecheck",
+      "path": "tsconfig.json",
+      "module": "tooling",
+      "owner": "integration",
+      "category": "typecheck",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [],
+      "output_env": [],
+      "conditions": "tsc --noEmit -p tsconfig.json --pretty false; existing config unchanged. Vite transpilation/build is not typechecking."
+    },
+    {
+      "id": "components-artist-suggest-ui",
+      "path": "components/artistSuggestUi.test.mjs",
+      "module": "search",
+      "owner": "frontend_desktop/frontend_mobile (reuse core)",
+      "category": "non_browser_integration",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [],
+      "output_env": [
+        "ARTIST_UI_REPORT"
+      ],
+      "required_git_commits": [],
+      "source_sha256": "e6fc34fdb5fe627f8a7f483a5ef2bbfc60d40d4702ce67de3d14a9fab205a24c",
+      "conditions": "Node project dependencies; Vite middleware/SSR or static component harness; no browser acceptance."
+    },
+    {
+      "id": "components-cloud-scan-broadcast-panel",
+      "path": "components/cloud/ScanBroadcastPanel.test.mjs",
+      "module": "storage",
+      "owner": "frontend_desktop/frontend_mobile (reuse core)",
+      "category": "pure_logic",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [],
+      "output_env": [],
+      "required_git_commits": [],
+      "source_sha256": "31c0ae9e3ba48845e2f1cf6993ce20dab906008a58b6904cc3ac1aab1a82ae96",
+      "conditions": "Node assertions/EventTarget/fake hooks/timers or source wiring checks; TypeScript/esbuild project dependencies; no network/DOM."
+    },
+    {
+      "id": "components-common-sleeve-vinyl",
+      "path": "components/common/SleeveVinyl.test.mjs",
+      "module": "artwork",
+      "owner": "frontend_desktop/frontend_mobile (reuse core)",
+      "category": "non_browser_integration",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [],
+      "output_env": [],
+      "required_git_commits": [],
+      "source_sha256": "d030ec22d997b13d5108f5e603b5b2ae82af54a9dac45fc6ea53d8c7663d27a5",
+      "conditions": "Node project dependencies; Vite middleware/SSR or static component harness; no browser acceptance."
+    },
+    {
+      "id": "components-common-lazy-image-loader",
+      "path": "components/common/lazyImageLoader.test.mjs",
+      "module": "artwork",
+      "owner": "frontend_desktop/frontend_mobile (reuse core)",
+      "category": "non_browser_integration",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [],
+      "output_env": [
+        "LAZY_IMAGE_REPORT"
+      ],
+      "required_git_commits": [],
+      "source_sha256": "f1be8d7e36bcac375d71fc407db45bd1b7b660d2c45e8a1dcf2e27a4df7ad686",
+      "conditions": "Node project dependencies; Vite middleware/SSR or static component harness; no browser acceptance."
+    },
+    {
+      "id": "components-common-vinyl-reveal-state",
+      "path": "components/common/vinylRevealState.test.mjs",
+      "module": "artwork",
+      "owner": "frontend_desktop/frontend_mobile (reuse core)",
+      "category": "pure_logic",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [],
+      "output_env": [],
+      "required_git_commits": [],
+      "source_sha256": "3229806b631fd95f7aa88a8ef5a8d84d675c75b00c0d781e9c0ec0821fec0208",
+      "conditions": "Node assertions/EventTarget/fake hooks/timers or source wiring checks; TypeScript/esbuild project dependencies; no network/DOM."
+    },
+    {
+      "id": "components-lyrics-reentry",
+      "path": "components/lyricsReentry.test.mjs",
+      "module": "share",
+      "owner": "frontend_desktop/frontend_mobile (reuse core)",
+      "category": "pure_logic",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [],
+      "output_env": [],
+      "required_git_commits": [],
+      "source_sha256": "56c7dbf7a8c9b0de17fcb69a5ddc857e28ef12e2241710f161ef93a003ce235a",
+      "conditions": "Node assertions/EventTarget/fake hooks/timers or source wiring checks; TypeScript/esbuild project dependencies; no network/DOM."
+    },
+    {
+      "id": "components-metadata-metadata-cover-editor",
+      "path": "components/metadata/MetadataCoverEditor.test.tsx",
+      "module": "metadata",
+      "owner": "frontend_desktop/frontend_mobile (reuse core)",
+      "category": "non_browser_integration",
+      "runner": "catalog",
+      "runnable": false,
+      "required_env": [],
+      "output_env": [],
+      "required_git_commits": [],
+      "source_sha256": "51ad0bd3e2c2ae5c180a8c8f6f17a9ede810c2bb361ab81f83c7f7691f71a21b",
+      "conditions": "Node test + React static SSR, not a browser test. No TSX test loader configured in package.json; plain node cannot execute JSX. Catalog only until owner provides a separately verified TSX adapter; do not install a browser runner."
+    },
+    {
+      "id": "components-metadata-metadata-dialog",
+      "path": "components/metadata/metadataDialog.test.mjs",
+      "module": "metadata",
+      "owner": "frontend_desktop/frontend_mobile (reuse core)",
+      "category": "non_browser_integration",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [],
+      "output_env": [],
+      "required_git_commits": [],
+      "source_sha256": "9932f72618f2b7c96c22c719cc67f5022acbb5a012a1cb217860eb5362ce41af",
+      "conditions": "Node project dependencies; Vite middleware/SSR or static component harness; no browser acceptance."
+    },
+    {
+      "id": "components-profile-profile-collection-grid",
+      "path": "components/profile/ProfileCollectionGrid.test.mjs",
+      "module": "profile",
+      "owner": "frontend_desktop/frontend_mobile (reuse core)",
+      "category": "non_browser_integration",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [],
+      "output_env": [
+        "PROFILE_UI_TEST_OUTPUT"
+      ],
+      "required_git_commits": [],
+      "source_sha256": "7392d5dfd3afb446d4a86dd0eb090ad29d40f96a6372f93555a21c19f792eb8d",
+      "conditions": "Node project dependencies; Vite middleware/SSR or static component harness; no browser acceptance."
+    },
+    {
+      "id": "components-search-wiring",
+      "path": "components/searchWiring.test.mjs",
+      "module": "search",
+      "owner": "frontend_desktop/frontend_mobile (reuse core)",
+      "category": "pure_logic",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [],
+      "output_env": [
+        "SEARCH_WIRING_BUNDLE",
+        "SEARCH_WIRING_REPORT"
+      ],
+      "required_git_commits": [],
+      "source_sha256": "a461003b83322316db2e1752628be3f32c0115c55cd9636ee6643d6b202ac613",
+      "conditions": "Node assertions/EventTarget/fake hooks/timers or source wiring checks; TypeScript/esbuild project dependencies; no network/DOM."
+    },
+    {
+      "id": "components-share-song-share-ui",
+      "path": "components/share/songShareUi.test.mjs",
+      "module": "share",
+      "owner": "frontend_desktop/frontend_mobile (reuse core)",
+      "category": "non_browser_integration",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [],
+      "output_env": [
+        "SHARE_UI_REPORT"
+      ],
+      "required_git_commits": [],
+      "source_sha256": "afbf37acae32e607afd80b384cce51283516044d08b9fd81193ed7efd75b2d75",
+      "conditions": "Node project dependencies; Vite middleware/SSR or static component harness; no browser acceptance."
+    },
+    {
+      "id": "scripts-backend-contract-bridge",
+      "path": "scripts/backend_contract_bridge.py",
+      "module": "playback",
+      "owner": "frontend_core",
+      "category": "support_only",
+      "runner": "support",
+      "runnable": false,
+      "required_env": [],
+      "output_env": [],
+      "required_git_commits": [],
+      "source_sha256": "79aeda199c2a305a04725603ecdda774a3e3a842d9e855d8ae1fa892219b03c9",
+      "conditions": "Python bridge/fixture or preview probe; never run as a Node test or blind glob. Parent suite owns lifecycle; preview probe imports runtime DB and assumes legacy migration 005."
+    },
+    {
+      "id": "scripts-check-preview-asgi",
+      "path": "scripts/check-preview-asgi.py",
+      "module": "playback",
+      "owner": "frontend_core",
+      "category": "support_only",
+      "runner": "support",
+      "runnable": false,
+      "required_env": [],
+      "output_env": [],
+      "required_git_commits": [],
+      "source_sha256": "627f74e862c7ce9650bedf389ed1e9a2afb33bb16686b28dd3cac97279af7813",
+      "conditions": "Python bridge/fixture or preview probe; never run as a Node test or blind glob. Parent suite owns lifecycle; preview probe imports runtime DB and assumes legacy migration 005."
+    },
+    {
+      "id": "scripts-check-startup",
+      "path": "scripts/check-startup.mjs",
+      "module": "playback",
+      "owner": "frontend_core",
+      "category": "fixture_required",
+      "runner": "node",
+      "runnable": false,
+      "required_env": [
+        "MUSECENTER_CHECK_PYTHON",
+        "MUSECENTER_CHECK_PYTHON_ENV"
+      ],
+      "output_env": [],
+      "required_git_commits": [],
+      "source_sha256": "172cbde4062728c52bf88678a8f3d472aa9d60572df3e26efa94b6dd746cebe9",
+      "conditions": "Legacy stdio bridge integration; writes startup-contract-evidence.json into frontend and reads sibling backend. Run only in a separately approved disposable checkout; catalog only."
+    },
+    {
+      "id": "tests-album-cover",
+      "path": "tests/albumCover.test.mjs",
+      "module": "artwork",
+      "owner": "frontend_core",
+      "category": "non_browser_integration",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [],
+      "output_env": [
+        "ALBUM_COVER_REPORT"
+      ],
+      "required_git_commits": [],
+      "source_sha256": "37f05e6068e2d5193bc9c366b3af1d7c683424d2c63162633ec91c09480c03b3",
+      "conditions": "Node project dependencies; Vite middleware/SSR or static component harness; no browser acceptance."
+    },
+    {
+      "id": "tests-share-lyrics-recovery",
+      "path": "tests/shareLyricsRecovery.test.mjs",
+      "module": "share",
+      "owner": "frontend_core",
+      "category": "non_browser_integration",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [],
+      "output_env": [
+        "LYRICS_REPORT"
+      ],
+      "required_git_commits": [],
+      "source_sha256": "8da9f8685c355a8398871f4330e8446031e9ef4e45cba537e09e75f1023268a9",
+      "conditions": "Node project dependencies; Vite middleware/SSR or static component harness; no browser acceptance."
+    },
+    {
+      "id": "utils-tests-artist-suggest",
+      "path": "utils/__tests__/artistSuggest.test.mjs",
+      "module": "search",
+      "owner": "frontend_core",
+      "category": "service_fixture",
+      "runner": "node",
+      "runnable": false,
+      "required_env": [
+        "SEARCH_PYTHON",
+        "SEARCH_PY_ENV",
+        "SEARCH_BACKEND_SOURCE",
+        "SEARCH_FIXTURE_TMP"
+      ],
+      "output_env": [
+        "SEARCH_REPORT"
+      ],
+      "required_git_commits": [],
+      "source_sha256": "5dc221cb7f67b5ccfe0afb315e099decefd763a1b92bb9bef008bac90e1c0736",
+      "conditions": "Starts owned finite loopback HTTP fixtures with hard-coded test ports; catalog only. Separate service/port review by owning role required; never replace occupied ports or kill occupants."
+    },
+    {
+      "id": "utils-tests-artist-suggest-bridge",
+      "path": "utils/__tests__/artistSuggestBridge.py",
+      "module": "search",
+      "owner": "frontend_core",
+      "category": "support_only",
+      "runner": "support",
+      "runnable": false,
+      "required_env": [],
+      "output_env": [],
+      "required_git_commits": [],
+      "source_sha256": "37aec7e43a4c9a9df0490054b26a609f4ff4c81032ffa23c8ea57ce51942940a",
+      "conditions": "Python bridge/fixture or preview probe; never run as a Node test or blind glob. Parent suite owns lifecycle; preview probe imports runtime DB and assumes legacy migration 005."
+    },
+    {
+      "id": "utils-tests-audio-format",
+      "path": "utils/__tests__/audioFormat.test.mjs",
+      "module": "playback",
+      "owner": "frontend_core",
+      "category": "non_browser_integration",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [],
+      "output_env": [],
+      "required_git_commits": [],
+      "source_sha256": "6a28982ea29d038f75819f90cb1e9b558253df4d271242e559bfb4768e7c336f",
+      "conditions": "Node project dependencies; Vite middleware/SSR or static component harness; no browser acceptance."
+    },
+    {
+      "id": "utils-tests-metadata-api-bridge",
+      "path": "utils/__tests__/metadataApiBridge.py",
+      "module": "metadata",
+      "owner": "frontend_core",
+      "category": "support_only",
+      "runner": "support",
+      "runnable": false,
+      "required_env": [],
+      "output_env": [],
+      "required_git_commits": [],
+      "source_sha256": "b26cf71885d84f935075c27087969d790eaa4bf5f68b2b055c1557707948750c",
+      "conditions": "Python bridge/fixture or preview probe; never run as a Node test or blind glob. Parent suite owns lifecycle; preview probe imports runtime DB and assumes legacy migration 005."
+    },
+    {
+      "id": "utils-tests-metadata-cover-integration",
+      "path": "utils/__tests__/metadataCover.integration.mjs",
+      "module": "metadata",
+      "owner": "frontend_core",
+      "category": "fixture_required",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [
+        "METADATA_PYTHON",
+        "METADATA_PY_ENV",
+        "METADATA_BACKEND_SOURCE"
+      ],
+      "output_env": [],
+      "required_git_commits": [],
+      "source_sha256": "f032e2a8268a0a2cc6daa60c824c0a54cfa57c64bd9d557d8d2a0391d0ef647f",
+      "conditions": "Requires exact managed Python/process environment and this checkout source, or declared JSON wire fixture; explicit --allow-fixtures. Stdio is not a browser or live service."
+    },
+    {
+      "id": "utils-tests-metadata-cover-core",
+      "path": "utils/__tests__/metadataCoverCore.test.mjs",
+      "module": "metadata",
+      "owner": "frontend_core",
+      "category": "non_browser_integration",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [],
+      "output_env": [],
+      "required_git_commits": [],
+      "source_sha256": "5f648b53067e0fa5835a3182a2792eed0d467ff271bff08e2abd4ec55e97b33d",
+      "conditions": "Node project dependencies; Vite middleware/SSR or static component harness; no browser acceptance."
+    },
+    {
+      "id": "utils-tests-native-audio-playback",
+      "path": "utils/__tests__/nativeAudioPlayback.test.mjs",
+      "module": "playback",
+      "owner": "frontend_core",
+      "category": "pure_logic",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [],
+      "output_env": [],
+      "required_git_commits": [],
+      "source_sha256": "c04c0f2e108852f30d21145c3d2b890b5b7b164b2735d979fe1cc1b73b26c1c4",
+      "conditions": "Node assertions/EventTarget/fake hooks/timers or source wiring checks; TypeScript/esbuild project dependencies; no network/DOM."
+    },
+    {
+      "id": "utils-tests-playback-buffer-integration",
+      "path": "utils/__tests__/playbackBuffer.integration.mjs",
+      "module": "playback",
+      "owner": "frontend_core",
+      "category": "fixture_required",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [
+        "SHARE_PYTHON",
+        "SHARE_PY_ENV",
+        "SHARE_BACKEND_SOURCE"
+      ],
+      "output_env": [
+        "BUFFER_INTEGRATION_REPORT"
+      ],
+      "required_git_commits": [],
+      "source_sha256": "9192f9f8523b6e208806e921a6062f8f1fd4548fcdd58bf9483185f6611d2e35",
+      "conditions": "Requires exact managed Python/process environment and this checkout source, or declared JSON wire fixture; explicit --allow-fixtures. Stdio is not a browser or live service."
+    },
+    {
+      "id": "utils-tests-playback-buffer",
+      "path": "utils/__tests__/playbackBuffer.test.mjs",
+      "module": "playback",
+      "owner": "frontend_core",
+      "category": "non_browser_integration",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [],
+      "output_env": [
+        "BUFFER_REPORT"
+      ],
+      "required_git_commits": [],
+      "source_sha256": "fe673f2184bb1b02ebbacef3cb3b22a84b9a68f01f978c889c4f9e81f8d322e0",
+      "conditions": "Node project dependencies; Vite middleware/SSR or static component harness; no browser acceptance."
+    },
+    {
+      "id": "utils-tests-player-recovery",
+      "path": "utils/__tests__/playerRecovery.test.mjs",
+      "module": "artwork",
+      "owner": "frontend_core",
+      "category": "pure_logic",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [],
+      "output_env": [],
+      "required_git_commits": [],
+      "source_sha256": "1df0bc2d189d20fe01678e38981f2fd1c6b1e99c2b7b9c4747b9a657368a9769",
+      "conditions": "Node assertions/EventTarget/fake hooks/timers or source wiring checks; TypeScript/esbuild project dependencies; no network/DOM."
+    },
+    {
+      "id": "utils-tests-playlist-cover",
+      "path": "utils/__tests__/playlistCover.test.mjs",
+      "module": "artwork",
+      "owner": "frontend_core",
+      "category": "non_browser_integration",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [],
+      "output_env": [],
+      "required_git_commits": [],
+      "source_sha256": "d0964b1b96fff51acd3b60831da8c26c84b400bc6995e38567e40eef48036f55",
+      "conditions": "Node project dependencies; Vite middleware/SSR or static component harness; no browser acceptance."
+    },
+    {
+      "id": "utils-tests-playlist-cover-image",
+      "path": "utils/__tests__/playlistCoverImage.test.mjs",
+      "module": "artwork",
+      "owner": "frontend_core",
+      "category": "non_browser_integration",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [],
+      "output_env": [
+        "PLAYLIST_IMAGE_REPORT"
+      ],
+      "required_git_commits": [],
+      "source_sha256": "140653541f44219faa33c33d0444eb1f9332297db5efe502b0a2ea310d8d1b9d",
+      "conditions": "Node project dependencies; Vite middleware/SSR or static component harness; no browser acceptance."
+    },
+    {
+      "id": "utils-tests-profile-api-bridge",
+      "path": "utils/__tests__/profileApiBridge.py",
+      "module": "profile",
+      "owner": "frontend_core",
+      "category": "support_only",
+      "runner": "support",
+      "runnable": false,
+      "required_env": [],
+      "output_env": [],
+      "required_git_commits": [],
+      "source_sha256": "35f0f4a57bce93b70eac86f566d35376b176bcf56f12c0edb480d2ae7c9c188f",
+      "conditions": "Python bridge/fixture or preview probe; never run as a Node test or blind glob. Parent suite owns lifecycle; preview probe imports runtime DB and assumes legacy migration 005."
+    },
+    {
+      "id": "utils-tests-profile-data",
+      "path": "utils/__tests__/profileData.test.mjs",
+      "module": "profile",
+      "owner": "frontend_core",
+      "category": "fixture_required",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [
+        "PROFILE_TEST_PYTHON",
+        "PROFILE_TEST_SOURCE",
+        "PROFILE_TEST_PYTHON_ENV"
+      ],
+      "output_env": [],
+      "required_git_commits": [],
+      "source_sha256": "58d85b1595811c1f5d69a6387232f967601d35a569fb63cabeb99e1e6a27f849",
+      "conditions": "Requires exact managed Python/process environment and this checkout source, or declared JSON wire fixture; explicit --allow-fixtures. Stdio is not a browser or live service."
+    },
+    {
+      "id": "utils-tests-search-bridge",
+      "path": "utils/__tests__/searchBridge.py",
+      "module": "search",
+      "owner": "frontend_core",
+      "category": "support_only",
+      "runner": "support",
+      "runnable": false,
+      "required_env": [],
+      "output_env": [],
+      "required_git_commits": [],
+      "source_sha256": "d8153c40c4e260c8312075624be07405be9421c9d65e9b276602841fa633ef5e",
+      "conditions": "Python bridge/fixture or preview probe; never run as a Node test or blind glob. Parent suite owns lifecycle; preview probe imports runtime DB and assumes legacy migration 005."
+    },
+    {
+      "id": "utils-tests-search-ranking",
+      "path": "utils/__tests__/searchRanking.test.mjs",
+      "module": "search",
+      "owner": "frontend_core",
+      "category": "fixture_required",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [
+        "SEARCH_PYTHON",
+        "SEARCH_PY_ENV",
+        "SEARCH_BACKEND_SOURCE"
+      ],
+      "output_env": [
+        "SEARCH_REPORT"
+      ],
+      "required_git_commits": [],
+      "source_sha256": "221771632ebf5485adf368f46897cfd5ecb129ade37b08283959e0fd1395d036",
+      "conditions": "Requires exact managed Python/process environment and this checkout source, or declared JSON wire fixture; explicit --allow-fixtures. Stdio is not a browser or live service."
+    },
+    {
+      "id": "utils-tests-share-cover-http",
+      "path": "utils/__tests__/shareCover.http.mjs",
+      "module": "share",
+      "owner": "frontend_core",
+      "category": "service_fixture",
+      "runner": "node",
+      "runnable": false,
+      "required_env": [
+        "SHARE_PYTHON",
+        "SHARE_PY_ENV",
+        "SHARE_BACKEND_SOURCE",
+        "SHARE_FIXTURE_TMP"
+      ],
+      "output_env": [
+        "SHARE_COVER_HTTP_REPORT"
+      ],
+      "required_git_commits": [],
+      "source_sha256": "0a9064b689bd9d9e5dc54953fe642b3ac1887f1dfa4d8af96eacd2786f80c849",
+      "conditions": "Starts owned finite loopback HTTP fixtures with hard-coded test ports; catalog only. Separate service/port review by owning role required; never replace occupied ports or kill occupants."
+    },
+    {
+      "id": "utils-tests-share-cover",
+      "path": "utils/__tests__/shareCover.test.mjs",
+      "module": "share",
+      "owner": "frontend_core",
+      "category": "non_browser_integration",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [],
+      "output_env": [
+        "SHARE_COVER_REPORT"
+      ],
+      "required_git_commits": [],
+      "source_sha256": "e938389016a5ce3ebbf187ab963c387c2fd0c36c9dcf3387ce39ffefb3619e17",
+      "conditions": "Node project dependencies; Vite middleware/SSR or static component harness; no browser acceptance."
+    },
+    {
+      "id": "utils-tests-share-lyrics-integration",
+      "path": "utils/__tests__/shareLyrics.integration.mjs",
+      "module": "share",
+      "owner": "frontend_core",
+      "category": "fixture_required",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [
+        "SHARE_PYTHON",
+        "SHARE_PY_ENV",
+        "SHARE_BACKEND_SOURCE"
+      ],
+      "output_env": [
+        "SHARE_LYRICS_INTEGRATION_REPORT"
+      ],
+      "required_git_commits": [],
+      "source_sha256": "bb28704d3f1c99b50565ab7529f0593b8d485d340a0aa9e63a318430bf775007",
+      "conditions": "Requires exact managed Python/process environment and this checkout source, or declared JSON wire fixture; explicit --allow-fixtures. Stdio is not a browser or live service."
+    },
+    {
+      "id": "utils-tests-share-lyrics",
+      "path": "utils/__tests__/shareLyrics.test.mjs",
+      "module": "share",
+      "owner": "frontend_core",
+      "category": "fixture_required",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [
+        "SHARE_LYRICS_INPUT"
+      ],
+      "output_env": [
+        "SHARE_LYRICS_REPORT"
+      ],
+      "required_git_commits": [],
+      "source_sha256": "9998ad03c814f74714992bd61a3a1298357408beb8e9b39f5f94c4d83aeb445e",
+      "conditions": "Requires exact managed Python/process environment and this checkout source, or declared JSON wire fixture; explicit --allow-fixtures. Stdio is not a browser or live service. SHARE_LYRICS_INPUT JSON requires actual_wsgi_examples.records, including >=10 lyrics wire examples."
+    },
+    {
+      "id": "utils-tests-share-recovery-http",
+      "path": "utils/__tests__/shareRecovery.http.mjs",
+      "module": "share",
+      "owner": "frontend_core",
+      "category": "service_fixture",
+      "runner": "node",
+      "runnable": false,
+      "required_env": [
+        "SHARE_PYTHON",
+        "SHARE_PY_ENV",
+        "SHARE_BACKEND_SOURCE",
+        "SHARE_FIXTURE_TMP"
+      ],
+      "output_env": [
+        "SHARE_RECOVERY_HTTP_REPORT"
+      ],
+      "required_git_commits": [],
+      "source_sha256": "9540b0388c6ade8705d3acfadcadaac6d69e236a0c9012508e8dda0dae2b827d",
+      "conditions": "Starts owned finite loopback HTTP fixtures with hard-coded test ports; catalog only. Separate service/port review by owning role required; never replace occupied ports or kill occupants."
+    },
+    {
+      "id": "utils-tests-share-recovery",
+      "path": "utils/__tests__/shareRecovery.test.mjs",
+      "module": "share",
+      "owner": "frontend_core",
+      "category": "non_browser_integration",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [],
+      "output_env": [
+        "SHARE_RECOVERY_REPORT"
+      ],
+      "required_git_commits": [
+        "1a2e7b03fdcf3e4edc31ce56080b67928f034701"
+      ],
+      "source_sha256": "20be658e0f7f7db7d24a8adce892bcaaf98a95016eb6d6aa64d64b2c08249ac4",
+      "conditions": "Node project dependencies; Vite middleware/SSR or static component harness; no browser acceptance."
+    },
+    {
+      "id": "utils-tests-share-repair",
+      "path": "utils/__tests__/shareRepair.test.mjs",
+      "module": "share",
+      "owner": "frontend_core",
+      "category": "fixture_required",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [
+        "SHARE_REPAIR_INPUT"
+      ],
+      "output_env": [
+        "SHARE_REPAIR_REPORT"
+      ],
+      "required_git_commits": [],
+      "source_sha256": "d1cfd73865015e196ca51e81e6a42c325a8f2b2b45529e66caed34a7ee2d816a",
+      "conditions": "Requires exact managed Python/process environment and this checkout source, or declared JSON wire fixture; explicit --allow-fixtures. Stdio is not a browser or live service. SHARE_REPAIR_INPUT JSON requires actual_wsgi_evidence.records with wire_json_text."
+    },
+    {
+      "id": "utils-tests-share-repair-timer",
+      "path": "utils/__tests__/shareRepairTimer.test.mjs",
+      "module": "share",
+      "owner": "frontend_core",
+      "category": "non_browser_integration",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [],
+      "output_env": [
+        "SHARE_TIMER_REPORT"
+      ],
+      "required_git_commits": [],
+      "source_sha256": "45142355d2305ddba3f9b242ee89c5860ae35ac595c38144e9f350c847249439",
+      "conditions": "Node project dependencies; Vite middleware/SSR or static component harness; no browser acceptance."
+    },
+    {
+      "id": "utils-tests-share-api-fixture",
+      "path": "utils/__tests__/share_api_fixture.py",
+      "module": "share",
+      "owner": "frontend_core",
+      "category": "support_only",
+      "runner": "support",
+      "runnable": false,
+      "required_env": [],
+      "output_env": [],
+      "required_git_commits": [],
+      "source_sha256": "0b4d85f7859ef83c4577437d112eac3336a70a0290e213a690905d0d0cc18cc3",
+      "conditions": "Python bridge/fixture or preview probe; never run as a Node test or blind glob. Parent suite owns lifecycle; preview probe imports runtime DB and assumes legacy migration 005."
+    },
+    {
+      "id": "utils-tests-share-cover-http-fixture",
+      "path": "utils/__tests__/share_cover_http_fixture.py",
+      "module": "share",
+      "owner": "frontend_core",
+      "category": "support_only",
+      "runner": "support",
+      "runnable": false,
+      "required_env": [],
+      "output_env": [],
+      "required_git_commits": [],
+      "source_sha256": "b6e305952f88fbcb3786b0f3bbe7f8f7789eac22d2a59b0cbd8d86ea3f3f32a8",
+      "conditions": "Python bridge/fixture or preview probe; never run as a Node test or blind glob. Parent suite owns lifecycle; preview probe imports runtime DB and assumes legacy migration 005."
+    },
+    {
+      "id": "utils-tests-share-lyrics-fixture",
+      "path": "utils/__tests__/share_lyrics_fixture.py",
+      "module": "share",
+      "owner": "frontend_core",
+      "category": "support_only",
+      "runner": "support",
+      "runnable": false,
+      "required_env": [],
+      "output_env": [],
+      "required_git_commits": [],
+      "source_sha256": "364bac1d3e621cf5df1ed2a26099c9baa1ea320dd843d6269b8da04f5b6fa2f7",
+      "conditions": "Python bridge/fixture or preview probe; never run as a Node test or blind glob. Parent suite owns lifecycle; preview probe imports runtime DB and assumes legacy migration 005."
+    },
+    {
+      "id": "utils-tests-share-recovery-http-fixture",
+      "path": "utils/__tests__/share_recovery_http_fixture.py",
+      "module": "share",
+      "owner": "frontend_core",
+      "category": "support_only",
+      "runner": "support",
+      "runnable": false,
+      "required_env": [],
+      "output_env": [],
+      "required_git_commits": [],
+      "source_sha256": "5049edcb99501b6afa68967e34a92729d39320f2a7e41f62c0409e557bba46b6",
+      "conditions": "Python bridge/fixture or preview probe; never run as a Node test or blind glob. Parent suite owns lifecycle; preview probe imports runtime DB and assumes legacy migration 005."
+    },
+    {
+      "id": "utils-tests-song-share-integration",
+      "path": "utils/__tests__/songShare.integration.mjs",
+      "module": "share",
+      "owner": "frontend_core",
+      "category": "fixture_required",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [
+        "SHARE_PYTHON",
+        "SHARE_PY_ENV",
+        "SHARE_BACKEND_SOURCE"
+      ],
+      "output_env": [
+        "SHARE_INTEGRATION_REPORT"
+      ],
+      "required_git_commits": [],
+      "source_sha256": "c6af9e3798508b1b5174aecb9c527bc58ef79dc227572cb728d17324f35aadf7",
+      "conditions": "Requires exact managed Python/process environment and this checkout source, or declared JSON wire fixture; explicit --allow-fixtures. Stdio is not a browser or live service."
+    },
+    {
+      "id": "utils-tests-song-share",
+      "path": "utils/__tests__/songShare.test.mjs",
+      "module": "share",
+      "owner": "frontend_core",
+      "category": "non_browser_integration",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [],
+      "output_env": [
+        "SHARE_TEST_REPORT"
+      ],
+      "required_git_commits": [],
+      "source_sha256": "31e8bc9724e0124d8a23f557f1b7ec17471e71c50b1d8963ec9eb224973f5f48",
+      "conditions": "Node project dependencies; Vite middleware/SSR or static component harness; no browser acceptance."
+    },
+    {
+      "id": "utils-playback-buffer",
+      "path": "utils/playbackBuffer.test.mjs",
+      "module": "playback",
+      "owner": "frontend_core",
+      "category": "pure_logic",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [],
+      "output_env": [],
+      "required_git_commits": [],
+      "source_sha256": "4c9e84b0fba5aad266b6af5ca61139d0e5881b327959f630e179f3197812de50",
+      "conditions": "Node assertions/EventTarget/fake hooks/timers or source wiring checks; TypeScript/esbuild project dependencies; no network/DOM. Alias imports utils/__tests__/nativeAudioPlayback.test.mjs; do not schedule both for the same scope."
+    },
+    {
+      "id": "utils-progressive-audio",
+      "path": "utils/progressiveAudio.test.mjs",
+      "module": "playback",
+      "owner": "frontend_core",
+      "category": "pure_logic",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [],
+      "output_env": [],
+      "required_git_commits": [],
+      "source_sha256": "e245a99b73c954038d6994a92476bf00bdf9092d4fd43ec25ac1204a5a0f1239",
+      "conditions": "Node assertions/EventTarget/fake hooks/timers or source wiring checks; TypeScript/esbuild project dependencies; no network/DOM. Legacy progressive/MSE path; native main-player tests are separate."
+    },
+    {
+      "id": "browser-acceptance",
+      "module": "manual",
+      "owner": "user",
+      "category": "user_browser",
+      "runner": "manual",
+      "runnable": false,
+      "conditions": "No browser automation suite/import found in inventoried checks. Actual UI, responsive layout, native audio, gesture, visual and interaction acceptance belongs to user; never run via this entry."
+    },
+    {
+      "id": "tests-collection-contract-integration",
+      "path": "tests/collectionContract.integration.mjs",
+      "module": "collections",
+      "owner": "integration",
+      "category": "fixture_required",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [
+        "COLLECTION_PYTHON",
+        "COLLECTION_PY_ENV",
+        "COLLECTION_BACKEND_SOURCE"
+      ],
+      "output_env": [
+        "COLLECTION_CONTRACT_REPORT"
+      ],
+      "required_git_commits": [],
+      "source_sha256": "dd60d33054ff8215cfa913a2fbd9cd27d4014f28d94a7cbe67841b7a40f8d681",
+      "conditions": "Managed Node and Python project environments; production TS client consumes real Flask test_client responses via stdio. In-memory SQLite/synthetic tracks/temp cache; no browser/listener/storage/scanner."
+    },
+    {
+      "id": "tests-frontend-shell-integration",
+      "path": "tests/frontendShell.integration.test.mjs",
+      "module": "playback",
+      "owner": "integration",
+      "category": "non_browser_integration",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [],
+      "output_env": [],
+      "required_git_commits": [],
+      "source_sha256": "bb1c9ca15581b9a18ec7d81bcdb5fbce02956291b7b7e6b9e7e1bd643b2c61d8",
+      "conditions": "Production provider/store/keyboard lifecycle fixture, discarded commits, queue and account reset; no browser/DOM/native media."
+    },
+    {
+      "id": "tests-playback-quality",
+      "path": "tests/playbackQuality.test.mjs",
+      "module": "playback",
+      "owner": "frontend_core",
+      "category": "non_browser_integration",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [],
+      "output_env": [],
+      "required_git_commits": [],
+      "source_sha256": "e21e9f08e2ac3c22c16a55e1d3baa69797ef542100a42dc985767f1b1e6094fd",
+      "conditions": "Production favorites/session/context/subscription helpers plus React SSR with fixture leaves. No browser."
+    },
+    {
+      "id": "tests-playback-quality-integration",
+      "path": "tests/playbackQuality.integration.test.mjs",
+      "module": "playback",
+      "owner": "integration",
+      "category": "non_browser_integration",
+      "runner": "node",
+      "runnable": true,
+      "required_env": [],
+      "output_env": [],
+      "required_git_commits": [],
+      "source_sha256": "49dbb90818716f767a0e8ca879e49feb8a5413709f3d38a9dc7c876f8413f9c9",
+      "conditions": "Actual search callbacks and mobile SSR with seeded state/provider; background readiness effect with EventTarget/RAF fixtures. No browser or real render count claim."
+    }
+  ]
+}

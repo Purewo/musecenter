@@ -1,0 +1,18 @@
+{
+  "slow_path": "/api/shares/fixture/stream",
+  "before": {
+    "adapter": "WsgiToAsgi",
+    "elapsed_ms": 110.3700999810826,
+    "cover_response_ms": 110.3612000006251,
+    "cover_completed_while_task_blocked": false,
+    "controlled_hold_ms": 100
+  },
+  "after": {
+    "adapter": "ShareArtworkASGI",
+    "elapsed_ms": 112.2128999850247,
+    "cover_response_ms": 1.0011999984271824,
+    "cover_completed_while_task_blocked": true,
+    "controlled_hold_ms": 100
+  },
+  "scope": "Actual asgiref adapters; synthetic WSGI app, in-process ASGI messages, no TCP/browser/live preview"
+}

@@ -157,3 +157,54 @@ body {
 .animate-fadeIn {
   animation: fadeIn 0.3s ease-out forwards;
 }
+
+/* Sidebar transfer activity micro-motion */
+@keyframes transfer-icon-bob-down {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(1.5px); }
+}
+
+@keyframes transfer-icon-bob-up {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-1.5px); }
+}
+
+@keyframes transfer-icon-bob-both {
+  0%, 100% { transform: translateY(0); }
+  25% { transform: translateY(-1.5px); }
+  75% { transform: translateY(1.5px); }
+}
+
+@keyframes transfer-halo-pulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.94); }
+  50% { opacity: 0.85; transform: scale(1.06); }
+}
+
+.transfer-icon-bob-down {
+  animation: transfer-icon-bob-down 1.6s ease-in-out infinite;
+}
+
+.transfer-icon-bob-up {
+  animation: transfer-icon-bob-up 1.6s ease-in-out infinite;
+}
+
+.transfer-icon-bob-both {
+  animation: transfer-icon-bob-both 2.0s ease-in-out infinite;
+}
+
+.transfer-halo-pulse {
+  animation: transfer-halo-pulse 2.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .transfer-icon-bob-down,
+  .transfer-icon-bob-up,
+  .transfer-icon-bob-both {
+    animation: none;
+  }
+
+  .transfer-halo-pulse {
+    animation: none;
+    opacity: 0.6;
+  }
+}

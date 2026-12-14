@@ -53,6 +53,11 @@ REQUIRES_ADMIN = {
 
 
 def _call(client, method, url, headers=None, json_body=None):
+    if url == '/api/library/actions/scan':
+        # Exercise the real role guard, then stop at parameter validation. This
+        # permission matrix must not start a background scan that races the
+        # next test's drop_all() on the shared in-memory database.
+        json_body = {'filePath': '/auth-fixture.wav'}
     fn = {
         'GET': client.get,
         'POST': client.post,

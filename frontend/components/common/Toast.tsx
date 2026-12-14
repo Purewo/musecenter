@@ -64,11 +64,11 @@ export const Toast: React.FC<ToastProps> = ({ message, type = 'success', isVisib
     },
     play_next: {
       // Light Purple Theme matching the user request
-      bg: 'bg-purple-50 border border-purple-100/50',
+      bg: 'bg-blue-50 border border-blue-100/50',
       shadow: 'shadow-[0_8px_20px_-6px_rgba(168,85,247,0.3)]',
       icon: <SkipForward size={18} strokeWidth={3} className="text-white fill-white" />,
-      iconBg: 'bg-[#a855f7]', // Purple-500
-      textColor: 'text-purple-600'
+      iconBg: 'bg-[#3b82f6]', // Purple-500
+      textColor: 'text-blue-600'
     },
     download_start: {
       // Reference: Mint green background, solid green icon, green dot
@@ -77,7 +77,7 @@ export const Toast: React.FC<ToastProps> = ({ message, type = 'success', isVisib
       icon: <Download size={18} strokeWidth={2.5} className="text-white" />,
       iconBg: 'bg-[#10b981]', // Emerald-500
       textColor: 'text-[#065f46]', // Emerald-800
-      extra: <div className="w-2 h-2 rounded-full bg-[#34d399] ml-3 mr-1 animate-pulse"></div> // Emerald-400 Dot
+      extra: <div className="w-2 h-2 rounded-full bg-[#34d399] ml-3 mr-1 animate-pulse motion-reduce:animate-none"></div> // Emerald-400 Dot
     }
   };
 
@@ -116,7 +116,7 @@ export const Toast: React.FC<ToastProps> = ({ message, type = 'success', isVisib
         {type !== 'download_start' && (
             <button 
                 onClick={onClose}
-                className={`ml-2 p-1 rounded-full hover:bg-black/5 transition-colors ${type === 'play_next' ? 'text-purple-400 hover:text-purple-600' : 'text-white/70 hover:text-white'}`}
+                className={`ml-2 p-1 rounded-full hover:bg-black/5 transition-colors ${type === 'play_next' ? 'text-blue-400 hover:text-blue-600' : 'text-white/70 hover:text-white'}`}
             >
                 <X size={14} strokeWidth={3} />
             </button>

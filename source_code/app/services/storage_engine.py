@@ -7,6 +7,7 @@ import socket
 from datetime import datetime
 from urllib.parse import urljoin, quote, unquote
 from flask import Response, stream_with_context
+from app.services.media_range import reader_response
 from app.services.webdav_client import WebDAVClient as LegacyWebDAVClient
 
 # Optional Import for SFTP
@@ -135,36 +136,19 @@ class LocalAdapter(StorageAdapter):
             return None
 
     def get_stream_response(self, path, range_header=None):
-        abs_path = self._resolve_path(path)
-        first_byte, last_byte = 0, None
-        if range_header:
-            try:
-                rng = range_header.replace('bytes=', '').split('-')
-                first_byte = int(rng[0]) if rng[0] else 0
-                if len(rng) > 1 and rng[1]: last_byte = int(rng[1])
-            except: pass
-
         try:
-            file_size = os.path.getsize(abs_path)
-            length = (last_byte - first_byte + 1) if last_byte else (file_size - first_byte)
-            f = open(abs_path, 'rb')
-            f.seek(first_byte)
-            def generate():
-                with f:
-                    remaining = length
-                    while remaining > 0:
-                        chunk = f.read(min(8192, remaining))
-                        if not chunk: break
-                        yield chunk
-                        remaining -= len(chunk)
-            headers = {
-                'Content-Range': f'bytes {first_byte}-{first_byte+length-1}/{file_size}',
-                'Accept-Ranges': 'bytes',
-                'Content-Length': str(length)
-            }
-            return Response(generate(), status=206, headers=headers, mimetype="application/octet-stream")
-        except Exception as e:
-            return Response(str(e), status=404)
+            f = open(self._resolve_path(path), 'rb')
+        except (FileNotFoundError, IsADirectoryError, PermissionError):
+            return Response(status=404)
+        try:
+            size = os.fstat(f.fileno()).st_size
+            def read_at(offset, length):
+                f.seek(offset)
+                return f.read(length)
+            return reader_response(size, range_header, read_at, f.close)
+        except Exception:
+            f.close()
+            raise
 
     def write_file(self, path, data):
         full_path = self._resolve_path(path)
@@ -240,6 +224,10 @@ class WebDAVAdapter(StorageAdapter):
             return True, int((time.time() - t0) * 1000), "Connected"
         except Exception as e:
             return False, 0, str(e)
+
+    def check_health(self):
+        """Use the bounded, fresh-connection probe reserved for health checks."""
+        return self.client.check_health()
 
     def list_files(self, path):
         target = self._unwrap_path(path)
@@ -408,30 +396,31 @@ class SMBAdapter(StorageAdapter):
     def get_stream_response(self, path, range_header=None):
         rel_path = self._unwrap_path(path)
         full_path = os.path.normpath(os.path.join(self.root_path, rel_path.lstrip('/'))).replace('\\', '/')
-        if not full_path.startswith('/'): full_path = '/' + full_path
-        first_byte = 0
-        if range_header:
-            try: first_byte = int(range_header.replace('bytes=', '').split('-')[0])
-            except: pass
-        
-        def generate():
-            conn = self._get_conn()
-            if not conn: return
-            try:
-                offset = first_byte
-                chunk_size = 64 * 1024 
-                while True:
-                    bio = io.BytesIO()
-                    try:
-                        _, bytes_read = conn.retrieveFileFromOffset(self.share_name, full_path, bio, offset=offset, max_length=chunk_size, timeout=15)
-                        data = bio.getvalue()
-                    except: break
-                    if not data: break
-                    yield data
-                    offset += len(data)
-                    if len(data) < chunk_size: break
-            finally: conn.close()
-        return Response(stream_with_context(generate()), mimetype="application/octet-stream")
+        if not full_path.startswith('/'):
+            full_path = '/' + full_path
+        conn = self._get_conn()
+        if conn is None:
+            return Response(status=503)
+        closed = False
+        def close():
+            nonlocal closed
+            if not closed:
+                closed = True
+                conn.close()
+        try:
+            attributes = conn.getAttributes(self.share_name, full_path, timeout=15)
+            if attributes.isDirectory:
+                close()
+                return Response(status=404)
+            def read_at(offset, length):
+                bio = io.BytesIO()
+                conn.retrieveFileFromOffset(self.share_name, full_path, bio,
+                                            offset=offset, max_length=length, timeout=15)
+                return bio.getvalue()
+            return reader_response(attributes.file_size, range_header, read_at, close)
+        except Exception:
+            close()
+            raise
 
 # =========================================================================
 #  4. FTP Adapter (URI Prefix)
@@ -647,35 +636,55 @@ class SFTPAdapter(StorageAdapter):
     def get_stream_response(self, path, range_header=None):
         rel_path = self._unwrap_path(path)
         full_path = os.path.join(self.root_path, rel_path.lstrip('/')).replace('\\', '/')
-        first_byte, last_byte = 0, None
-        if range_header:
+        t, s, f = None, None, None
+        closed = False
+        def close():
+            nonlocal closed
+            if closed:
+                return
+            closed = True
             try:
-                rng = range_header.replace('bytes=', '').split('-')
-                first_byte = int(rng[0]) if rng[0] else 0
-                if len(rng) > 1 and rng[1]: last_byte = int(rng[1])
-            except: pass
+                if f is not None:
+                    f.close()
+            finally:
+                try:
+                    if s is not None:
+                        s.close()
+                finally:
+                    if t is not None:
+                        t.close()
+        try:
+            # Bound connect/auth/read; the general metadata/session path is unchanged.
+            t, s = self._create_stream_connection()
+            f = s.open(full_path, 'rb')
+            f.settimeout(15)
+            size = f.stat().st_size
+            def read_at(offset, length):
+                f.seek(offset)
+                return f.read(length)
+            return reader_response(size, range_header, read_at, close)
+        except Exception:
+            close()
+            raise
 
-        def generate():
-            t, s = None, None
-            try:
-                t, s = self._create_connection()
-                with s.open(full_path, 'rb') as f:
-                    file_size = f.stat().st_size
-                    read_len = (last_byte - first_byte + 1) if last_byte else (file_size - first_byte)
-                    f.seek(first_byte)
-                    remaining = read_len
-                    chunk_size = 32 * 1024 
-                    while remaining > 0:
-                        chunk = f.read(min(chunk_size, remaining))
-                        if not chunk: break
-                        yield chunk
-                        remaining -= len(chunk)
-            except Exception as e: print(f"[SFTP Stream] Error: {e}")
-            finally: 
-                if s: s.close()
-                if t: t.close()
-        
-        return Response(stream_with_context(generate()), mimetype="application/octet-stream")
+    def _create_stream_connection(self):
+        sock = socket.create_connection((self.host, self.port), timeout=5)
+        transport = None
+        try:
+            transport = paramiko.Transport(sock)
+            transport.banner_timeout = 15
+            transport.handshake_timeout = 15
+            transport.auth_timeout = 15
+            transport.channel_timeout = 15
+            transport.connect(username=self.username, password=self.password)
+            sftp = paramiko.SFTPClient.from_transport(transport)
+            sftp.get_channel().settimeout(15)
+            return transport, sftp
+        except Exception:
+            if transport is not None:
+                transport.close()
+            sock.close()
+            raise
 
 # =========================================================================
 #  Factory

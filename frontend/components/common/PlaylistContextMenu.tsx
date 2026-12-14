@@ -41,8 +41,8 @@ interface PlaylistContextMenuProps {
 const MobileGridItem = ({ icon: Icon, label, onClick, color, redDot }: any) => {
     const colorClasses: Record<string, string> = {
         blue: 'bg-blue-50 text-blue-600',
-        indigo: 'bg-indigo-50 text-indigo-600',
-        purple: 'bg-purple-50 text-purple-600',
+        indigo: 'bg-blue-50 text-blue-600',
+        purple: 'bg-blue-50 text-blue-600',
         pink: 'bg-pink-50 text-pink-500',
         red: 'bg-red-50 text-red-500',
         orange: 'bg-orange-50 text-orange-500',
@@ -174,7 +174,7 @@ export const PlaylistContextMenu: React.FC<PlaylistContextMenuProps> = ({
                           {playlist.coverUrl ? (
                               <LazyImage src={playlist.coverUrl} className="w-full h-full object-cover" />
                           ) : (
-                              <div className="w-full h-full flex items-center justify-center bg-indigo-50 text-indigo-300"><Music size={32} /></div>
+                              <div className="w-full h-full flex items-center justify-center bg-blue-50 text-blue-300"><Music size={32} /></div>
                           )}
                       </div>
                       <div className="flex-1 min-w-0">
@@ -192,7 +192,7 @@ export const PlaylistContextMenu: React.FC<PlaylistContextMenuProps> = ({
                       <MobileGridItem icon={ListEnd} label="添加到队尾" color="purple" onClick={() => { onAddToQueue(); onClose(); }} />
                       <MobileGridItem icon={Share2} label="分享" color="pink" onClick={() => { onShare && onShare(); onClose(); }} />
                       
-                      <MobileGridItem icon={Edit3} label="重命名" color="cyan" onClick={() => { onRename(); onClose(); }} />
+                      <MobileGridItem icon={Edit3} label="编辑歌单" color="cyan" onClick={() => { onRename(); onClose(); }} />
                       <MobileGridItem icon={Lock} label="设为隐私歌单" color="orange" onClick={() => { onPrivacy && onPrivacy(); onClose(); }} />
                       <MobileGridItem icon={RotateCcw} label="恢复歌单" color="emerald" onClick={() => { onRestore && onRestore(); onClose(); }} />
                       <MobileGridItem icon={Trash2} label="删除歌单" color="red" onClick={() => { onDelete(); onClose(); }} />
@@ -220,7 +220,7 @@ export const PlaylistContextMenu: React.FC<PlaylistContextMenuProps> = ({
         style={{ top: layout.top, left: layout.left, opacity: layout.opacity }}
       >
         {/* Header */}
-        <div className="px-5 py-4 bg-gradient-to-r from-blue-50 via-indigo-50 to-white border-b border-slate-50 mb-1">
+        <div className="px-5 py-4 bg-gradient-to-r from-blue-50 via-blue-50 to-white border-b border-slate-50 mb-1">
             <div className="flex items-center gap-2">
                 <div className="w-6 h-6 rounded-lg bg-white shadow-sm flex items-center justify-center text-blue-500">
                     <Music size={12} fill="currentColor" />
@@ -242,16 +242,16 @@ export const PlaylistContextMenu: React.FC<PlaylistContextMenuProps> = ({
                     icon={ListPlus} 
                     label="下一首播放" 
                     onClick={() => { onPlayNext(); onClose(); }}
-                    colorClass="text-indigo-500"
-                    bgHoverClass="hover:bg-indigo-50"
+                    colorClass="text-blue-500"
+                    bgHoverClass="hover:bg-blue-50"
                 />
             )}
             <MenuItem 
                 icon={ListEnd} 
                 label="添加到队尾" 
                 onClick={() => { onAddToQueue(); onClose(); }}
-                colorClass="text-violet-500"
-                bgHoverClass="hover:bg-violet-50"
+                colorClass="text-blue-500"
+                bgHoverClass="hover:bg-blue-50"
             />
             
             <Divider />
@@ -281,7 +281,7 @@ export const PlaylistContextMenu: React.FC<PlaylistContextMenuProps> = ({
             />
             <MenuItem 
                 icon={Edit3} 
-                label="重命名" 
+                label="编辑歌单"
                 onClick={() => { onRename(); onClose(); }}
                 colorClass="text-cyan-500"
                 bgHoverClass="hover:bg-cyan-50"

@@ -1,0 +1,72 @@
+{
+  "openapi": "3.0.3",
+  "info": {"title": "MuseCenter account search history", "version": "1.0.0"},
+  "security": [{"bearerAuth": []}],
+  "paths": {
+    "/api/user/search-history": {
+      "get": {
+        "operationId": "getSearchHistory",
+        "summary": "Read current active account's latest 20 searches, newest first",
+        "description": "New accounts return an empty list. Owner is always derived from Bearer authentication. Reads never import browser-local history. Responses use Cache-Control: no-store and Vary: Authorization.",
+        "responses": {
+          "200": {"$ref": "#/components/responses/History"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "500": {"$ref": "#/components/responses/Failure"}
+        }
+      },
+      "post": {
+        "operationId": "submitSearchHistory",
+        "summary": "Submit one search and return the authoritative current-account list",
+        "description": "Trim outer whitespace; validate 1-200 Unicode code points; exact case-sensitive deduplication; move keyword to front; retain 20 entries. POST and DELETE are transactional. Body/query owner fields cannot select another account. Clients should record actual search submissions, not every keystroke. Concurrent device updates are serialized by the database; subsequent GET reads server state.",
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {
+            "type": "object", "required": ["keyword"],
+            "properties": {"keyword": {"type": "string", "description": "1-200 code points after trimming", "example": "周杰伦"}}
+          }}}
+        },
+        "responses": {
+          "200": {"$ref": "#/components/responses/History"},
+          "400": {"description": "Invalid JSON object, non-string, empty or too-long trimmed keyword; code 40000"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "500": {"$ref": "#/components/responses/Failure"}
+        }
+      },
+      "delete": {
+        "operationId": "clearSearchHistory",
+        "summary": "Clear only current active account's history; return an empty list",
+        "responses": {
+          "200": {"$ref": "#/components/responses/History"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "500": {"$ref": "#/components/responses/Failure"}
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {"bearerAuth": {"type": "http", "scheme": "bearer", "bearerFormat": "JWT"}},
+    "responses": {
+      "History": {
+        "description": "Current-account history snapshot; no-store",
+        "content": {"application/json": {"schema": {
+          "type": "object", "required": ["code", "data", "message"],
+          "properties": {
+            "code": {"type": "integer", "enum": [20000]},
+            "message": {"type": "string"},
+            "data": {"type": "object", "required": ["list"], "properties": {
+              "list": {"type": "array", "maxItems": 20, "uniqueItems": true, "items": {"type": "string"}}
+            }}
+          }
+        }}}
+      },
+      "Unauthorized": {"description": "Missing, invalid, expired token or missing/disabled account; code 41001"},
+      "Failure": {"description": "Database operation failed and transaction rolled back; code 50000"}
+    }
+  },
+  "x-migration": {
+    "revision": "010_search_history", "down_revision": "009_play_count",
+    "upgrade": "flask db upgrade (existing release migration lifecycle)",
+    "effect": "New search_history table and index only; no account/media/favorites or other existing rows rewritten, no historical data backfill",
+    "rollback": "Downgrade to 009_play_count drops only the new search history table and index; its history would be lost. Keep a database backup before release rollback."
+  }
+}

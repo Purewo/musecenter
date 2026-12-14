@@ -1,3 +1,6 @@
+import type { CollectionState } from '../types';
+import { AccountCollectionStatus } from './profile/AccountCollectionStatus';
+import { collectionCaption } from './profile/ProfileCollectionGrid';
 
 import React, { useState, useEffect } from 'react';
 import { Song, DownloadItem, UploadItem } from '../types';
@@ -28,6 +31,10 @@ import { UploadDestination, UploadDestinationModal } from './UploadDestinationMo
 type TabType = 'downloading' | 'downloaded' | 'uploading' | 'uploaded';
 
 interface LocalDownloadsProps {
+  initialTab?: TabType;
+  confirmedState: CollectionState;
+  onRetryDownloads: () => void;
+
   downloads: DownloadItem[];
   uploads: UploadItem[];
   onPause: (id: string) => void;
@@ -88,6 +95,7 @@ const JellyTab = ({ label, count, active, onClick, colorClass }: any) => (
 );
 
 export const LocalDownloads: React.FC<LocalDownloadsProps> = ({ 
+  initialTab = 'downloading', confirmedState, onRetryDownloads,
   downloads, 
   uploads,
   onPause, 
@@ -100,16 +108,19 @@ export const LocalDownloads: React.FC<LocalDownloadsProps> = ({
   onClearCompletedUploads,
   showToast
 }) => {
-  const [activeTab, setActiveTab] = useState<TabType>('downloading');
+  const [activeTab, setActiveTab] = useState<TabType>(initialTab);
   const [showDestinationModal, setShowDestinationModal] = useState(false);
 
   const { sources: storageSources, loading: sourcesLoading } = useStorageSources();
-  const { history: backendUploadHistory, fetchHistory: fetchBackendHistory, loading: historyLoading } = useUploadHistory();
+  const { history: backendUploadHistory, fetchHistory: fetchBackendHistory, loading: historyLoading, error: historyError } = useUploadHistory();
 
   const downloadingItems = downloads.filter(d => d.status !== 'completed');
-  const completedDownloads = downloads.filter(d => d.status === 'completed');
+  const completedDownloads = downloads.filter(d => d.status === 'completed' && d.confirmation === 'file_system_access_close');
   
-  const uploadingItems = uploads.filter(u => u.status !== 'completed');
+  const uploadingItems = uploads.filter(u => u.status === 'uploading');
+  const failedUploads = uploads.filter(u => u.status === 'error');
+  const settledKey = uploads.filter(u => u.destinationType === 'backend' && u.status !== 'uploading').map(u => u.id + ':' + u.status).join('|');
+  useEffect(() => { if (settledKey) void fetchBackendHistory(); }, [settledKey, fetchBackendHistory]);
   const completedUploads = uploads.filter(u => u.status === 'completed');
 
   const activeCount = downloadingItems.length + uploads.filter(u => u.status === 'uploading').length;
@@ -184,7 +195,7 @@ export const LocalDownloads: React.FC<LocalDownloadsProps> = ({
       <div className="px-4 md:px-8 pt-4 md:pt-8 pb-2 shrink-0">
         <div className="flex items-center justify-between mb-6 md:mb-8">
             <h1 className="text-2xl md:text-3xl font-black text-slate-800 flex items-center gap-3">
-                <span className="bg-clip-text text-transparent bg-gradient-to-r from-blue-600 to-violet-600">传输中心</span>
+                <span className="bg-clip-text text-transparent bg-gradient-to-r from-blue-600 to-blue-600">传输中心</span>
             </h1>
             
             {/* Main Action Button */}
@@ -204,10 +215,10 @@ export const LocalDownloads: React.FC<LocalDownloadsProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 md:gap-6 mb-6 md:mb-8">
            <StatCard 
               title="已下载" 
-              value={completedDownloads.length} 
-              subtext="本地存储的歌曲总数"
+              value={collectionCaption(confirmedState)}
+              subtext="当前账号在此浏览器已确认保存的记录"
               icon={DownloadCloud}
-              gradient="bg-gradient-to-br from-blue-400 to-indigo-500"
+              gradient="bg-gradient-to-br from-blue-400 to-blue-500"
               shadow="shadow-xl shadow-blue-200"
            />
            <StatCard 
@@ -223,8 +234,8 @@ export const LocalDownloads: React.FC<LocalDownloadsProps> = ({
               value={activeCount} 
               subtext="正在处理"
               icon={Zap}
-              gradient="bg-gradient-to-br from-violet-400 to-fuchsia-500"
-              shadow="shadow-xl shadow-fuchsia-200"
+              gradient="bg-gradient-to-br from-blue-400 to-blue-500"
+              shadow="shadow-xl shadow-blue-200"
            />
         </div>
 
@@ -244,7 +255,7 @@ export const LocalDownloads: React.FC<LocalDownloadsProps> = ({
                     count={completedDownloads.length} 
                     active={activeTab === 'downloaded'} 
                     onClick={() => setActiveTab('downloaded')} 
-                    colorClass="bg-indigo-500"
+                    colorClass="bg-blue-500"
                 />
                 <div className="w-[1px] h-6 bg-slate-300 mx-2 self-center opacity-50 flex-shrink-0"></div>
                 <JellyTab 
@@ -284,18 +295,11 @@ export const LocalDownloads: React.FC<LocalDownloadsProps> = ({
                     </>
                 )}
                 
-                {activeTab === 'downloaded' && (
-                     <button className="flex items-center gap-2 bg-white hover:bg-blue-50 text-slate-600 hover:text-blue-600 px-4 py-2 rounded-full text-xs font-bold transition-colors border border-slate-200 shadow-sm">
-                        <Play size={14} className="fill-current" /> 播放全部
-                    </button>
-                )}
-                
                 <button 
                     onClick={() => {
                         if (activeTab === 'downloading') onRemoveDownload('all'); 
                         if (activeTab === 'downloaded') {
                             onClearCompletedDownloads();
-                            if (showToast) showToast("下载历史记录已清除", "info");
                         }
                         if (activeTab === 'uploaded') { // We will just ignore this as backend handles history, but we can clear local stuff just in case
                             onClearCompletedUploads();
@@ -342,7 +346,7 @@ export const LocalDownloads: React.FC<LocalDownloadsProps> = ({
                                     {item.status === 'downloading' ? (
                                         <button onClick={() => onPause(item.id)} className="p-1.5 hover:bg-orange-100 text-slate-400 hover:text-orange-500 rounded-full"><Pause size={16} className="fill-current" /></button>
                                     ) : (
-                                        <button onClick={() => onResume(item.id)} className="p-1.5 hover:bg-blue-100 text-slate-400 hover:text-blue-600 rounded-full"><Play size={16} className="fill-current" /></button>
+                                        <button disabled={item.status === 'unverified'} aria-label="继续下载" onClick={() => onResume(item.id)} className="p-1.5 hover:bg-blue-100 text-slate-400 hover:text-blue-600 rounded-full"><Play size={16} className="fill-current" /></button>
                                     )}
                                     <button onClick={() => onRemoveDownload(item.id)} className="p-1.5 hover:bg-red-100 text-slate-400 hover:text-red-500 rounded-full"><X size={16} /></button>
                                 </div>
@@ -355,7 +359,11 @@ export const LocalDownloads: React.FC<LocalDownloadsProps> = ({
                                         <span className="text-xs font-bold text-slate-400 bg-slate-100 px-2 py-0.5 rounded-md truncate max-w-[150px]">{item.song.artist}</span>
                                     </div>
                                     <div className="flex items-center gap-4 text-xs font-mono w-full md:w-auto justify-between md:justify-end">
-                                         {item.status === 'paused' ? (
+                                         {item.status === 'unverified' ? (
+                                             <span className="text-amber-600 font-bold">已交给浏览器，保存未确认</span>
+                                         ) : item.status === 'error' ? (
+                                             <span className="text-red-500 font-bold">下载失败</span>
+                                         ) : item.status === 'paused' ? (
                                              <span className="text-orange-400 font-bold bg-orange-50 px-2 py-1 rounded-md">已暂停</span>
                                          ) : (
                                              <>
@@ -377,7 +385,7 @@ export const LocalDownloads: React.FC<LocalDownloadsProps> = ({
                                 {item.status === 'downloading' ? (
                                     <button onClick={() => onPause(item.id)} className="p-2 hover:bg-orange-100 text-slate-400 hover:text-orange-500 rounded-full transition-colors"><Pause size={18} className="fill-current" /></button>
                                 ) : (
-                                    <button onClick={() => onResume(item.id)} className="p-2 hover:bg-blue-100 text-slate-400 hover:text-blue-600 rounded-full transition-colors"><Play size={18} className="fill-current" /></button>
+                                    <button disabled={item.status === 'unverified'} aria-label="继续下载" onClick={() => onResume(item.id)} className="p-2 hover:bg-blue-100 text-slate-400 hover:text-blue-600 rounded-full transition-colors"><Play size={18} className="fill-current" /></button>
                                 )}
                                 <button onClick={() => onRemoveDownload(item.id)} className="p-2 hover:bg-red-100 text-slate-400 hover:text-red-500 rounded-full transition-colors"><X size={18} /></button>
                             </div>
@@ -390,17 +398,16 @@ export const LocalDownloads: React.FC<LocalDownloadsProps> = ({
         {/* --- DOWNLOADED VIEW --- */}
         {activeTab === 'downloaded' && (
             <div className="mt-2 space-y-2">
-                 {completedDownloads.length === 0 && (
+                 <AccountCollectionStatus state={confirmedState} onRetry={onRetryDownloads} />
+                 {confirmedState.status === 'ready' && completedDownloads.length === 0 && (
                       <div className="flex flex-col items-center justify-center h-64 text-slate-300">
                         <HardDrive size={64} className="mb-4 text-slate-200" />
-                        <p className="font-medium">库中为空</p>
+                        <p className="font-medium">暂无已确认保存记录</p>
                       </div>
                  )}
-                 {completedDownloads.map((item, index) => (
+                 {(confirmedState.status === 'ready' ? completedDownloads : []).map((item, index) => (
                      <div 
                         key={item.id} 
-                        onDoubleClick={() => onPlay(item.song)} 
-                        onClick={() => onPlay(item.song)}
                         className="group flex items-center h-16 md:h-20 px-3 md:px-6 bg-white hover:bg-white rounded-[20px] transition-transform duration-200 cursor-default border border-transparent hover:border-slate-100 hover:shadow-lg hover:-translate-y-0.5 active:bg-slate-50"
                      >
                          <div className="w-8 text-center text-xs text-slate-300 font-black shrink-0 hidden md:block">{(index + 1).toString().padStart(2, '0')}</div>
@@ -426,6 +433,7 @@ export const LocalDownloads: React.FC<LocalDownloadsProps> = ({
         {/* --- UPLOADING VIEW --- */}
         {activeTab === 'uploading' && (
              <div className="space-y-3">
+                {failedUploads.length > 0 && <div className="p-4 bg-red-50 text-red-600 rounded-2xl">{failedUploads.length} 项失败或结果未确认，请在历史上传记录中查看</div>}
                 {uploadingItems.length === 0 ? (
                     <div className="flex flex-col items-center justify-center h-64 text-slate-300">
                         <CloudLightning size={64} className="mb-4 text-slate-200" />
@@ -478,9 +486,16 @@ export const LocalDownloads: React.FC<LocalDownloadsProps> = ({
         {/* --- UPLOADED VIEW --- */}
         {activeTab === 'uploaded' && (
              <div className="mt-2 space-y-2">
-                 {historyLoading && backendUploadHistory.length === 0 ? (
+                 <button className="text-sm text-emerald-600 px-3 py-2" onClick={() => void fetchBackendHistory()}>刷新历史记录</button>
+                 {historyError && <p role="alert" className="text-sm text-red-500">{historyError}</p>}
+                 {failedUploads.map(item => <div key={item.id} className="p-4 bg-red-50 text-red-600 rounded-2xl">
+                     <b>{item.fileName}</b> · {item.outcome === 'unconfirmed' ? '结果未确认' : '上传失败'}
+                     <p className="text-xs break-words">{item.error}</p>
+                     <button onClick={() => onRemoveUpload(item.id)} className="text-xs mt-2">移除本地提示</button>
+                 </div>)}
+                 {historyLoading && backendUploadHistory.length === 0 && completedUploads.length === 0 ? (
                       <div className="flex justify-center items-center h-64 text-slate-400">Loading history...</div>
-                 ) : backendUploadHistory.length === 0 && completedUploads.length === 0 ? (
+                 ) : backendUploadHistory.length === 0 && completedUploads.length === 0 && failedUploads.length === 0 ? (
                       <div className="flex flex-col items-center justify-center h-64 text-slate-300">
                         <CheckCircle2 size={64} className="mb-4 text-slate-200" />
                         <p className="font-medium">暂无上传记录</p>
@@ -503,14 +518,14 @@ export const LocalDownloads: React.FC<LocalDownloadsProps> = ({
                                  <div className="w-auto md:w-24 text-right text-[10px] md:text-xs font-mono text-slate-400">{item.fileSize ? (item.fileSize / 1024 / 1024).toFixed(2) + ' MB' : '-'}</div>
                              </div>
                          ))}
-                         {completedUploads.filter(u => u.destinationType === 'webdav').map((item, index) => (
+                         {completedUploads.filter(u => u.destinationType === 'webdav' || !backendUploadHistory.some(h => h.status === 'success' && h.songId != null && String(h.songId) === u.songId && h.sourceId != null && String(h.sourceId) === u.sourceId)).map((item, index) => (
                              <div key={item.id} className="group flex items-center h-16 md:h-20 px-3 md:px-6 bg-white hover:bg-white rounded-[20px] transition-transform duration-200 cursor-default border border-transparent hover:border-slate-100 hover:shadow-lg hover:-translate-y-0.5 opacity-60">
                                  <div className="w-8 text-center text-xs text-slate-300 font-black shrink-0 hidden md:block">-</div>
                                  <div className="flex-1 flex items-center gap-4 md:gap-5 overflow-hidden pr-2 md:pr-4 min-w-0">
                                     <div className="relative w-10 h-10 md:w-12 md:h-12 shrink-0 rounded-lg md:rounded-xl bg-slate-50 flex items-center justify-center text-slate-500 shadow-sm border border-slate-100"><CheckCircle2 size={20} /></div>
                                     <div className="min-w-0 font-bold text-slate-800 text-sm truncate transition-colors">{item.fileName}</div>
                                  </div>
-                                 <div className="w-1/4 text-xs font-bold text-slate-400 bg-slate-50 px-2 py-1 rounded-md truncate hidden md:flex items-center gap-1 w-auto max-w-[150px]"><Globe size={12} className="text-slate-300"/> {item.destination}</div>
+                                 <div className="w-1/4 text-xs font-bold text-slate-400 bg-slate-50 px-2 py-1 rounded-md truncate hidden md:flex items-center gap-1 w-auto max-w-[150px]"><Globe size={12} className="text-slate-300"/> {item.destination} · 已确认成功</div>
                                  <div className="w-auto md:w-24 text-right text-[10px] md:text-xs font-mono text-slate-400">{item.totalSize}</div>
                                  <div className="w-12 md:w-20 flex items-center justify-end pl-2 md:pl-4 opacity-100 md:opacity-0 group-hover:opacity-100 transition-opacity">
                                     <button onClick={() => onRemoveUpload(item.id)} className="text-slate-300 hover:text-red-500 p-2 rounded-full hover:bg-red-50 transition-colors"><Trash2 size={18}/></button>

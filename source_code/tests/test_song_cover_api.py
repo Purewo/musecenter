@@ -2,18 +2,22 @@
 
 import base64
 import io
-import os
 
 import pytest
+from PIL import Image
 
 from app.extensions import db
 from app.models.media import MediaFile
-from app.utils.cache import get_cache_path, save_cover_to_cache
+from app.utils.cache import save_cover_to_cache
 
-PNG_BASE64 = (
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8'
-    '/w8AAgMBgJ9l9Z8AAAAASUVORK5CYII='
-)
+_png = io.BytesIO()
+Image.new('RGB', (2, 2), 'purple').save(_png, format='PNG')
+PNG_BASE64 = base64.b64encode(_png.getvalue()).decode()
+
+
+@pytest.fixture(autouse=True)
+def isolate_cache(app, tmp_path, monkeypatch):
+    monkeypatch.setitem(app.config, 'CACHE_DIR', str(tmp_path / 'cache'))
 
 
 @pytest.fixture
@@ -57,8 +61,9 @@ def test_upload_song_cover_sets_manual_cover(app, client, fixtures, admin_header
     assert media.manual_cover_id is not None
     assert media.cover_source == 'manual'
 
-    manual_dir = get_cache_path('manual', 'songs')
-    assert any(name.startswith(media.manual_cover_id) for name in os.listdir(manual_dir))
+    from app.models.song_cover import SongCoverAsset
+    assert db.session.get(SongCoverAsset, media.manual_cover_id).data == png_bytes
+    assert client.get(body['data']['coverUrl']).data == png_bytes
 
 
 def test_delete_manual_cover_falls_back_to_embedded(client, fixtures, admin_headers):

@@ -1,5 +1,11 @@
+import type { SongContextHandler } from '../utils/playbackInteractions';
+import { useRankedSearch } from '../hooks/useRankedSearch';
+import { SearchPagination } from './SearchPagination';
+import type { SearchPage } from '../types';
+import { useSongMetadataUpdates } from '../hooks/useSongMetadataUpdates';
+import { songMetadataUpdates } from '../utils/songMetadataUpdates';
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { Song, View } from '../types';
 import { SongList } from './SongList';
 import { 
@@ -26,7 +32,7 @@ interface SearchResultsProps {
   currentSongId: string | null;
   isPlaying: boolean;
   onPlay: (song: Song, openPlayer?: boolean, context?: Song[]) => void;
-  onContextMenu: (e: React.MouseEvent, song: Song) => void;
+  onContextMenu: SongContextHandler;
   onToggleLike?: (song: Song) => Promise<boolean | null> | void;
 }
 
@@ -81,41 +87,25 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<Tab>('all');
   const [data, setData] = useState<SearchData>({ songs: [], artists: [], albums: [], playlists: [] });
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
-  const fetchResults = async () => {
-      if (!query.trim()) return;
-      
-      setIsLoading(true);
-      setError(null);
-      
-      try {
-          const res = await apiClient.search(query);
-          const normalizeCover = (item: any) => {
-              const raw = item.coverUrl || item.cover || item.avatar || item.picUrl || item.img;
-              return resolveFileUrl(raw);
-          };
-
-          setData({
-              songs: (res.songs || []).map(mapApiSongToSong),
-              artists: (res.artists || []).map(a => ({ ...a, coverUrl: normalizeCover(a) })),
-              albums: (res.albums || []).map(a => ({ ...a, coverUrl: normalizeCover(a) })),
-              playlists: (res.playlists || []).map(p => ({ ...p, coverUrl: normalizeCover(p) }))
-          });
-      } catch (e: any) {
-          console.warn("Search failed", e);
-          setError(e.message || "哇哦，搜索出了点小问题");
-      } finally {
-          setIsLoading(false);
-      }
-  };
-
+  const ranked = useRankedSearch('complete');
+  const [paging, setPaging] = useState({ query, target: ranked.target, page: 1 });
+  const page = paging.query === query && paging.target === ranked.target ? paging.page : 1;
+  const setPage = (next: number) => setPaging({ query, target: ranked.target, page: next });
+  const isLoading = ranked.status === 'loading';
+  const loading = isLoading;
+  const error = ranked.error;
+  const pagination = (ranked.data as SearchPage|null)?.pagination;
+  const selectTab = (tab: Tab) => { setActiveTab(tab); setPage(1); };
+  useEffect(() => { setPage(1); setActiveTab('all'); }, [query, ranked.target]);
+  useEffect(() => { ranked.query(query, page); }, [query, page, ranked.query]);
   useEffect(() => {
-      fetchResults();
-      setActiveTab('all'); 
-  }, [query]);
-
+      const res = ranked.data as SearchPage|null;
+      const normalize = (item: any) => ({ ...item, coverUrl: resolveFileUrl(item.coverUrl ?? item.cover ?? item.avatar ?? item.picUrl) });
+      setData({ songs: (res?.songs || []).map(mapApiSongToSong), artists: (res?.artists || []).map(normalize), albums: (res?.albums || []).map(normalize), playlists: (res?.playlists || []).map(normalize) });
+  }, [ranked.data]);
+  const fetchResults = ranked.refresh;
+  useSongMetadataUpdates(() => ranked.refresh());
   const bestMatch = useMemo(() => {
       if (data.artists.length > 0) {
           const exactArtist = data.artists.find(a => a.name.toLowerCase() === query.toLowerCase());
@@ -157,7 +147,7 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
                 // Removed hover:scale-[1.01], added hover:shadow-md
                 className={`
                     relative overflow-hidden rounded-[32px] p-6 cursor-pointer group transition-shadow duration-300 hover:shadow-md
-                    ${isArtist ? 'bg-gradient-to-br from-violet-100 to-fuchsia-100' : 'bg-gradient-to-br from-blue-100 to-cyan-100'}
+                    ${isArtist ? 'bg-gradient-to-br from-blue-100 to-blue-100' : 'bg-gradient-to-br from-blue-100 to-cyan-100'}
                 `}
               >
                   {/* Decorative Blobs */}
@@ -180,7 +170,7 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
                       
                       <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-3 mb-1">
-                              <span className={`text-[10px] font-black text-white px-2 py-0.5 rounded-full uppercase tracking-wider shadow-sm ${isArtist ? 'bg-violet-400' : 'bg-blue-400'}`}>
+                              <span className={`text-[10px] font-black text-white px-2 py-0.5 rounded-full uppercase tracking-wider shadow-sm ${isArtist ? 'bg-blue-400' : 'bg-blue-400'}`}>
                                   {isArtist ? '歌手' : '歌曲'}
                               </span>
                           </div>
@@ -220,11 +210,11 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
               {list.map((artist: any) => (
                   // Removed hover:-translate-y-1
                   <div key={artist.id} className="group flex flex-col items-center gap-3 p-4 bg-white rounded-[24px] shadow-sm hover:shadow-md transition-shadow cursor-pointer border border-slate-50">
-                      <div className="w-24 h-24 rounded-full overflow-hidden shadow-md border-2 border-white group-hover:border-violet-200 transition-colors bg-violet-50">
+                      <div className="w-24 h-24 rounded-full overflow-hidden shadow-md border-2 border-white group-hover:border-blue-200 transition-colors bg-blue-50">
                           {artist.coverUrl ? (
                               <LazyImage src={artist.coverUrl} className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110" />
                           ) : (
-                              <div className="w-full h-full flex items-center justify-center text-violet-300"><User size={32} /></div>
+                              <div className="w-full h-full flex items-center justify-center text-blue-300"><User size={32} /></div>
                           )}
                       </div>
                       <div className="text-center">
@@ -292,8 +282,8 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
   };
 
   return (
-    <div className="flex flex-col h-full bg-[#f8fafc] overflow-hidden animate-in fade-in slide-in-from-bottom-4 duration-500">
-      <div className="flex-1 overflow-y-auto overflow-x-hidden custom-scrollbar">
+    <div className="flex flex-col h-full min-h-0 bg-[#f8fafc] overflow-hidden animate-in fade-in slide-in-from-bottom-4 duration-500">
+      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden custom-scrollbar">
         <div className="p-6 md:p-8 max-w-7xl mx-auto w-full">
             
             {/* Header Title */}
@@ -304,7 +294,7 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
                     {isLoading && <Loader2 size={28} className="animate-spin text-rose-400" />}
                 </h1>
                 {!isLoading && !error && (
-                    <p className="text-sm font-medium text-slate-400 pl-1">找到 {data.songs.length} 首歌曲，{data.artists.length} 位歌手</p>
+                    <p className="text-sm font-medium text-slate-400 pl-1">找到 {pagination?.songs.total ?? data.songs.length} 首歌曲，{data.artists.length} 位歌手</p>
                 )}
             </div>
 
@@ -330,11 +320,11 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
                 <>
                     {/* Tabs - Sticky Top */}
                     <div className="flex flex-wrap items-center gap-3 mb-8 sticky top-0 bg-[#f8fafc]/95 backdrop-blur-sm z-20 py-2 -mx-2 px-2">
-                        <CuteTab id="all" label="全部" icon={LayoutGrid} activeTab={activeTab} onClick={setActiveTab} />
-                        <CuteTab id="songs" label="单曲" icon={Music} activeTab={activeTab} onClick={setActiveTab} />
-                        <CuteTab id="artists" label="歌手" icon={User} activeTab={activeTab} onClick={setActiveTab} />
-                        <CuteTab id="albums" label="专辑" icon={Disc} activeTab={activeTab} onClick={setActiveTab} />
-                        <CuteTab id="playlists" label="歌单" icon={ListMusic} activeTab={activeTab} onClick={setActiveTab} />
+                        <CuteTab id="all" label="全部" icon={LayoutGrid} activeTab={activeTab} onClick={selectTab} />
+                        <CuteTab id="songs" label="单曲" icon={Music} activeTab={activeTab} onClick={selectTab} />
+                        <CuteTab id="artists" label="歌手" icon={User} activeTab={activeTab} onClick={selectTab} />
+                        <CuteTab id="albums" label="专辑" icon={Disc} activeTab={activeTab} onClick={selectTab} />
+                        <CuteTab id="playlists" label="歌单" icon={ListMusic} activeTab={activeTab} onClick={selectTab} />
                     </div>
 
                     {/* All / Overview Tab */}
@@ -348,14 +338,14 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
                                         <h3 className="text-lg font-black text-slate-800 flex items-center gap-2">
                                             <Zap size={18} className="text-blue-500 fill-blue-500" /> 歌曲
                                         </h3>
-                                        <button onClick={() => setActiveTab('songs')} className="text-xs font-bold text-slate-400 hover:text-blue-600 transition-colors">查看全部</button>
+                                        <button onClick={() => selectTab('songs')} className="text-xs font-bold text-slate-400 hover:text-blue-600 transition-colors">查看全部</button>
                                     </div>
                                     <SongList 
                                         songs={data.songs.slice(0, 5)} 
                                         currentSongId={currentSongId}
                                         isPlaying={isPlaying}
                                         onPlay={(s, o) => onPlay(s, o, data.songs)}
-                                        onContextMenu={onContextMenu}
+                                        onContextMenu={(event, song) => onContextMenu(event, song, data.songs)}
                                         onToggleLike={handleLocalLike}
                                         stickyHeader={false} // Disable internal sticky to avoid conflict
                                     />
@@ -364,21 +354,21 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
 
                             {data.artists.length > 0 && (
                                 <section>
-                                    <SectionHeader title="相关歌手" moreAction={() => setActiveTab('artists')} />
+                                    <SectionHeader title="相关歌手" moreAction={() => selectTab('artists')} />
                                     {renderArtists(6)}
                                 </section>
                             )}
 
                             {data.albums.length > 0 && (
                                 <section>
-                                    <SectionHeader title="相关专辑" moreAction={() => setActiveTab('albums')} />
+                                    <SectionHeader title="相关专辑" moreAction={() => selectTab('albums')} />
                                     {renderAlbums(5)}
                                 </section>
                             )}
 
                             {data.playlists.length > 0 && (
                                 <section>
-                                    <SectionHeader title="包含歌曲的歌单" moreAction={() => setActiveTab('playlists')} />
+                                    <SectionHeader title="包含歌曲的歌单" moreAction={() => selectTab('playlists')} />
                                     {renderPlaylists(4)}
                                 </section>
                             )}
@@ -399,7 +389,7 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
                     {activeTab === 'songs' && (
                         <div className="bg-white rounded-[32px] p-2 shadow-sm border border-slate-100 min-h-[50vh]">
                             <div className="px-6 py-4 flex items-center justify-between border-b border-slate-50">
-                                <h3 className="font-bold text-slate-700">共 {data.songs.length} 首歌曲</h3>
+                                <h3 className="font-bold text-slate-700">共 {pagination?.songs.total ?? data.songs.length} 首歌曲</h3>
                                 <button 
                                     onClick={() => data.songs.length > 0 && onPlay(data.songs[0], true, data.songs)}
                                     className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs px-4 py-1.5 rounded-full font-bold transition-all shadow-blue-200 shadow-md active:scale-95"
@@ -412,7 +402,7 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
                                 currentSongId={currentSongId}
                                 isPlaying={isPlaying}
                                 onPlay={(s, o) => onPlay(s, o, data.songs)}
-                                onContextMenu={onContextMenu}
+                                onContextMenu={(event, song) => onContextMenu(event, song, data.songs)}
                                 onToggleLike={handleLocalLike}
                                 stickyHeader={false} // Disable internal sticky
                             />
@@ -440,6 +430,8 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
             )}
         </div>
       </div>
+      {error && <div role="alert" className="text-center text-red-500">{error}<button onClick={ranked.refresh}>重试</button></div>}
+      <SearchPagination pagination={pagination} category={activeTab} busy={isLoading} onPage={setPage} />
     </div>
   );
 };

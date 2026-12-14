@@ -1,6 +1,7 @@
 
-import React, { useRef, useState, useEffect, useLayoutEffect } from 'react';
+import React, { useRef, useState, useEffect } from 'react';
 import { Music } from 'lucide-react';
+import { lazyImageLoader, type LazyImageState } from './lazyImageLoader';
 
 interface LazyImageProps {
   src: string;
@@ -10,108 +11,37 @@ interface LazyImageProps {
   placeholderClassName?: string;
 }
 
-// Global Cache (In-memory)
-const imageCache = new Map<string, string>();
-const activeRequests = new Map<string, Promise<string>>();
+export const LazyImage: React.FC<LazyImageProps> = props => <ImageForSource key={props.src} {...props} />;
 
-const getCachedUrl = (src: string) => imageCache.get(src);
-
-export const LazyImage: React.FC<LazyImageProps> = ({ 
+const ImageForSource: React.FC<LazyImageProps> = ({
     src, 
     alt = "", 
     className = "",
     fallback,
     placeholderClassName = "bg-slate-200"
 }) => {
-  // 1. Synchronous Cache Check
-  // Initialize state based on whether we already have the image.
-  // This prevents the "flash" of the placeholder if the user navigates back.
-  const cachedUrl = getCachedUrl(src);
-  
-  const [currentSrc, setCurrentSrc] = useState<string | null>(cachedUrl || null);
-  const [isLoaded, setIsLoaded] = useState<boolean>(!!cachedUrl);
-  const [hasError, setHasError] = useState(false);
+  const [state, setState] = useState<LazyImageState>(() => lazyImageLoader.peek(src) ? { status: 'ready', src } : { status: 'loading', src: null });
   const [isVisible, setIsVisible] = useState(false);
-  
   const imgRef = useRef<HTMLImageElement>(null);
-  const observerRef = useRef<IntersectionObserver | null>(null);
-
-  // 2. Handle Src Changes
-  // If src prop changes, we need to reset, BUT only if it's actually different.
+  const isLoaded = state.status === 'ready';
+  const hasError = state.status === 'error';
+  const currentSrc = state.src;
   useEffect(() => {
-      // If we already have the right src loaded, do nothing.
-      if (currentSrc === src && isLoaded) return;
-      
-      const cached = getCachedUrl(src);
-      if (cached) {
-          setCurrentSrc(cached);
-          setIsLoaded(true);
-          setHasError(false);
-      } else {
-          // New image, not cached. Show placeholder.
-          setIsLoaded(false);
-          setHasError(false);
-          setCurrentSrc(null); // Reset current src so we don't show old image
-      }
-  }, [src]);
-
-  // 3. Lazy Load Observer
-  useEffect(() => {
-      if (isLoaded || hasError) return; // Already done
-
-      const observer = new IntersectionObserver((entries) => {
-          if (entries[0].isIntersecting) {
+      if (!src || isLoaded || hasError || isVisible) return;
+      if (typeof IntersectionObserver === 'undefined') { setIsVisible(true); return; }
+      const observer = new IntersectionObserver(entries => {
+          if (entries.some(entry => entry.isIntersecting)) {
               setIsVisible(true);
               observer.disconnect();
           }
       }, { rootMargin: '100px' });
-
-      if (imgRef.current) {
-          observer.observe(imgRef.current);
-      }
-      observerRef.current = observer;
-
+      if (imgRef.current) observer.observe(imgRef.current);
       return () => observer.disconnect();
-  }, [src, isLoaded, hasError]);
-
-  // 4. Fetch Logic
+  }, [src, isLoaded, hasError, isVisible]);
   useEffect(() => {
       if (!isVisible || isLoaded || hasError || !src) return;
-      if (getCachedUrl(src)) return; // Double check
-
-      let isMounted = true;
-
-      const loadImage = async () => {
-          try {
-              // Deduplicate requests
-              let promise = activeRequests.get(src);
-              if (!promise) {
-                  promise = new Promise((resolve, reject) => {
-                      const img = new Image();
-                      img.src = src;
-                      img.onload = () => resolve(src); // Just use src directly for browser cache
-                      img.onerror = reject;
-                  });
-                  activeRequests.set(src, promise);
-              }
-
-              await promise;
-
-              if (isMounted) {
-                  imageCache.set(src, src);
-                  setCurrentSrc(src);
-                  setIsLoaded(true);
-              }
-          } catch (e) {
-              if (isMounted) setHasError(true);
-          } finally {
-              activeRequests.delete(src);
-          }
-      };
-
-      loadImage();
-
-      return () => { isMounted = false; };
+      // subscribe publishes a cache hit to THIS instance; it never silently returns.
+      return lazyImageLoader.subscribe(src, setState);
   }, [isVisible, src, isLoaded, hasError]);
 
   // Render Fallback
@@ -135,6 +65,7 @@ export const LazyImage: React.FC<LazyImageProps> = ({
             src={currentSrc || "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"} 
             alt={alt} 
             className={`w-full h-full object-cover transition-transform duration-700 ${isLoaded ? 'scale-100' : 'scale-105'}`}
+            onError={() => { if (currentSrc) { lazyImageLoader.invalidate(src); setState({status: 'error', src: null}); } }}
             decoding="async"
         />
     </div>

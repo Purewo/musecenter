@@ -1,60 +1,59 @@
+import type { useProfileCollections } from '../../hooks/useProfileCollections';
+import type { CollectionKey } from '../../types';
+import { ProfileCollectionGrid } from '../profile/ProfileCollectionGrid';
 
 import React, { useEffect, useState } from 'react';
-import { 
-    Settings, 
-    Crown, 
-    ChevronRight, 
-    Download, 
-    Clock, 
-    Heart, 
-    LogOut, 
-    Moon, 
-    Volume2, 
-    Wifi, 
-    HardDrive,
-    User,
-    Shield
-} from 'lucide-react';
+import { Settings, Crown, ChevronRight, LogOut } from 'lucide-react';
 import { apiClient } from '../../utils/apiClient';
-
-import { SettingsModal } from '../SettingsModal';
+import { useSettingsNavigation } from '../../contexts/SettingsNavigationContext';
+import { usePlaybackTransportMode } from '../../hooks/usePlaybackTransportMode';
 
 interface MobileProfileProps {
+    profileData: ReturnType<typeof useProfileCollections>;
+    onProfileCollection: (key: CollectionKey) => void;
     onNavigateDownloads: () => void;
     onNavigateHistory: () => void;
     onNavigateFavorites: () => void;
 }
 
 export const MobileProfile: React.FC<MobileProfileProps> = ({
+    profileData, onProfileCollection,
     onNavigateDownloads,
     onNavigateHistory,
     onNavigateFavorites
 }) => {
     const [profile, setProfile] = useState<{ id: string, username: string, nickname: string, vipLevel: number, role?: string } | null>(null);
-    const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+    const { isSettingsOpen, onOpenSettings } = useSettingsNavigation();
+    const { isProxyEnabled, setProxyEnabled } = usePlaybackTransportMode();
 
     useEffect(() => {
+        void profileData.refresh();
+        if (profileData.session.status !== 'ready') return;
+        let active = true;
         apiClient.getMe()
-            .then(data => setProfile({
+            .then(data => active && setProfile({
                 id: data.user?.id || 'user',
                 username: data.user?.username || 'user',
                 nickname: data.user?.nickname || data.user?.username || '音乐爱好者',
                 vipLevel: data.user?.vipLevel || 0,
                 role: data.user?.role
             }))
-            .catch(() => setProfile({ id: 'guest', username: 'guest', nickname: '音乐爱好者', vipLevel: 0, role: 'user' }));
-    }, []);
+            .catch(() => { if (active) setProfile(null); });
+        return () => { active = false; };
+    }, [profileData.session.generation, profileData.session.status]);
 
-    const user = profile || { nickname: '加载中...', vipLevel: 0 };
+    const user = profile || { nickname: profileData.session.status === 'not_authenticated' ? '未登录' : profileData.session.status === 'loading' ? '加载中…' : '个人资料读取失败', vipLevel: 0 };
 
     return (
-        <div className="pb-32 pt-14 px-4 bg-[#f2f4f6] min-h-full">
+        <div className="pb-[calc(8rem+env(safe-area-inset-bottom))] pt-[calc(3.5rem+env(safe-area-inset-top))] px-4 bg-[#f2f4f6] min-h-full">
             
             {/* Header Title */}
             <div className="flex items-center justify-between mb-6 px-2">
                 <h1 className="text-3xl font-black text-slate-800">Me</h1>
-                <button onClick={() => setIsSettingsOpen(true)} className="p-2 bg-white rounded-full text-slate-400 hover:text-slate-800 shadow-sm transition-colors">
-                    <Settings size={20} />
+                <button type="button" aria-label="打开设置" title="设置" aria-haspopup="dialog" aria-expanded={isSettingsOpen}
+                    onClick={onOpenSettings}
+                    className="min-w-11 min-h-11 flex items-center justify-center bg-white rounded-full text-slate-400 hover:text-slate-800 active:bg-slate-50 shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2">
+                    <Settings size={20} aria-hidden="true" />
                 </button>
             </div>
 
@@ -63,7 +62,7 @@ export const MobileProfile: React.FC<MobileProfileProps> = ({
                 <div className="absolute top-0 right-0 w-32 h-32 bg-gradient-to-bl from-blue-100 to-transparent rounded-bl-full opacity-50 pointer-events-none"></div>
                 
                 <div className="flex items-center gap-4 relative z-10">
-                    <div className="w-16 h-16 rounded-full p-1 bg-gradient-to-tr from-blue-500 to-purple-500 shrink-0">
+                    <div className="w-16 h-16 rounded-full p-1 bg-gradient-to-tr from-blue-500 to-blue-500 shrink-0">
                         <img 
                             src={`https://ui-avatars.com/api/?name=${user.nickname}&background=random`} 
                             alt="avatar" 
@@ -78,7 +77,7 @@ export const MobileProfile: React.FC<MobileProfileProps> = ({
                             <span className="flex items-center gap-1 text-[10px] font-black bg-slate-900 text-amber-400 px-2 py-0.5 rounded-full uppercase tracking-wider">
                                 <Crown size={10} fill="currentColor" /> SVIP {user.vipLevel}
                             </span>
-                            <span className="text-xs text-slate-400 font-medium">ID: 8839201</span>
+                            <span className="text-xs text-slate-400 font-medium">ID: {profileData.session.identity?.userId || '—'}</span>
                         </div>
                     </div>
                     <ChevronRight size={20} className="text-slate-300" />
@@ -101,45 +100,22 @@ export const MobileProfile: React.FC<MobileProfileProps> = ({
                 </div>
             </div>
 
-            {/* Feature Grid */}
-            <div className="grid grid-cols-2 gap-4 mb-8">
-                <FeatureCard 
-                    icon={Download} 
-                    label="下载" 
-                    sub="本地缓存" 
-                    color="bg-emerald-100 text-emerald-600" 
-                    onClick={onNavigateDownloads}
-                />
-                <FeatureCard 
-                    icon={Clock} 
-                    label="历史记录" 
-                    sub="最近播放" 
-                    color="bg-blue-100 text-blue-600" 
-                    onClick={onNavigateHistory}
-                />
-                <FeatureCard 
-                    icon={Heart} 
-                    label="收藏" 
-                    sub="我喜欢的音乐" 
-                    color="bg-rose-100 text-rose-600" 
-                    onClick={onNavigateFavorites}
-                />
-                <FeatureCard 
-                    icon={HardDrive} 
-                    label="云盘" 
-                    sub="20GB 免费空间" 
-                    color="bg-indigo-100 text-indigo-600" 
-                    onClick={() => {}}
-                />
-            </div>
+            <ProfileCollectionGrid collections={profileData.collections} onNavigate={onProfileCollection} onRetry={() => { void profileData.refresh(); }} onRetryIdentity={() => { void profileData.retryIdentity(); }} includePurchased={false} />
 
-            {/* Settings List Group */}
-            <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3 px-2">偏好设置</h3>
-            <div className="bg-white rounded-2xl overflow-hidden shadow-sm border border-slate-100 mb-8">
-                <ListItem icon={Volume2} label="音质" value="高解析度" />
-                <ListItem icon={Moon} label="深色模式" value="跟随系统" />
-                <ListItem icon={Wifi} label="使用移动数据播放" toggle />
-                <ListItem icon={Shield} label="隐私" />
+            <h3 className="text-xs font-bold text-slate-400 tracking-wider mb-3 px-2">播放与网络</h3>
+            <div className="bg-white rounded-2xl shadow-sm border border-slate-100 mb-8 p-4">
+                <button type="button" role="switch" aria-checked={isProxyEnabled}
+                    aria-labelledby="mobile-playback-transport-label" aria-describedby="mobile-playback-transport-hint"
+                    onClick={() => setProxyEnabled(!isProxyEnabled)}
+                    className="w-full min-h-11 flex items-center justify-between gap-4 text-left rounded-lg active:bg-slate-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2">
+                    <span className="min-w-0">
+                        <span id="mobile-playback-transport-label" className="block text-sm font-semibold text-slate-800">中转播放模式</span>
+                        <span id="mobile-playback-transport-hint" className="block text-xs text-slate-500 mt-0.5 leading-relaxed">播放不畅时可尝试开启</span>
+                    </span>
+                    <span aria-hidden="true" className={`w-11 h-6 rounded-full shrink-0 p-0.5 transition-colors ${isProxyEnabled ? 'bg-blue-600' : 'bg-slate-200'}`}>
+                        <span className={`block w-5 h-5 rounded-full bg-white shadow-sm transition-transform motion-reduce:transition-none ${isProxyEnabled ? 'translate-x-5' : 'translate-x-0'}`} />
+                    </span>
+                </button>
             </div>
 
             <button 
@@ -152,41 +128,7 @@ export const MobileProfile: React.FC<MobileProfileProps> = ({
                 <p className="text-[10px] text-slate-300 font-bold uppercase tracking-widest">MuseCenter v3.7.0</p>
             </div>
             
-            {isSettingsOpen && <SettingsModal user={profile} onClose={() => setIsSettingsOpen(false)} />}
+
         </div>
     );
 };
-
-const FeatureCard = ({ icon: Icon, label, sub, color, onClick }: any) => (
-    <div 
-        onClick={onClick}
-        className="bg-white p-4 rounded-2xl shadow-sm border border-slate-100 flex flex-col gap-3 active:scale-[0.98] transition-transform cursor-pointer"
-    >
-        <div className={`w-10 h-10 rounded-full flex items-center justify-center ${color}`}>
-            <Icon size={20} />
-        </div>
-        <div>
-            <div className="font-bold text-slate-800">{label}</div>
-            <div className="text-[10px] text-slate-400 font-medium">{sub}</div>
-        </div>
-    </div>
-);
-
-const ListItem = ({ icon: Icon, label, value, toggle }: any) => (
-    <div className="flex items-center justify-between p-4 border-b border-slate-50 last:border-0 active:bg-slate-50 transition-colors cursor-pointer">
-        <div className="flex items-center gap-3">
-            <div className="text-slate-400"><Icon size={18} /></div>
-            <span className="text-sm font-bold text-slate-700">{label}</span>
-        </div>
-        <div className="flex items-center gap-2">
-            {value && <span className="text-xs font-medium text-slate-400">{value}</span>}
-            {toggle ? (
-                <div className="w-10 h-6 bg-slate-200 rounded-full relative">
-                    <div className="absolute left-1 top-1 w-4 h-4 bg-white rounded-full shadow-sm"></div>
-                </div>
-            ) : (
-                <ChevronRight size={16} className="text-slate-300" />
-            )}
-        </div>
-    </div>
-);

@@ -7,7 +7,7 @@ from app.models.media import MediaFile
 # 在旧后端中，这个限制是300。我们在此保留该设置。
 HISTORY_LIMIT = 300
 
-def add_play_history(user_id: str, track_id: int, duration: int = 0):
+def add_play_history(user_id: str, track_id: int, duration: int = 0, commit: bool = True):
     """
     记录用户播放历史。
     如果记录已存在，则更新播放时间；如果不存在，则创建新记录。
@@ -50,7 +50,10 @@ def add_play_history(user_id: str, track_id: int, duration: int = 0):
             if oldest:
                 db.session.delete(oldest)
 
-    db.session.commit()
+    if commit:
+        db.session.commit()
+    else:
+        db.session.flush()
     return history
 
 def toggle_favorite(user_id: str, track_id: int):

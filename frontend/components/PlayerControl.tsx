@@ -1,3 +1,4 @@
+import { usePlayerProgress } from '../hooks/usePlayerSubscriptions';
 
 import React, { useRef, useState, useEffect, useMemo } from 'react';
 import { Song, PlayMode } from '../types';
@@ -390,4 +391,9 @@ export const PlayerControl: React.FC<PlayerControlProps> = ({
       </div>
     </>
   );
+};
+
+export const SubscribedPlayerControl: React.FC<Omit<PlayerControlProps, 'currentTime' | 'duration'>> = props => {
+    const progress = usePlayerProgress();
+    return <PlayerControl {...props} {...progress} />;
 };

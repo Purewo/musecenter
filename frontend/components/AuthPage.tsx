@@ -53,15 +53,15 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onSuccess }) => {
   };
 
   return (
-    <div className="fixed inset-0 flex items-center justify-center bg-gradient-to-br from-pink-100 via-purple-100 to-indigo-100 overflow-hidden">
+    <div className="fixed inset-0 flex items-center justify-center bg-gradient-to-br from-pink-100 via-blue-100 to-blue-100 overflow-hidden">
       {/* Background decorations */}
       <div className="absolute top-10 left-10 w-32 h-32 bg-pink-300 rounded-full mix-blend-multiply filter blur-2xl opacity-70 animate-blob"></div>
-      <div className="absolute top-20 right-20 w-40 h-40 bg-purple-300 rounded-full mix-blend-multiply filter blur-2xl opacity-70 animate-blob animation-delay-2000"></div>
-      <div className="absolute -bottom-10 left-1/2 w-48 h-48 bg-indigo-300 rounded-full mix-blend-multiply filter blur-2xl opacity-70 animate-blob animation-delay-4000"></div>
+      <div className="absolute top-20 right-20 w-40 h-40 bg-blue-300 rounded-full mix-blend-multiply filter blur-2xl opacity-70 animate-blob animation-delay-2000"></div>
+      <div className="absolute -bottom-10 left-1/2 w-48 h-48 bg-blue-300 rounded-full mix-blend-multiply filter blur-2xl opacity-70 animate-blob animation-delay-4000"></div>
 
       <div className="relative w-full max-w-md mx-4 p-8 clay-card animate-slide-up">
         <div className="flex flex-col items-center mb-8">
-          <div className="w-16 h-16 bg-gradient-to-br from-pink-400 to-purple-500 rounded-2xl flex items-center justify-center shadow-lg transform -rotate-6 hover:rotate-0 transition-transform duration-300">
+          <div className="w-16 h-16 bg-gradient-to-br from-pink-400 to-blue-500 rounded-2xl flex items-center justify-center shadow-lg transform -rotate-6 hover:rotate-0 transition-transform duration-300">
             <Music className="w-8 h-8 text-white" />
           </div>
           <h1 className="text-3xl font-bold mt-4 text-gray-800 tracking-tight">
@@ -130,7 +130,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onSuccess }) => {
             type="submit"
             disabled={loading}
             className="group relative w-full flex justify-center py-3 px-4 border border-transparent text-sm font-medium rounded-xl text-white 
-                       bg-gradient-to-r from-pink-400 to-purple-500 hover:from-pink-500 hover:to-purple-600 focus:outline-none focus:ring-2 
+                       bg-gradient-to-r from-pink-400 to-blue-500 hover:from-pink-500 hover:to-blue-600 focus:outline-none focus:ring-2
                        focus:ring-offset-2 focus:ring-pink-400 shadow-md transform transition-all duration-300 hover:-translate-y-0.5
                        disabled:opacity-70 disabled:cursor-not-allowed"
           >
@@ -158,7 +158,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onSuccess }) => {
               setIsLogin(!isLogin);
               setError('');
             }}
-            className="inline-flex items-center text-sm font-medium text-purple-600 hover:text-pink-500 transition-colors"
+            className="inline-flex items-center text-sm font-medium text-blue-600 hover:text-pink-500 transition-colors"
           >
             {isLogin ? '还没有账号？点我注册' : '已有账号？去登录'}
             <ArrowRight className="ml-1 h-3 w-3" />

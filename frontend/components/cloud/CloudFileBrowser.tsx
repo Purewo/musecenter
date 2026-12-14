@@ -1,3 +1,4 @@
+import { songPresentation } from '../../utils/songPresentation';
 
 import React, { useState, useRef, useEffect } from 'react';
 import { 
@@ -60,7 +61,8 @@ interface CloudFileBrowserProps {
 // Constants for Virtual List (Card Style)
 const ITEM_SIZE = 80;   // Height allocated per item in virtual list (includes gap)
 const CARD_HEIGHT = 72; // Actual visual height of the card
-const GRID_TEMPLATE = "60px 4fr 3fr 2fr 100px"; // Matched to RecentlyPlayed
+// Zero-minimum text tracks keep long names from pushing the action column outside the card.
+const GRID_TEMPLATE = "60px minmax(0, 4fr) minmax(0, 3fr) minmax(80px, 2fr) 100px";
 
 const Breadcrumb = ({ path, onNavigate }: { path: string, onNavigate: (p: string) => void }) => {
     const cleanPath = path.startsWith('/') ? path.substring(1) : path;
@@ -118,8 +120,9 @@ const CloudFileRow = ({
         
     const id = item.id;
     const itemName = itemAny.name || (item as Song).title;
-    const title = songMatch?.title || itemName;
-    const artist = songMatch?.artist || (isFolder ? '-' : '未知');
+    const display = songPresentation(songMatch || { album: itemAny.album }, itemName);
+    const title = isFolder ? itemName : display.title;
+    const artist = isFolder ? '' : display.artist;
     const cover = songMatch?.coverUrl || itemAny.coverUrl;
     
     let displayMeta = '-';
@@ -132,7 +135,7 @@ const CloudFileRow = ({
         displayMeta = songMatch?.duration || (songMatch?.fileSize ? '音频' : '-');
     }
 
-    const albumDisplay = songMatch?.album || itemAny.album || '云端文件';
+    const albumDisplay = isFolder ? '' : display.album;
     const isActive = songMatch && currentSongId === songMatch.id;
     const displayIndex = (index + 1).toString().padStart(2, '0');
 
@@ -212,7 +215,7 @@ const CloudFileRow = ({
                         {songMatch?.isVip && (<span className="text-[9px] px-1.5 py-0.5 bg-orange-50 text-orange-600 border border-orange-100 rounded-md font-bold leading-none shrink-0">VIP</span>)}
                         {songMatch?.quality && (<span className="text-[9px] px-1.5 py-0.5 bg-blue-50 text-blue-600 border border-blue-100 rounded-md font-bold leading-none shrink-0">{songMatch.quality}</span>)}
                     </div>
-                    {!isFolder && (<div className={`text-sm truncate ${isActive ? 'text-blue-500' : 'text-slate-500'}`}>{artist}</div>)}
+                    {!isFolder && artist && (<div className={`text-sm truncate ${isActive ? 'text-blue-500' : 'text-slate-500'}`}>{artist}</div>)}
                 </div>
             </div>
 
@@ -321,7 +324,7 @@ export const CloudFileBrowser: React.FC<CloudFileBrowserProps> = ({
     };
 
     return (
-        <div className="flex flex-col h-full bg-slate-50 select-none animate-in fade-in slide-in-from-right-4 duration-300">
+        <div className="flex flex-col h-full min-h-0 min-w-0 bg-slate-50 select-none animate-in fade-in slide-in-from-right-4 duration-300">
             
             {/* Header */}
             <div className="px-8 pt-8 pb-4 shrink-0">
@@ -396,11 +399,11 @@ export const CloudFileBrowser: React.FC<CloudFileBrowserProps> = ({
             </div>
 
             {/* File List - Virtualized */}
-            <div className="flex-1 overflow-y-auto overflow-x-hidden custom-scrollbar pb-32">
-                <div ref={containerRef} className="w-full px-6 md:px-8 relative" style={{ height: totalHeight > 0 ? totalHeight : 'auto' }}>
+            <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden custom-scrollbar pb-32">
+                <div ref={containerRef} className="w-full px-6 md:px-8 relative" style={{ height: files.length > 0 ? totalHeight + 56 + (hasMore && !searchQuery ? 80 : 0) : 320 }}>
                     
                     {/* Header Row */}
-                    <div className="grid gap-4 px-4 py-4 text-xs font-semibold text-slate-400 uppercase tracking-wider sticky top-0 bg-slate-50/95 backdrop-blur-sm z-30 mb-2"
+                    <div className="grid gap-4 px-4 py-4 border border-transparent text-xs font-semibold text-slate-400 uppercase tracking-wider sticky top-0 bg-slate-50/95 backdrop-blur-sm z-30 mb-2"
                          style={{ gridTemplateColumns: GRID_TEMPLATE }}>
                         <div className="text-center">#</div>
                         <div>名称</div>
@@ -433,11 +436,11 @@ export const CloudFileBrowser: React.FC<CloudFileBrowserProps> = ({
                         </div>
                     ) : (
                         <div 
-                            className="absolute top-12 left-0 w-full px-6 md:px-8" 
+                            className="absolute top-14 inset-x-6 md:inset-x-8"
                             style={{ transform: `translateY(${translateY}px)` }}
                         >
                         {virtualItems.map(({ item, index }) => (
-                            <div key={`${item.id}-${index}`} className="absolute w-full" style={{ top: (index - virtualItems[0].index) * ITEM_SIZE, height: CARD_HEIGHT }}>
+                            <div key={`${item.id}-${index}`} className="absolute inset-x-0" style={{ top: (index - virtualItems[0].index) * ITEM_SIZE, height: CARD_HEIGHT }}>
                                 <CloudFileRow 
                                     item={item} 
                                     index={index}
@@ -458,7 +461,7 @@ export const CloudFileBrowser: React.FC<CloudFileBrowserProps> = ({
                     )}
                     
                     {activeSource === 'backend' && hasMore && !searchQuery && (
-                        <div className="absolute bottom-0 w-full h-20 flex items-center justify-center text-slate-400" style={{ top: totalHeight + 60 }}>
+                        <div className="absolute inset-x-6 md:inset-x-8 h-20 flex items-center justify-center text-slate-400" style={{ top: totalHeight + 56 }}>
                             {isLoadingMore ? (
                                 <div className="flex items-center gap-2 px-4 py-2 bg-white rounded-full text-xs font-medium text-slate-500 border border-slate-100 shadow-sm">
                                     <Loader2 className="animate-spin" size={16} /> 正在加载更多文件...

@@ -23,6 +23,9 @@ class Playlist(db.Model):
     name = db.Column(db.String(100), nullable=False, comment='播放列表名称')
     description = db.Column(db.String(255), comment='描述')
     cover_url = db.Column(db.String(255), comment='封面图片URL')
+    cover_source = db.Column(db.String(16), nullable=False, default='auto', server_default='auto')
+    # Snapshot of the selected song's effective cover; no cascading dependency.
+    cover_song_id = db.Column(db.Integer, nullable=True)
     user_id = db.Column(db.String(50), db.ForeignKey('user.id'), nullable=False, comment='创建者ID')
 
     # [New Feature] 歌单自定义排序字段
@@ -48,6 +51,8 @@ class Playlist(db.Model):
             'name': self.name,
             'description': self.description,
             'coverUrl': self.cover_url,
+            'coverSource': self.cover_source or 'auto',
+            'coverSongId': str(self.cover_song_id) if self.cover_song_id is not None else None,
             'creator': self.creator.nickname if self.creator else None,
             'trackCount': len(self.tracks),
             'order': self.sort_order,  # [New] Return custom order

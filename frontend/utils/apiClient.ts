@@ -1,9 +1,18 @@
+import { parseUploadResponse, UploadOutcomeError } from './uploadOutcome';
+import { getPlaybackTransportMode, type PlaybackTransportMode } from './playbackTransportPreference';
+import { lyricsState, type LyricsData } from './lyricsState';
+import { parseSearchSuggestions } from './searchSuggestions';
 
-import { 
-    ApiSong, 
-    ApiAlbumInfo, 
-    ApiPlaylistInfo, 
-    ApiResponse, 
+import {
+    ApiSong,
+    ApiAlbumInfo,
+    ApiPlaylistInfo,
+    CreatedSongShare,
+    ApiPlaylistDetail,
+    AccountCollectionSummary,
+    PlaylistEdit,
+    PlaylistCoverConfig,
+    ApiResponse,
     PaginationData,
     Song,
     Album,
@@ -12,15 +21,25 @@ import {
     StorageSourceCreateRequest,
     StorageBrowseRequest,
     StorageBrowseItem,
-    StoragePreviewSignResponse
+    StoragePreviewSignResponse,
+    SongMetadataEditorData, SongMetadataSave
 } from '../types';
-import { formatDuration, formatSize } from './formatters';
+import { formatDuration, formatSize, songAudioFormat } from './formatters';
+import { ApiError } from './apiErrors';
+import { playlistEditBody } from './playlistCover';
+import { notifyCollectionsChanged, notifySessionChanged } from './profileEvents';
+import { songMetadataUpdates } from './songMetadataUpdates';
+import { metadataSongId, metadataEditorBody } from './metadataEditor';
 
-let BACKEND_BASE_URL = 'http://127.0.0.1:5003/api';
+// Use the same-origin API in production; Nginx forwards /api/ to Gunicorn.
+let BACKEND_BASE_URL = '/api';
 
 export const getBackendBaseUrl = () => BACKEND_BASE_URL;
 export const setBackendBaseUrl = (url: string) => {
     BACKEND_BASE_URL = url.replace(/\/$/, '');
+    lyricsCache.clear(); lyricsState.reset();
+    songMetadataUpdates.reset();
+    notifySessionChanged();
 };
 
 // Helper: Transform Backend Song to Frontend Song
@@ -33,129 +52,184 @@ export const mapApiSongToSong = (apiSong: ApiSong): Song => {
         songUrl = `${getBackendBaseUrl()}/player/stream?id=${apiSong.id}`;
     }
 
-    return {
+    return songMetadataUpdates.reconcile({
         id: apiSong.id,
         song_id: apiSong.id,
         title: apiSong.title,
         artist: apiSong.artist,
         album: apiSong.album,
         coverUrl: resolveFileUrl(apiSong.coverUrl),
+        coverSource: apiSong.coverSource, coverState: apiSong.coverState, coverVersion: apiSong.coverVersion,
+        genre: apiSong.genre, year: apiSong.year, trackNumber: apiSong.trackNumber,
         duration: formatDuration(apiSong.duration),
         durationSec: apiSong.duration,
         url: songUrl,
+        codec: apiSong.codec,
+        audioFormat: songAudioFormat(apiSong),
+        audioFormatSource: apiSong.audioFormatSource ?? (songAudioFormat(apiSong) ? 'codec' : 'unknown'),
         quality: apiSong.codec === 'flac' ? 'SQ' : 'HQ',
         fileSize: apiSong.size ? formatSize(apiSong.size) : undefined,
         sizeBytes: apiSong.size,
         source: 'backend',
         sourceId: apiSong.sourceId,
         sourceType: apiSong.sourceType,
+        isAvailable: apiSong.isAvailable,
         isFavorite: false, // Default, usually merged later
         isVip: false // Not in basic spec, default false
-    };
+    });
 };
 
-export const resolveFileUrl = (url?: string): string => {
+export const resolveFileUrl = (url?: string | null): string => {
     if (!url) return '';
     if (url.startsWith('http')) return url;
-    // Append to base if relative
-    const baseUrl = getBackendBaseUrl().replace('/api', ''); // Remove /api if cover is static asset
-    // However, if coverUrl from API is absolute or relative to domain root, handle carefuly.
-    // Assuming API returns full URL or path relative to domain.
+    // Preserve relative URLs for same-origin deployments.
     if (url.startsWith('/')) {
-        const urlObj = new URL(BACKEND_BASE_URL);
-        return `${urlObj.origin}${url}`;
+        const backendBase = getBackendBaseUrl();
+        if (url.startsWith('/api/')) return `${backendBase}${url.slice(4)}`;
+        if (/^https?:\/\//i.test(backendBase)) {
+            return `${new URL(backendBase).origin}${url}`;
+        }
+        return url;
     }
     return url;
 };
 
 export const TOKEN_KEY = 'sonicmusic.token';
+export const setAuthToken = (token: string | null) => {
+    if (token) localStorage.setItem(TOKEN_KEY, token);
+    else localStorage.removeItem(TOKEN_KEY);
+    lyricsCache.clear(); lyricsState.reset();
+    songMetadataUpdates.reset();
+    notifySessionChanged();
+};
 
-async function apiFetch<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
-    const url = `${BACKEND_BASE_URL}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
-    
+async function apiFetch<T>(endpoint: string, options: RequestInit = {}, baseUrl = BACKEND_BASE_URL, requireEnvelope = false): Promise<T> {
+    const requestBackend = BACKEND_BASE_URL;
+    const url = `${baseUrl}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
+
     // Add default headers
-    const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        ...(options.headers as Record<string, string> || {}),
-    };
+    const headers = new Headers(options.headers);
+    if (options.body instanceof FormData) {
+        headers.delete('Content-Type'); // Browser supplies the multipart boundary.
+    } else if (!headers.has('Content-Type')) {
+        headers.set('Content-Type', 'application/json');
+    }
 
     const token = localStorage.getItem(TOKEN_KEY);
     if (token) {
-        headers['Authorization'] = `Bearer ${token}`;
+        headers.set('Authorization', `Bearer ${token}`);
     }
 
-    const response = await fetch(url, { ...options, headers });
-    
+    let response: Response;
+    try { response = await fetch(url, { ...options, headers }); }
+    catch (error) {
+        if ((error as Error)?.name === 'AbortError') throw error;
+        throw new ApiError('Request could not connect', 0, undefined, 'transport');
+    }
+
     let result: any;
     try {
         result = await response.json();
     } catch {
         if (!response.ok) {
-            throw new Error(`API Error: ${response.status} ${response.statusText}`);
+            throw new ApiError(`API Error: ${response.status} ${response.statusText}`, response.status);
         }
-        return {} as T;
+        throw new ApiError('API response is not JSON; check the /api proxy configuration', response.status, undefined, 'contract');
     }
-    
+
+    // An old request may not expire a new account or emit its mutation events.
+    if (token !== localStorage.getItem(TOKEN_KEY) || requestBackend !== BACKEND_BASE_URL) {
+        throw new ApiError('Account or backend changed; stale response ignored', 0, undefined, 'stale');
+    }
+    if (requireEnvelope && (!result || typeof result !== 'object' || typeof result.code !== 'number' || !('data' in result))) {
+        throw new ApiError('Invalid API response envelope', response.status, undefined, 'contract');
+    }
+
     // Auto-unwrap standard response wrapper
     if (result && typeof result === 'object' && 'code' in result) {
         if (result.code === 41001) {
             localStorage.removeItem(TOKEN_KEY);
+            lyricsCache.clear(); lyricsState.reset();
+            songMetadataUpdates.reset();
             window.dispatchEvent(new CustomEvent('auth:expired'));
-            throw new Error("登录已过期，请重新登录");
+            throw new ApiError("登录已过期，请重新登录", response.status, result.code);
         }
         if (result.code === 41003) {
             window.dispatchEvent(new CustomEvent('auth:forbidden'));
-            throw new Error("你没有权限执行此操作");
+            throw new ApiError("你没有权限执行此操作", response.status, result.code);
         }
         if (result.code === 42900) {
-            throw new Error("请求过于频繁，请稍后再试");
+            throw new ApiError("请求过于频繁，请稍后再试", response.status, result.code);
         }
         // Specific error mapping can be added here or handled by callers
         if (result.code !== 20000) {
             // Keep the API code for specific handling if needed
-            const error = new Error(result.message || `API Error Code: ${result.code}`);
-            (error as any).code = result.code;
-            throw error;
+            throw new ApiError(result.message || `API Error Code: ${result.code}`, response.status, result.code);
+        }
+        if (!response.ok) throw new ApiError(`API Error: ${response.status}`, response.status, result.code);
+        if (options.method && options.method !== 'GET') {
+            if (endpoint === '/player/interactions/favorite' || endpoint === '/user/favorites/add') notifyCollectionsChanged(['favorites']);
+            if (endpoint === '/player/interactions/play') notifyCollectionsChanged(['history']);
+            if (endpoint.startsWith('/playlists/')) notifyCollectionsChanged(['playlists']);
         }
         return ('data' in result) ? (result.data as T) : ({} as T);
     }
-    
+
     if (!response.ok) {
-        throw new Error(`API Error: ${response.status} ${response.statusText}`);
+        throw new ApiError(`API Error: ${response.status} ${response.statusText}`, response.status);
     }
-    
+
     return result as T;
 }
 
 // Lyrics Cache
 const lyricsCache = new Map<string, Promise<any>>();
+if (typeof window !== 'undefined') window.addEventListener('storage', event => {
+    if (event.key === TOKEN_KEY || event.key === null) { lyricsCache.clear(); lyricsState.reset(); }
+});
+
 
 export const apiClient = {
+    // Authenticated account history; never use browser history or demo fallbacks.
+    getSearchHistory: (signal?: AbortSignal) =>
+        apiFetch<import('./searchHistory').SearchHistoryData>('/user/search-history', { signal, cache: 'no-store' }, undefined, true),
+    submitSearchHistory: (keyword: string, signal?: AbortSignal) =>
+        apiFetch<import('./searchHistory').SearchHistoryData>('/user/search-history', { method: 'POST', body: JSON.stringify({ keyword }), signal, cache: 'no-store' }, undefined, true),
+    clearSearchHistory: (signal?: AbortSignal) =>
+        apiFetch<import('./searchHistory').SearchHistoryData>('/user/search-history', { method: 'DELETE', signal, cache: 'no-store' }, undefined, true),
+    getPlaybackTransport: (songId:string, signal?:AbortSignal, mode:PlaybackTransportMode = getPlaybackTransportMode()) => apiFetch<import('./playbackBuffer').PlaybackTransport>(`/player/transport?id=${encodeURIComponent(songId)}&mode=${mode}`,{signal,cache:'no-store'}),
+    // Share creation requires the existing login JWT. Anonymous reads use shareClient.
+    createSongShare: (songId: string, signal?: AbortSignal, apiBase?: string) =>
+        apiFetch<CreatedSongShare>('/shares', {
+            method: 'POST', body: JSON.stringify({ songId }), signal, cache: 'no-store', referrerPolicy: 'no-referrer',
+        }, apiBase, true),
     // --- Auth ---
-    login: (username: string, password: string) => 
-        apiFetch<{ token: string; user: any }>('/auth/login', { 
-            method: 'POST', body: JSON.stringify({ username, password }) 
+    login: (username: string, password: string) =>
+        apiFetch<{ token: string; user: any }>('/auth/login', {
+            method: 'POST', body: JSON.stringify({ username, password })
         }),
-    register: (username: string, password: string, nickname?: string) => 
-        apiFetch<{ token: string; user: any }>('/auth/register', { 
-            method: 'POST', body: JSON.stringify({ username, password, nickname }) 
+    register: (username: string, password: string, nickname?: string) =>
+        apiFetch<{ token: string; user: any }>('/auth/register', {
+            method: 'POST', body: JSON.stringify({ username, password, nickname })
         }),
-    logout: () => apiFetch<void>('/auth/logout', { method: 'POST' }).catch(() => {}).then(() => {
-        localStorage.removeItem(TOKEN_KEY);
+    logout: () => {
+        const request = apiFetch<void>('/auth/logout', { method: 'POST' }).catch(() => {});
+        setAuthToken(null);
         window.dispatchEvent(new CustomEvent('auth:expired'));
-    }),
-    getMe: () => apiFetch<{ user: any }>('/auth/me'),
+        return request;
+    },
+    getMe: (signal?: AbortSignal) => apiFetch<{ user: { id: string; username?: string; nickname?: string; vipLevel?: number; role?: string } }>('/auth/me', { signal, cache: 'no-store' }),
 
     // --- Library ---
     scanLibrary: () => apiFetch<void>('/library/actions/scan', { method: 'POST' }),
-    
-    scanSource: (sourceId: string) => apiFetch<void>('/library/actions/scan', { 
-        method: 'POST', 
-        body: JSON.stringify({ targetSourceId: sourceId, fullRescan: true }) 
+
+    scanSource: (sourceId: string) => apiFetch<void>('/library/actions/scan', {
+        method: 'POST',
+        body: JSON.stringify({ targetSourceId: sourceId, fullRescan: true })
     }),
-    
+
     getScanStatus: () => apiFetch<{ isScanning: boolean; processedCount: number; currentFile: string; currentSourceId?: string }>('/library/status'),
-    
+
     getLibrarySongs: (page = 1, pageSize = 50, sourceId?: string) => {
         let url = `/library/songs?page=${page}&pageSize=${pageSize}`;
         if (sourceId) {
@@ -163,9 +237,9 @@ export const apiClient = {
         }
         return apiFetch<{ list: ApiSong[]; pagination: PaginationData }>(url);
     },
-    
+
     getLibrarySongDetail: (id: string) => apiFetch<ApiSong>(`/library/songs/${id}`),
-    
+
     // --- Storage Sources (v3.4.1 + v3.5.0) ---
     getStorageSources: () => apiFetch<StorageSource[]>('/storage/sources'),
 
@@ -173,7 +247,7 @@ export const apiClient = {
     changePassword: (oldPw: string, newPw: string) =>
         apiFetch<any>('/auth/change-password', {
             method: 'POST',
-            body: JSON.stringify({ old_password: oldPw, new_password: newPw })
+            body: JSON.stringify({ oldPassword: oldPw, newPassword: newPw })
         }),
     adminGetUsers: () => apiFetch<any[]>('/admin/users'),
     adminChangeUserRole: (username: string, role: 'admin'|'user') =>
@@ -186,21 +260,27 @@ export const apiClient = {
             method: 'PUT',
             body: JSON.stringify({ is_active })
         }),
-    
-    addStorageSource: (data: StorageSourceCreateRequest) => 
+
+    addStorageSource: (data: StorageSourceCreateRequest) =>
         apiFetch<StorageSource>('/storage/sources', { method: 'POST', body: JSON.stringify(data) }),
-    
-    deleteStorageSource: (id: string, cleanupData = true) => 
+
+    deleteStorageSource: (id: string, cleanupData = true) =>
         apiFetch<void>(`/storage/sources/${id}?cleanupData=${cleanupData}`, { method: 'DELETE' }),
-    
-    testStorageConnection: (data: StorageSourceCreateRequest) => 
+
+    testStorageConnection: (data: StorageSourceCreateRequest) =>
         apiFetch<{ success: boolean; message: string }>('/storage/sources/test', { method: 'POST', body: JSON.stringify(data) }),
 
     // Browse Remote Directory (v3.5.0 + v3.5.7 metadata)
-    browseStorage: (data: StorageBrowseRequest) => 
+    browseStorage: (data: StorageBrowseRequest) =>
         apiFetch<StorageBrowseItem[]>('/storage/browse', { method: 'POST', body: JSON.stringify(data) }),
 
     // --- Media Editing (v3.6.9 + v3.7.0) ---
+    getSongMetadataEditor: (id: string, signal?: AbortSignal) =>
+        apiFetch<SongMetadataEditorData>(`/library/songs/${metadataSongId(id)}/metadata-editor`, { signal, cache: 'no-store' }),
+    saveSongMetadataEditor: (id: string, save: SongMetadataSave, signal?: AbortSignal) =>
+        apiFetch<SongMetadataEditorData>(`/library/songs/${metadataSongId(id)}/metadata-editor`, {
+            method: 'PUT', body: metadataEditorBody(save), signal, cache: 'no-store',
+        }),
     updateSongMetadata: (id: string, patch: any) =>
         apiFetch<any>(`/library/songs/${id}/metadata`, {
             method: 'PATCH',
@@ -235,50 +315,33 @@ export const apiClient = {
         return result.data;
     },
     uploadSongLyrics: async (id: string, fileOrContent: File | string) => {
-        const headers: Record<string, string> = {};
-        const token = localStorage.getItem(TOKEN_KEY);
-        if (token) headers['Authorization'] = `Bearer ${token}`;
-
-        let body: any;
-        if (typeof fileOrContent === 'string') {
-            headers['Content-Type'] = 'application/json';
-            body = JSON.stringify({ lrcContent: fileOrContent });
-        } else {
-            body = new FormData();
-            body.append('lyrics', fileOrContent);
+        const session = lyricsState.session();
+        const body = typeof fileOrContent === 'string' ? JSON.stringify({ lrcContent: fileOrContent }) : new FormData();
+        if (body instanceof FormData) body.append('lyrics', fileOrContent as File);
+        const data = await apiFetch<{ lyricsSource: string; lyricsId: string }>(
+            `/library/songs/${encodeURIComponent(id)}/lyrics`, { method: 'POST', body }, undefined, true);
+        if (session === lyricsState.session()) {
+            lyricsCache.delete(id);
+            lyricsState.invalidate(id);
         }
-
-        const response = await fetch(`${BACKEND_BASE_URL}/library/songs/${id}/lyrics`, {
-            method: 'POST',
-            body,
-            headers
-        });
-        const result = await response.json();
-        if (result.code === 41001) {
-            window.dispatchEvent(new CustomEvent('auth:expired'));
-            throw new Error("请先登录");
-        }
-        if (result.code === 41003) {
-            window.dispatchEvent(new CustomEvent('auth:forbidden'));
-            throw new Error("你没有权限执行此操作");
-        }
-        if (result.code !== 20000) {
-            throw new Error(result.message || "上传失败");
-        }
-        return result.data;
+        return data;
     },
-    deleteSongLyrics: (id: string) =>
-        apiFetch<any>(`/library/songs/${id}/lyrics`, { method: 'DELETE' }),
+    deleteSongLyrics: async (id: string) => {
+        const session = lyricsState.session();
+        const data = await apiFetch<any>(`/library/songs/${encodeURIComponent(id)}/lyrics`, { method: 'DELETE' });
+        if (session === lyricsState.session()) { lyricsCache.delete(id); lyricsState.invalidate(id); }
+        return data;
+    },
     getUploadHistory: (page = 1, pageSize = 20, kind?: 'song' | 'lyrics', status?: 'success' | 'failed') => {
         let url = `/library/uploads?page=${page}&pageSize=${pageSize}`;
         if (kind) url += `&kind=${kind}`;
         if (status) url += `&status=${status}`;
         return apiFetch<any>(url);
     },
-    getUploadConfig: () => 
+    getUploadConfig: () =>
         apiFetch<{ softLimitMB: number, allowedExtensions: string[], hardLimit: number | null }>('/library/upload-config'),
 
-    uploadSongAudio: (fileOrFiles: File | File[], sourceId: string, path: string = '/', onProgress?: (progressEvent: ProgressEvent) => void): Promise<any> => {
+    uploadSongAudio: (fileOrFiles: File | File[], sourceId: string, path: string = '/', onProgress?: (progressEvent: ProgressEvent) => void, signal?: AbortSignal): Promise<any> => {
         return new Promise((resolve, reject) => {
             const formData = new FormData();
             if (Array.isArray(fileOrFiles)) {
@@ -288,12 +351,19 @@ export const apiClient = {
             }
             formData.append('sourceId', sourceId);
             formData.append('path', path);
-            
+
             const headers: Record<string, string> = {};
             const token = localStorage.getItem(TOKEN_KEY);
             if (token) headers['Authorization'] = `Bearer ${token}`;
 
             const xhr = new XMLHttpRequest();
+            const abort = () => { xhr.abort(); reject(new DOMException('Upload cancelled', 'AbortError')); };
+            if (signal?.aborted) { abort(); return; }
+            signal?.addEventListener('abort', abort, { once: true });
+            xhr.onloadend = () => signal?.removeEventListener('abort', abort);
+            xhr.onabort = () => reject(new DOMException('Upload cancelled', 'AbortError'));
+            xhr.ontimeout = () => reject(new UploadOutcomeError('上传超时或连接中断，结果未确认，请先核对历史记录', 'unconfirmed'));
+
             xhr.open('POST', `${BACKEND_BASE_URL}/library/songs/upload`, true);
 
             for (const [key, value] of Object.entries(headers)) {
@@ -305,33 +375,22 @@ export const apiClient = {
             }
 
             xhr.onload = () => {
-                let result: any;
+                if (signal?.aborted) return;
                 try {
-                    result = JSON.parse(xhr.responseText);
-                } catch {
-                    reject(new Error(`API Error: ${xhr.status} ${xhr.statusText}`));
-                    return;
+                    const data = parseUploadResponse(xhr.status, xhr.responseText);
+                    resolve(data);
+                } catch (error) {
+                    // Keep existing authentication notifications, without relaxing success codes.
+                    let code: number | undefined;
+                    try { code = JSON.parse(xhr.responseText)?.code; } catch {}
+                    if (code === 41001) window.dispatchEvent(new CustomEvent('auth:expired'));
+                    if (code === 41003) window.dispatchEvent(new CustomEvent('auth:forbidden'));
+                    reject(error);
                 }
-
-                if (result.code === 41001) {
-                    window.dispatchEvent(new CustomEvent('auth:expired'));
-                    reject(new Error("请先登录"));
-                    return;
-                }
-                if (result.code === 41003) {
-                    window.dispatchEvent(new CustomEvent('auth:forbidden'));
-                    reject(new Error("你没有权限执行此操作"));
-                    return;
-                }
-                if (result.code !== 20000) {
-                    reject(new Error(result.message || "上传失败"));
-                    return;
-                }
-                resolve(result.data);
             };
 
             xhr.onerror = () => {
-                reject(new Error('Network error'));
+                reject(new UploadOutcomeError('上传超时或连接中断，结果未确认，请先核对历史记录', 'unconfirmed'));
             };
 
             xhr.send(formData);
@@ -339,99 +398,115 @@ export const apiClient = {
     },
 
     // --- Preview (v3.5.7) ---
-    signPreview: (data: { type: string; config: any; targetPath: string }) => 
+    signPreview: (data: { type: string; config: any; targetPath: string }) =>
         apiFetch<StoragePreviewSignResponse>('/storage/preview/sign', { method: 'POST', body: JSON.stringify(data) }),
 
     // --- Player Interactions ---
-    recordPlayback: (id: string, durationPlayed: number) => 
-        apiFetch<void>('/player/interactions/play', { 
-            method: 'POST', 
+    recordPlayback: (id: string, durationPlayed: number) =>
+        apiFetch<void>('/player/interactions/play', {
+            method: 'POST',
             body: JSON.stringify({ id, durationPlayed })
         }),
-    
-    toggleFavorite: (id: string) => 
-        apiFetch<{ isFavorite: boolean; updatedAt: string }>('/player/interactions/favorite', { 
+
+    toggleFavorite: (id: string) =>
+        apiFetch<{ isFavorite: boolean; updatedAt: string }>('/player/interactions/favorite', {
             method: 'POST',
-            body: JSON.stringify({ id }) 
+            body: JSON.stringify({ id })
         }),
 
     // --- User History & Favorites ---
-    getPlayHistory: (page = 1, pageSize = 50) => 
-        apiFetch<{ list: ApiSong[]; pagination: PaginationData }>(`/user/history?page=${page}&pageSize=${pageSize}`),
-    
-    getFavorites: (page = 1, pageSize = 50) => 
-        apiFetch<{ list: ApiSong[]; pagination: PaginationData }>(`/user/favorites?page=${page}&pageSize=${pageSize}`),
-    
+    getPlayHistory: (page = 1, pageSize = 50, signal?: AbortSignal) =>
+        apiFetch<{ list: ApiSong[]; pagination: PaginationData }>(`/user/history?page=${page}&pageSize=${pageSize}`, { signal, cache: 'no-store' }),
+
+    getFavorites: (page = 1, pageSize = 50, signal?: AbortSignal) =>
+        apiFetch<{ list: ApiSong[]; pagination: PaginationData }>(`/user/favorites?page=${page}&pageSize=${pageSize}`, { signal, cache: 'no-store' }),
+
+    addFavorite: (id: string) => apiFetch<{ isFavorite: boolean }>('/user/favorites/add', { method: 'POST', body: JSON.stringify({ id }) }),
+
+    getCollectionSummary: (signal?: AbortSignal) =>
+        apiFetch<AccountCollectionSummary>('/user/collection-summary', { signal, cache: 'no-store' }),
+
     // --- Playlists ---
-    getPlaylists: () => apiFetch<ApiPlaylistInfo[]>('/playlists/'), // Returns array directly in data
-    
-    createPlaylist: (name: string, description?: string) => 
+    getPlaylists: (signal?: AbortSignal) => apiFetch<ApiPlaylistInfo[]>('/playlists/', { signal, cache: 'no-store' }), // Complete array
+
+    createPlaylist: (name: string, description?: string) =>
         apiFetch<{ id: string; name: string }>('/playlists/', {
             method: 'POST',
-            body: JSON.stringify({ name, description }) 
-        }),
-    
-    updatePlaylist: (id: string, name: string, description?: string) => 
-        apiFetch<void>(`/playlists/${id}`, {
-            method: 'PUT', 
             body: JSON.stringify({ name, description })
         }),
-    
+
+    updatePlaylist: (id: string, name: string, description?: string) =>
+        apiFetch<ApiPlaylistInfo>(`/playlists/${encodeURIComponent(id)}`, {
+            method: 'PUT',
+            body: playlistEditBody({ name, description })
+        }),
+
+    savePlaylist: (id: string, edit: PlaylistEdit) =>
+        apiFetch<ApiPlaylistInfo>(`/playlists/${encodeURIComponent(id)}`, {
+            method: 'PUT', body: playlistEditBody(edit),
+        }),
+
+    getPlaylistCoverConfig: (signal?: AbortSignal) =>
+        apiFetch<PlaylistCoverConfig>('/playlists/cover-config', { signal }),
+
     deletePlaylist: (id: string) => apiFetch<void>(`/playlists/${id}`, { method: 'DELETE' }),
-    
-    getPlaylistDetail: (id: string) => 
-        apiFetch<{ info: ApiPlaylistInfo; tracks: ApiSong[] }>(`/playlists/${id}`),
-    
-    addTracksToPlaylist: (playlistId: string, trackIds: string[]) => 
-        apiFetch<void>(`/playlists/${playlistId}/tracks`, { 
+
+    getPlaylistDetail: (id: string, signal?: AbortSignal) =>
+        apiFetch<ApiPlaylistDetail>(`/playlists/${encodeURIComponent(id)}`, { signal }),
+
+    addTracksToPlaylist: (playlistId: string, trackIds: string[]) =>
+        apiFetch<void>(`/playlists/${playlistId}/tracks`, {
             method: 'POST',
             body: JSON.stringify({ ids: trackIds })
         }),
-    
-    removeTracksFromPlaylist: (playlistId: string, trackIds: string[]) => 
+
+    removeTracksFromPlaylist: (playlistId: string, trackIds: string[]) =>
         apiFetch<void>(`/playlists/${playlistId}/tracks/remove`, { // Updated path
             method: 'POST', // Spec uses POST for remove with body
             body: JSON.stringify({ ids: trackIds })
         }),
 
-    reorderPlaylists: (ids: string[]) => 
+    reorderPlaylists: (ids: string[]) =>
         apiFetch<void>('/playlists/actions/reorder', {
             method: 'POST',
             body: JSON.stringify({ ids })
         }),
 
     // --- Search ---
-    search: (query: string) => 
-        apiFetch<{ songs: ApiSong[]; artists: any[]; albums: any[]; playlists: any[] }>(`/search?q=${encodeURIComponent(query)}`),
-    
+    search: (query: string, page = 1, pageSize?: number, signal?: AbortSignal, artist?: string) =>
+        apiFetch<import('../types').SearchPage>(`/search/?q=${encodeURIComponent(query)}&page=${page}${pageSize === undefined ? '' : `&pageSize=${pageSize}`}${artist === undefined ? '' : `&artist=${encodeURIComponent(artist)}`}`, { signal, cache: 'no-store' }),
+
+    recordPlayEvent: (songId: string, eventId: string, listenedSeconds: number, signal?: AbortSignal) =>
+        apiFetch<import('../types').PlayEventResult>('/user/play-events', { method: 'POST', body: JSON.stringify({ songId, eventId, listenedSeconds }), signal, cache: 'no-store' }),
+
     getHotSearch: () => apiFetch<{ rank: number; keyword: string; trend: string }[]>('/search/hot'),
-    
-    getSearchSuggestions: (keyword: string) => apiFetch<{ keywords: string[] }>(`/search/suggest?q=${encodeURIComponent(keyword)}`),
+
+    getSearchSuggestions: (keyword: string, signal?: AbortSignal) => apiFetch<unknown>(`/search/suggest?q=${encodeURIComponent(keyword)}`, { signal, cache: 'no-store' }, undefined, true).then(parseSearchSuggestions),
 
     // --- Home ---
-    getNewArrivals: (limit = 12) => 
+    getNewArrivals: (limit = 12) =>
         apiFetch<{ list: ApiSong[]; pagination: PaginationData }>(`/home/new?limit=${limit}`),
-    
+
     getHomeStats: () => apiFetch<{ libraryCount: number; storageHealth: number; formats: any }>('/home/stats'),
-    
+
     getHomeHero: () => apiFetch<{ trackId: string; artistName: string; albumTitle: string; images: { coverArt: string } }>('/home/hero'),
 
     // --- Albums ---
     getAlbums: (page = 1, pageSize = 50) =>
-        apiFetch<{ list: ApiAlbumInfo[]; pagination: PaginationData }>(`/albums/?page=${page}&pageSize=${pageSize}`),
+        apiFetch<{ list: ApiAlbumInfo[]; pagination: PaginationData }>(`/albums/?page=${page}&pageSize=${pageSize}`, { cache: 'no-store' }),
 
-    getFeaturedAlbums: (page = 1, pageSize = 10) => 
-        apiFetch<{ list: ApiAlbumInfo[]; pagination: PaginationData }>(`/albums/featured?page=${page}&pageSize=${pageSize}`),
-    
-    getAlbumDetail: (id: string) => 
-        apiFetch<{ info: ApiAlbumInfo; tracks: ApiSong[] }>(`/albums/${encodeURIComponent(id)}`),
+    getFeaturedAlbums: (page = 1, pageSize = 10) =>
+        apiFetch<{ list: ApiAlbumInfo[]; pagination: PaginationData }>(`/albums/featured?page=${page}&pageSize=${pageSize}`, { cache: 'no-store' }),
+
+    getAlbumDetail: (id: string, collectionId?: string) =>
+        apiFetch<{ info: ApiAlbumInfo; tracks: ApiSong[] }>(`/albums/${collectionId ? 'by-id/' : ''}${encodeURIComponent(collectionId || id)}`, { cache: 'no-store' }),
 
     // --- Lyrics ---
     getLyrics: (trackId: string) => {
         if (lyricsCache.has(trackId)) return lyricsCache.get(trackId)!;
-        const promise = apiFetch<{ status: string; lrcContent: string; source: string }>(`/lyrics/fetch?trackId=${trackId}`)
+        const promise = apiFetch<LyricsData>(`/lyrics/fetch?trackId=${encodeURIComponent(trackId)}`, { cache: 'no-store' })
             .catch(err => {
-                lyricsCache.delete(trackId);
+                if (lyricsCache.get(trackId) === promise) lyricsCache.delete(trackId);
                 throw err;
             });
         lyricsCache.set(trackId, promise);

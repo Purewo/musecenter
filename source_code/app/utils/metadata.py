@@ -5,6 +5,55 @@ from mutagen import File
 from mutagen.flac import FLAC
 from mutagen.mp3 import MP3
 from mutagen.mp4 import MP4, AtomDataType
+from mutagen.wave import WAVE
+
+
+# codec is a legacy format field: in particular, m4a describes a container,
+# not a claim that the audio stream is AAC (it may contain ALAC).
+_FORMAT_LABELS = {
+    'flac': 'FLAC', 'mp3': 'MP3', 'm4a': 'M4A', 'wav': 'WAV',
+    'aac': 'AAC', 'alac': 'ALAC', 'ogg': 'OGG', 'opus': 'OPUS',
+    'aiff': 'AIFF', 'wma': 'WMA',
+}
+_FORMAT_ALIASES = {'wave': 'wav', 'mp4': 'm4a', 'aif': 'aiff'}
+# Only extensions accepted by the current scan/upload entry points can be
+# used as historical filename declarations. Never derive from a stream URL.
+_FILENAME_FORMATS = {'flac', 'mp3', 'm4a', 'wav'}
+
+
+def filename_title_fallback(filename):
+    """Remove one supported trailing audio suffix only from a fallback title."""
+    stem, separator, suffix = filename.rpartition('.')
+    if separator and stem and suffix.lower() in _FILENAME_FORMATS:
+        return stem
+    return filename
+
+
+def normalize_audio_codec(value):
+    if not isinstance(value, str):
+        return None
+    value = value.strip().lower()
+    value = _FORMAT_ALIASES.get(value, value)
+    return value if value in _FORMAT_LABELS else None
+
+
+def merge_audio_codec(current, detected):
+    """An unrecognized/failed parse must not erase existing format data."""
+    return normalize_audio_codec(detected) or current
+
+
+def audio_format_info(codec, filename):
+    """Resolve a display label without I/O; filename fallback is not verified."""
+    normalized = normalize_audio_codec(codec)
+    if normalized:
+        return _FORMAT_LABELS[normalized], 'codec'
+    if isinstance(filename, str):
+        # file_name must be a basename, not a path, URL or query string.
+        if not any(c in filename for c in '/\\:?#\r\n'):
+            suffix = filename.rsplit('.', 1)[-1].lower() if '.' in filename else ''
+            if suffix in _FILENAME_FORMATS:
+                return _FORMAT_LABELS[suffix], 'filename'
+    return None, 'unknown'
 
 
 def extract_cover(audio):
@@ -26,7 +75,7 @@ def extract_cover(audio):
                     return f"data:{frame.mime};base64," + base64.b64encode(frame.data).decode()
 
         # --- MP4/M4A 封面 ---
-        if isinstance(audio, MP4) and "covr" in audio.tags:
+        if isinstance(audio, MP4) and audio.tags and "covr" in audio.tags:
             covers = audio.tags["covr"]
             if covers:
                 cover = covers[0]
@@ -51,7 +100,7 @@ def parse_audio_metadata(file_bytes, filename):
 
     # 初始化字段
     meta = {
-        "title": filename,
+        "title": filename_title_fallback(filename),
         "artist": "Unknown Artist",
         "album": "Unknown Album",
         "year": "",
@@ -74,16 +123,26 @@ def parse_audio_metadata(file_bytes, filename):
         # 如果自动识别失败，尝试强制指定格式（处理文件头不标准的情况）
         if audio is None:
             try:
+                file_obj.seek(0)
                 if filename.lower().endswith('.flac'):
                     audio = FLAC(file_obj)
                 elif filename.lower().endswith('.mp3'):
                     audio = MP3(file_obj)
                 elif filename.lower().endswith('.m4a'):
                     audio = MP4(file_obj)
+                elif filename.lower().endswith('.wav'):
+                    audio = WAVE(file_obj)
             except:
                 pass
 
-        if audio:
+        if audio is not None:
+            # Mutagen audio objects without tags can be false-y despite having
+            # valid stream information. Identify format independently of tags.
+            for audio_type, codec in ((FLAC, 'flac'), (MP3, 'mp3'),
+                                      (MP4, 'm4a'), (WAVE, 'wav')):
+                if isinstance(audio, audio_type):
+                    meta['codec'] = codec
+                    break
             # --- A. 提取技术参数 ---
             if hasattr(audio, 'info'):
                 meta["duration"] = int(audio.info.length) if audio.info.length else 0
@@ -97,14 +156,6 @@ def parse_audio_metadata(file_bytes, filename):
 
                 if hasattr(audio.info, 'bits_per_sample'):
                     meta["bitsPerSample"] = audio.info.bits_per_sample
-
-                # 记录 codec
-                if isinstance(audio, FLAC):
-                    meta["codec"] = "flac"
-                elif isinstance(audio, MP3):
-                    meta["codec"] = "mp3"
-                elif isinstance(audio, MP4):
-                    meta["codec"] = "m4a"
 
             # --- B. 提取封面 (调用您的代码) ---
             meta["coverBase64"] = extract_cover(audio)

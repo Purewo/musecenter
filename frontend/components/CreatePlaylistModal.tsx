@@ -68,11 +68,11 @@ export const CreatePlaylistModal: React.FC<CreatePlaylistModalProps> = ({
         </button>
 
         <div className="flex items-center gap-3 mb-6">
-            <div className={`w-12 h-12 rounded-2xl flex items-center justify-center shadow-sm ${isEdit ? 'bg-indigo-50 text-indigo-600' : 'bg-blue-50 text-blue-600'}`}>
+            <div className={`w-12 h-12 rounded-2xl flex items-center justify-center shadow-sm ${isEdit ? 'bg-blue-50 text-blue-600' : 'bg-blue-50 text-blue-600'}`}>
                 {isEdit ? <Edit3 size={24} /> : <ListMusic size={24} />}
             </div>
             <div>
-                <h2 className="text-xl font-bold text-slate-800">{isEdit ? '重命名歌单' : '新建歌单'}</h2>
+                <h2 className="text-xl font-bold text-slate-800">{isEdit ? '编辑歌单' : '新建歌单'}</h2>
                 <p className="text-xs text-slate-400 font-medium mt-0.5">{isEdit ? '更新您的歌单详情' : '在您的音乐库中添加新收藏'}</p>
             </div>
         </div>
@@ -115,7 +115,7 @@ export const CreatePlaylistModal: React.FC<CreatePlaylistModalProps> = ({
                     disabled={!name.trim() || isSubmitting}
                     className={`flex-1 py-3 text-white font-bold text-sm rounded-xl transition-all shadow-lg disabled:shadow-none flex items-center justify-center gap-2
                         ${isEdit 
-                            ? 'bg-indigo-600 hover:bg-indigo-700 shadow-indigo-200 disabled:bg-slate-200 disabled:text-slate-400' 
+                            ? 'bg-blue-600 hover:bg-blue-700 shadow-blue-200 disabled:bg-slate-200 disabled:text-slate-400'
                             : 'bg-blue-600 hover:bg-blue-700 shadow-blue-200 disabled:bg-slate-200 disabled:text-slate-400'
                         }
                     `}

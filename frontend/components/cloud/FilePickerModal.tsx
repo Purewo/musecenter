@@ -218,7 +218,7 @@ export const FilePickerModal: React.FC<FilePickerModalProps> = ({
                 {/* Header */}
                 <div className="flex items-center justify-between mb-4 border-b border-slate-100 pb-4">
                     <div className="flex items-center gap-3">
-                        <div className="p-2 bg-indigo-50 rounded-xl text-indigo-600">
+                        <div className="p-2 bg-blue-50 rounded-xl text-blue-600">
                             {sourceType === 'smb' && !currentConfig.share ? <Server size={20} /> : <FolderOpen size={20} />}
                         </div>
                         <div>
@@ -241,8 +241,8 @@ export const FilePickerModal: React.FC<FilePickerModalProps> = ({
                 <div className="flex-1 overflow-y-auto custom-scrollbar bg-white border border-slate-100 rounded-2xl p-2 space-y-1 relative shadow-sm">
                     {loading && (
                         <div className="absolute inset-0 bg-white/80 flex flex-col items-center justify-center z-10 gap-2 backdrop-blur-[1px]">
-                            <Loader2 className="animate-spin text-indigo-500" size={32} />
-                            <span className="text-xs font-bold text-indigo-400 animate-pulse">加载内容中...</span>
+                            <Loader2 className="animate-spin text-blue-500" size={32} />
+                            <span className="text-xs font-bold text-blue-400 animate-pulse">加载内容中...</span>
                         </div>
                     )}
                     
@@ -271,10 +271,10 @@ export const FilePickerModal: React.FC<FilePickerModalProps> = ({
                                className={`
                                    flex items-center gap-3 p-3 rounded-xl transition-all border border-transparent group
                                    ${isSelectable 
-                                       ? 'hover:bg-indigo-50/50 hover:border-indigo-100 cursor-pointer text-slate-700 hover:shadow-sm' 
+                                       ? 'hover:bg-blue-50/50 hover:border-blue-100 cursor-pointer text-slate-700 hover:shadow-sm'
                                        : 'text-slate-600 cursor-default hover:bg-slate-50'
                                    }
-                                   ${isPlaying ? 'bg-indigo-50 border-indigo-100' : ''}
+                                   ${isPlaying ? 'bg-blue-50 border-blue-100' : ''}
                                `}
                             >
                                 <div className={`p-2 rounded-lg shrink-0 ${isShare ? 'bg-amber-100 text-amber-600' : (isDir ? 'bg-blue-100 text-blue-600' : 'bg-slate-100 text-slate-400')}`}>
@@ -282,7 +282,7 @@ export const FilePickerModal: React.FC<FilePickerModalProps> = ({
                                 </div>
                                 
                                 <div className="flex flex-col min-w-0 flex-1">
-                                    <span className={`text-sm font-bold truncate ${isPlaying ? 'text-indigo-600' : ''}`}>{item.name}</span>
+                                    <span className={`text-sm font-bold truncate ${isPlaying ? 'text-blue-600' : ''}`}>{item.name}</span>
                                     <div className="flex items-center gap-3 text-[10px] text-slate-400 mt-0.5">
                                         {isShare && <span className="uppercase tracking-wider font-bold text-amber-500">共享</span>}
                                         {item.size !== undefined && item.size !== null && <span>{formatSize(item.size)}</span>}
@@ -297,8 +297,8 @@ export const FilePickerModal: React.FC<FilePickerModalProps> = ({
                                         className={`
                                             p-2 rounded-full transition-all hover:scale-110 active:scale-95 shadow-sm shrink-0
                                             ${isPlaying 
-                                                ? 'bg-indigo-500 text-white shadow-indigo-200' 
-                                                : 'bg-white text-slate-400 hover:text-indigo-500 hover:bg-indigo-50 border border-slate-100'
+                                                ? 'bg-blue-500 text-white shadow-blue-200'
+                                                : 'bg-white text-slate-400 hover:text-blue-500 hover:bg-blue-50 border border-slate-100'
                                             }
                                         `}
                                     >
@@ -327,7 +327,7 @@ export const FilePickerModal: React.FC<FilePickerModalProps> = ({
                 <div className="pt-5 flex justify-between gap-3 items-center">
                     <div className="flex items-center gap-2 text-xs text-slate-400 pl-1">
                         {playingFile && (
-                            <div className="flex items-center gap-2 bg-indigo-50 text-indigo-600 px-3 py-1.5 rounded-full animate-in fade-in slide-in-from-bottom-2 duration-300">
+                            <div className="flex items-center gap-2 bg-blue-50 text-blue-600 px-3 py-1.5 rounded-full animate-in fade-in slide-in-from-bottom-2 duration-300">
                                 <Music size={12} className="animate-bounce" />
                                 <span className="font-bold max-w-[150px] truncate">预览中...</span>
                                 <audio 
@@ -354,7 +354,7 @@ export const FilePickerModal: React.FC<FilePickerModalProps> = ({
                         <button 
                             onClick={handleConfirm} 
                             disabled={sourceType === 'smb' && !currentConfig.share} // Prevent confirming without a share
-                            className="px-8 py-2.5 text-sm font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-lg shadow-indigo-200 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                            className="px-8 py-2.5 text-sm font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-lg shadow-blue-200 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
                         >
                             <Check size={16} />
                             选择此文件夹

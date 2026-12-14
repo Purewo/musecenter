@@ -2,10 +2,10 @@ import os
 import re
 import sys
 import traceback
-from datetime import datetime
 from flask import Flask
 from config import Config
 from app.extensions import db, migrate, limiter
+from app.services.database_bootstrap import initialize_defaults, initialize_legacy_database
 from flask_cors import CORS
 
 
@@ -29,14 +29,15 @@ for _stream in (sys.stdout, sys.stderr):
 def create_app(config_class=Config):
     app = Flask(__name__)
     app.config.from_object(config_class)
+    cors_origins = [_PIONEER_ORIGIN_RE, *app.config.get('CORS_ORIGINS', [])]
 
     # [CORS Fix] 全局禁用严格斜杠检查
     app.url_map.strict_slashes = False
 
-    # Production CORS policy: only pioneer.fan and its subdomains.
+    # Preserve existing origins and allow explicitly configured preview origins.
     CORS(
         app,
-        resources={r"/*": {"origins": _PIONEER_ORIGIN_RE}},
+        resources={r"/*": {"origins": cors_origins}},
         methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
         allow_headers=["Authorization", "Content-Type", "Range", "Accept", "X-Requested-With"],
         expose_headers=["Accept-Ranges", "Content-Length", "Content-Range", "Content-Disposition"],
@@ -56,41 +57,11 @@ def create_app(config_class=Config):
     with app.app_context():
         from app.models import user, playlist, media, storage, metadata_audit, upload_history, scan_state  # noqa: F401
 
-        db.create_all()
+        if app.config.get('AUTO_CREATE_SCHEMA', True):
+            initialize_legacy_database()
 
-        # The scanner runs in a background thread, but its lock/state must be
-        # shared by all Gunicorn workers through the database.
-        shared_scan_state = db.session.get(scan_state.ScanState, 1)
-        if not shared_scan_state:
-            db.session.add(scan_state.ScanState.default())
-            db.session.commit()
-        elif shared_scan_state.is_scanning:
-            # No scanner thread survives an application restart.
-            shared_scan_state.is_scanning = False
-            shared_scan_state.phase = 'idle'
-            shared_scan_state.phase_detail = '应用重启后恢复空闲'
-            shared_scan_state.stop_requested = False
-            shared_scan_state.last_updated_at = datetime.utcnow()
-            db.session.commit()
-
-        # 创建默认用户
-        default_user = db.session.get(user.User, 'default-user')
-        if not default_user:
-            default_user = user.User(id='default-user', nickname='MusicLover', vip_level=1)
-            db.session.add(default_user)
-            db.session.commit()
-
-    # Storage health monitor (APScheduler)
-    if not app.config.get('TESTING'):
-        import os
-        if os.environ.get('WERKZEUG_RUN_MAIN') == 'true' or not app.debug:
-            from apscheduler.schedulers.background import BackgroundScheduler
-            from app.services.health_monitor import check_all_sources
-
-            interval = app.config.get('HEALTH_CHECK_INTERVAL_SECONDS', 300)
-            scheduler = BackgroundScheduler(daemon=True)
-            scheduler.add_job(check_all_sources, 'interval', seconds=interval, args=[app])
-            scheduler.start()
+    from app.services.health_scheduler import start_health_scheduler
+    start_health_scheduler(app)
 
     @app.route('/api/health')
     def health_check():
@@ -121,7 +92,7 @@ def create_app(config_class=Config):
 
         from flask import request
         origin = request.headers.get('Origin')
-        if origin and _PIONEER_ORIGIN_RE.fullmatch(origin):
+        if origin and (_PIONEER_ORIGIN_RE.fullmatch(origin) or origin in app.config.get('CORS_ORIGINS', [])):
             response.headers.setdefault('Access-Control-Allow-Origin', origin)
             response.headers.setdefault('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS')
             response.headers.setdefault(
@@ -179,8 +150,10 @@ def register_blueprints(app):
     prefix_map = {
         "home": "/api/home",
         "library": "/api/library",
+        "metadata_editor": "/api/library",
         "lyrics": "/api/lyrics",
         "player": "/api/player",
+        "shares": "/api/shares",
         "search": "/api/search",
         "playlist": "/api/playlists",
         "user": "/api/user",
@@ -221,3 +194,4 @@ def register_blueprints(app):
                 print(f"   ! CRITICAL: FAILED to load [{module_name}]")
                 # 打印详细堆栈，方便排查 import 错误
                 traceback.print_exc()
+                raise RuntimeError(f'Failed to register API module: {module_name}') from e

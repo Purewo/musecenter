@@ -1,0 +1,547 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "MuseCenter playlist cover candidate API subset",
+    "version": "playlist-cover-1.0.0",
+    "description": "Candidate only; paths include /api. Not yet served by published /api/openapi/json/latest. Requires migration 006_playlist_cover and Pillow 13.0.0."
+  },
+  "paths": {
+    "/api/playlists/{playlistId}": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "playlistId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Existing owner-scoped playlist detail and all member songs",
+        "responses": {
+          "200": {
+            "description": "Detail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "info": {
+                          "$ref": "#/components/schemas/Playlist"
+                        },
+                        "tracks": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "title": {
+                                "type": "string"
+                              },
+                              "coverUrl": {
+                                "type": "string",
+                                "nullable": true
+                              },
+                              "coverSource": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Error envelope; see x-client-contract.errorCodes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Atomically save text and optional cover",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaylistEdit"
+              },
+              "examples": {
+                "textOnly": {
+                  "value": {
+                    "name": "Late night",
+                    "description": "Quiet music"
+                  }
+                },
+                "song": {
+                  "value": {
+                    "name": "Late night",
+                    "description": "Quiet music",
+                    "coverSource": "song",
+                    "coverSongId": "42"
+                  }
+                },
+                "automatic": {
+                  "value": {
+                    "coverSource": "auto"
+                  }
+                }
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "cover"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "description": {
+                    "type": "string",
+                    "maxLength": 255
+                  },
+                  "cover": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "Exactly one JPEG/PNG file. No coverSource/coverSongId form fields; browser sets boundary."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved Playlist; data was formerly null",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Playlist"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Error envelope; see x-client-contract.errorCodes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error envelope; see x-client-contract.errorCodes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Error envelope; see x-client-contract.errorCodes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Error envelope; see x-client-contract.errorCodes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Error envelope; see x-client-contract.errorCodes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/playlists/cover-config": {
+      "get": {
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Configured image upload constraints",
+        "responses": {
+          "200": {
+            "description": "Limits",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "allowedExtensions": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "allowedMimeTypes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "maxBytes": {
+                          "type": "integer",
+                          "example": 10485760
+                        },
+                        "maxPixels": {
+                          "type": "integer",
+                          "example": 25000000
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error envelope; see x-client-contract.errorCodes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/playlists/": {
+      "get": {
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Existing owner-scoped playlist list",
+        "responses": {
+          "200": {
+            "description": "Playlists with persisted cover fields",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Playlist"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/library/covers/{coverId}": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "coverId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "summary": "Existing public cached-image reader",
+        "responses": {
+          "200": {
+            "description": "Image bytes",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Existing image-reader not-found response"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    },
+    "schemas": {
+      "Playlist": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "description",
+          "coverUrl",
+          "coverSource",
+          "coverSongId",
+          "trackCount",
+          "order"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
+          },
+          "coverUrl": {
+            "type": "string",
+            "nullable": true
+          },
+          "coverSource": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "upload",
+              "song"
+            ]
+          },
+          "coverSongId": {
+            "type": "string",
+            "nullable": true
+          },
+          "creator": {
+            "type": "string",
+            "nullable": true
+          },
+          "trackCount": {
+            "type": "integer"
+          },
+          "order": {
+            "type": "integer"
+          },
+          "createdAt": {
+            "type": "string",
+            "nullable": true
+          },
+          "updatedAt": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "PlaylistEdit": {
+        "type": "object",
+        "description": "Omit coverSource to preserve cover. source=song requires coverSongId; no arbitrary coverUrl. Unknown legacy JSON fields are ignored.",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "At least one non-whitespace character, stored verbatim."
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 255
+          },
+          "coverSource": {
+            "type": "string",
+            "enum": [
+              "song",
+              "auto"
+            ]
+          },
+          "coverSongId": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              },
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9223372036854776000
+              }
+            ],
+            "description": "Only with source=song; positive signed-64-bit ID."
+          }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer"
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "nullable": true,
+            "example": null
+          }
+        }
+      }
+    }
+  },
+  "x-client-contract": {
+    "contractVersion": "playlist-cover-1.0.0",
+    "permissions": "PUT uses require_auth and an owner-scoped playlist lookup. Ordinary owners can update. A non-owner, including admin, receives 404/40400; anonymous, invalid, expired or disabled-user tokens receive 401/41001. Existing anonymous GET fallback is unchanged; editing UI must require a logged-in owner.",
+    "limits": {
+      "existingImageFormats": [
+        ".jpg",
+        ".jpeg",
+        ".png"
+      ],
+      "existingSongImageHardByteLimit": null,
+      "newPlaylistMaxBytes": 10485760,
+      "newPlaylistMaxPixels": 25000000,
+      "configuration": "PLAYLIST_COVER_MAX_BYTES and PLAYLIST_COVER_MAX_PIXELS; query GET /api/playlists/cover-config. The audio upload soft limit is unrelated.",
+      "validation": "Existing declaration rule: allowed MIME OR suffix. Pillow must additionally identify JPEG/PNG, verify structure and decode pixels; corrupt/truncated/empty/other formats rejected. Storage suffix is based on decoded format."
+    },
+    "persistence": "Playlist.cover_url stores a cache URL; cover_source=auto|song|upload, cover_song_id is a nullable snapshot song ID without foreign-key cascade. Selected song uses manual_cover_id before cover_id, must be a current PlaylistTrack and cache file must exist. Explicit song/upload cover survives add/remove/song-cover changes. source=auto restores first ordered member's effective cover or empty string.",
+    "atomicity": "All text/image/member validation occurs before playlist mutations. Metadata and chosen cover commit in one DB transaction. Upload is performed only on Save. On a file or DB failure saved playlist data is unchanged. A failed DB commit may leave an unreferenced content-addressed image cache file; it is not a saved cover and is not deleted because it may be shared.",
+    "retries": "PUT is safe to repeat with identical content: no staging rows, uploads reuse existing content hashes, one playlist row. Client disables Save while pending; no Idempotency-Key or optimistic revision token is implemented; concurrent different edits use last successful commit.",
+    "readAfterSave": "PUT returns saved Playlist; use it to replace detail.info and list item, or GET details/list after success. Existing coverUrl stays same-origin /api/library/covers/{hash}. New image content gives a new hash URL. GET detail.tracks includes string IDs and effective coverUrl; filter nonempty covers and keep loading/error states. No pagination added; existing tracks array is complete.",
+    "cancel": "Keep draft name/description/source/File in the client and show a local object URL. Do not PUT or call admin song-cover upload until Save. Cancel discards draft and revokes object URL, leaving persisted data untouched.",
+    "errorCodes": {
+      "400/40000": "Invalid payload, name/description, multiple/mixed source, malformed/non-member/missing-cover song, invalid image format/content/pixel limit.",
+      "401/41001": "Authentication required.",
+      "404/40400": "Playlist missing or not owned; no existence disclosure.",
+      "413/40000": "Image exceeds configured byte limit; data=null.",
+      "500/50000": "Image cache or database save failed; rollback; data=null."
+    },
+    "migration": "006_playlist_cover follows 005_scan_upload_state. Adds cover_source NOT NULL DEFAULT auto and nullable cover_song_id; preserves existing cover_url/text/owner/track rows. Run existing Flask-Migrate upgrade in a future authorized release; create_all does not alter existing tables. No runtime DB migration executed in this Assignment.",
+    "dependency": {
+      "name": "Pillow",
+      "version": "13.0.0",
+      "source": "https://pypi.org/pypi/Pillow/json"
+    },
+    "compatibility": "Existing JSON name/description updates retain the cover and response code/message. Updated response data now contains Playlist. Existing GET shapes retained with additive coverSource and coverSongId. order/sort_order and user_id remain immutable here. Empty/invalid names and non-string or overlength descriptions are now explicitly rejected. Existing song image upload route/permissions and shared library.py are unchanged.",
+    "scope": "No scan, storage read/download, preview start/stop, code publication or runtime-data edit. Candidate and isolated tests only."
+  }
+}

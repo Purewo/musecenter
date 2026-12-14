@@ -1,19 +1,30 @@
+import type { PlaybackCollectionDetail } from '../../types';
+import type { AlbumNavigate } from '../../utils/albumCover';
+import type { useProfileCollections } from '../../hooks/useProfileCollections';
+import type { CollectionKey } from '../../types';
 
 import React from 'react';
+import { DesktopLyricsDialog } from '../DesktopLyricsDialog';
 import { Sidebar } from '../Sidebar';
 import { Header } from '../Header';
-import { PlayerControl } from '../PlayerControl';
-import { NowPlaying } from '../NowPlaying';
-import { PlaybackQueue } from '../PlaybackQueue';
+import { SubscribedPlayerControl as PlayerControl } from '../PlayerControl';
+import { SubscribedNowPlaying as NowPlaying } from '../NowPlaying';
+import { SubscribedPlaybackQueue as PlaybackQueue } from '../PlaybackQueue';
 import { ViewContainer } from './ViewContainer';
-import { usePlayerContext } from '../../contexts/PlayerContext';
+import { usePlayerShell } from '../../hooks/usePlayerSubscriptions';
+import { useToast } from '../../contexts/ToastContext';
+import { startDesktopDownloadWithFeedback } from '../transfer/transferIndicatorHelpers';
+
 import { View, Song } from '../../types';
 
 interface MainLayoutProps {
+  profileData: ReturnType<typeof useProfileCollections>;
+  onProfileCollection: (key: CollectionKey) => void;
+  downloadEntry: { tab: 'downloading' | 'downloaded'; sequence: number };
   // Navigation State
   currentView: View;
   activePlaylistId: string | null;
-  activeAlbum: any;
+  activeAlbum: PlaybackCollectionDetail | null;
   activeCloudSource: any;
   isFullScreen: boolean;
   isImmersive: boolean;
@@ -22,11 +33,11 @@ interface MainLayoutProps {
   isProfileOpen: boolean;
   searchQuery: string;
   committedSearchQuery: string;
-  
+
   // Setters / Actions
   onNavigate: (view: View) => void;
   onNavigatePlaylist: (id: string) => void;
-  onPlayAlbum: (id: string) => void;
+  onPlayAlbum: AlbumNavigate;
   setSearchQuery: (val: string) => void;
   setCommittedSearchQuery: (val: string) => void;
   setIsSearchOpen: (val: boolean) => void;
@@ -46,7 +57,7 @@ interface MainLayoutProps {
   uploads: any;
   freshSongs: any;
   sortedSongs: Song[];
-  
+
   // Handlers
   openCreateModal: () => void;
   openDeleteModal: (id: string) => void;
@@ -55,7 +66,7 @@ interface MainLayoutProps {
   handleContextMenu: (e: React.MouseEvent, song: Song, context?: Song[], theme?: 'light' | 'dark') => void;
   handleToggleLike: (song: Song) => Promise<boolean | null>;
   executePlaylistAction: (id: string, action: string, cb: (s: Song[]) => void) => void;
-  
+
   // Sort
   sortType: any;
   sortDirection: any;
@@ -63,11 +74,16 @@ interface MainLayoutProps {
 }
 
 export const MainLayout: React.FC<MainLayoutProps> = (props) => {
-  const player = usePlayerContext();
+  const player = usePlayerShell();
+  const { showToast } = useToast();
+
+  // Match the normal player's showBar condition; fullscreen/immersive own their layout.
+  const reserveSearchPlayerSpace = props.currentView === View.SEARCH_RESULT
+    && !!player.currentSong && !props.isFullScreen && !props.isImmersive;
 
   // Helper to handle play next logic which interacts with player context
   const handlePlayNext = (song: Song) => {
-      // Sync like logic is handled in App.tsx wrapper if needed, 
+      // Sync like logic is handled in App.tsx wrapper if needed,
       // but here we just call player method directly for simplicity if no sync needed,
       // OR we call a passed handler if we need to sync favorites state first.
       // For now, direct:
@@ -76,8 +92,9 @@ export const MainLayout: React.FC<MainLayoutProps> = (props) => {
 
   return (
     <div className="flex flex-col h-screen bg-white text-slate-800 font-sans overflow-x-auto overflow-y-hidden min-w-[960px]">
+        <DesktopLyricsDialog />
         <div className="flex flex-1 overflow-hidden min-w-[960px]">
-            <Sidebar 
+            <Sidebar
                 activeView={props.currentView}
                 onNavigate={props.onNavigate}
                 playlists={props.playlists.playlists}
@@ -89,13 +106,15 @@ export const MainLayout: React.FC<MainLayoutProps> = (props) => {
                 onAddToQueue={(id) => props.executePlaylistAction(id, 'Add to Queue', (songs) => player.handleAddToQueue(songs))}
                 onDeletePlaylist={props.openDeleteModal}
                 onRenamePlaylist={props.openEditModal}
-                playingPlaylistId={null} 
+                playingPlaylistId={null}
                 isPlaying={player.isPlaying}
-                onReorderPlaylist={props.playlists.reorderPlaylists} 
+                onReorderPlaylist={props.playlists.reorderPlaylists}
             />
-            
+
             <div className="flex-1 flex flex-col min-w-0 bg-slate-50 relative">
-                <Header 
+                <Header
+                    profileData={props.profileData}
+                    onProfileCollection={props.onProfileCollection}
                     currentView={props.currentView}
                     onNavigate={props.onNavigate}
                     inputValue={props.searchQuery}
@@ -106,9 +125,9 @@ export const MainLayout: React.FC<MainLayoutProps> = (props) => {
                     isProfileOpen={props.isProfileOpen}
                     setIsProfileOpen={props.setIsProfileOpen}
                 />
-                
-                <main className="flex-1 overflow-hidden relative">
-                    <ViewContainer 
+
+                <main className="flex-1 min-h-0 overflow-hidden relative" style={reserveSearchPlayerSpace ? { marginBottom: '5rem' } : undefined}>
+                    <ViewContainer
                         {...props}
                         historySongs={props.history.songs}
                         historyLoading={props.history.isLoading}
@@ -116,15 +135,13 @@ export const MainLayout: React.FC<MainLayoutProps> = (props) => {
                     />
                 </main>
 
-                <PlayerControl 
+                <PlayerControl
                     currentSong={player.currentSong}
                     isPlaying={player.isPlaying}
                     onPlayPause={() => player.setIsPlaying(!player.isPlaying)}
                     isFullScreen={props.isFullScreen}
                     isImmersive={props.isImmersive}
                     onToggleFullScreen={() => props.setIsFullScreen(!props.isFullScreen)}
-                    currentTime={player.currentTime}
-                    duration={player.duration}
                     volume={player.volume}
                     onSeek={player.handleSeek}
                     onVolumeChange={player.handleVolumeChange}
@@ -135,29 +152,26 @@ export const MainLayout: React.FC<MainLayoutProps> = (props) => {
                     isBuffering={player.isBuffering}
                     onToggleQueue={(e) => { e.stopPropagation(); props.setIsQueueOpen(!props.isQueueOpen); }}
                     onToggleLike={props.handleToggleLike}
-                    onDownload={(s) => props.downloads.handleStartDownload(s)}
+                    onDownload={(s) => startDesktopDownloadWithFeedback(s, props.downloads, showToast)}
                     onMoreOptions={(e, song) => props.handleContextMenu(e, song, undefined, 'dark')}
                 />
 
                 {props.isFullScreen && player.currentSong && (
-                    <NowPlaying 
+                    <NowPlaying
                         song={player.currentSong}
-                        playQueue={player.playQueue}
                         onPlay={(s) => props.handlePlaySong(s, true)}
                         onClose={() => { props.setIsFullScreen(false); props.setIsImmersive(false); }}
                         isPlaying={player.isPlaying}
                         isBuffering={player.isBuffering}
-                        currentTime={player.currentTime}
                         onSeek={player.handleSeek}
                         isImmersive={props.isImmersive}
                         onToggleImmersive={() => props.setIsImmersive(!props.isImmersive)}
                     />
                 )}
-                
-                <PlaybackQueue 
+
+                <PlaybackQueue
                     isOpen={props.isQueueOpen}
                     onClose={() => props.setIsQueueOpen(false)}
-                    songs={player.playQueue}
                     currentSong={player.currentSong}
                     isPlaying={player.isPlaying}
                     onPlay={(s) => props.handlePlaySong(s)}
@@ -165,7 +179,7 @@ export const MainLayout: React.FC<MainLayoutProps> = (props) => {
                     onClear={player.handleClearQueue}
                     playMode={player.playMode}
                     onToggleMode={player.togglePlayMode}
-                    onPlayNext={handlePlayNext} 
+                    onPlayNext={handlePlayNext}
                     theme={props.isFullScreen ? 'dark' : 'light'}
                 />
             </div>

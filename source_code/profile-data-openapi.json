@@ -1,0 +1,714 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "MuseCenter account collection summary and lists (candidate subset)",
+    "version": "profile-data-1.0.0",
+    "description": "Self-contained subset. Not installed in the live /api/openapi/json/latest distribution. Paths include /api; existing playlist/cover fields remain compatible."
+  },
+  "paths": {
+    "/api/user/collection-summary": {
+      "get": {
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Authenticated current-account totals and explicit unavailable metrics",
+        "responses": {
+          "200": {
+            "description": "Summary (no-store; Vary Authorization)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Summary"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error envelope; see x-client-contract.failures.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Error envelope; see x-client-contract.failures.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/user/favorites": {
+      "get": {
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Account favorites full total and paginated renderable song records",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647,
+              "default": 1
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page with unpaginated total (no-store; Vary Authorization)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/SongPage"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Error envelope; see x-client-contract.failures.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error envelope; see x-client-contract.failures.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Error envelope; see x-client-contract.failures.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/user/history": {
+      "get": {
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Account history full total and paginated renderable song records",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647,
+              "default": 1
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page with unpaginated total (no-store; Vary Authorization)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/SongPage"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Error envelope; see x-client-contract.failures.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error envelope; see x-client-contract.failures.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Error envelope; see x-client-contract.failures.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/playlists/": {
+      "get": {
+        "summary": "Existing complete current-user playlist array (use verified JWT for profile menu)",
+        "description": "Legacy anonymous fallback unchanged; personal menu must not call/render this unauthenticated.",
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {}
+        ],
+        "responses": {
+          "200": {
+            "description": "Complete playlist array (not paginated)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Playlist"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    },
+    "schemas": {
+      "Metric": {
+        "type": "object",
+        "required": [
+          "status",
+          "count",
+          "scope",
+          "listEndpoint",
+          "reason"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "unavailable"
+            ]
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "account",
+              "account_device",
+              "unattributed_shared_library"
+            ]
+          },
+          "listEndpoint": {
+            "type": "string",
+            "nullable": true
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "Summary": {
+        "type": "object",
+        "required": [
+          "userId",
+          "collections"
+        ],
+        "properties": {
+          "userId": {
+            "type": "string"
+          },
+          "collections": {
+            "type": "object",
+            "required": [
+              "favorites",
+              "playlists",
+              "history",
+              "downloads",
+              "cloud"
+            ],
+            "properties": {
+              "favorites": {
+                "$ref": "#/components/schemas/Metric"
+              },
+              "playlists": {
+                "$ref": "#/components/schemas/Metric"
+              },
+              "history": {
+                "$ref": "#/components/schemas/Metric"
+              },
+              "downloads": {
+                "$ref": "#/components/schemas/Metric"
+              },
+              "cloud": {
+                "$ref": "#/components/schemas/Metric"
+              }
+            }
+          }
+        }
+      },
+      "ApiSong": {
+        "type": "object",
+        "description": "Existing full MediaFile.to_dict payload, unchanged; below are representative fields, not an exhaustive shape.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "artist": {
+            "type": "string"
+          },
+          "album": {
+            "type": "string"
+          },
+          "coverUrl": {
+            "type": "string",
+            "nullable": true
+          },
+          "coverSource": {
+            "type": "string"
+          },
+          "sourceId": {
+            "type": "string"
+          },
+          "sourceType": {
+            "type": "string"
+          },
+          "isAvailable": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Pagination": {
+        "type": "object",
+        "required": [
+          "page",
+          "pageSize",
+          "total",
+          "totalPages",
+          "hasNextPage"
+        ],
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "pageSize": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "totalPages": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "hasNextPage": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SongPage": {
+        "type": "object",
+        "required": [
+          "list",
+          "pagination"
+        ],
+        "properties": {
+          "list": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApiSong"
+            }
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/Pagination"
+          }
+        }
+      },
+      "Playlist": {
+        "type": "object",
+        "description": "Existing complete Playlist.to_dict payload retained.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
+          },
+          "coverUrl": {
+            "type": "string",
+            "nullable": true
+          },
+          "coverSource": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "upload",
+              "song"
+            ]
+          },
+          "coverSongId": {
+            "type": "string",
+            "nullable": true
+          },
+          "trackCount": {
+            "type": "integer"
+          },
+          "order": {
+            "type": "integer"
+          },
+          "createdAt": {
+            "type": "string",
+            "nullable": true
+          },
+          "updatedAt": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer"
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "nullable": true,
+            "example": null
+          }
+        }
+      }
+    }
+  },
+  "x-client-contract": {
+    "version": "profile-data-1.0.0",
+    "scope": "Backend handoff for first five profile menu entries only. Purchased/已购 excluded. No frontend edits, browser launch, private storage requests, preview restart, publication or runtime-data writes.",
+    "identity": {
+      "summary": "GET /api/user/collection-summary requires Authorization: Bearer <access JWT>. Identity always comes from token; request userId is ignored.",
+      "lists": "GET /api/user/favorites and /api/user/history require JWT. GET /api/playlists/ is a legacy public-fallback endpoint; call it only with the verified logged-in account token. Anonymous fallback behavior elsewhere is unchanged.",
+      "noCache": "All /api/user responses, including errors, carry Cache-Control: no-store and Vary: Authorization. Clients must also avoid retaining data across identity/backend changes.",
+      "failure": "Missing/malformed/expired/disabled-user JWT: HTTP 401, code 41001, data=null. Authentication state must be established by /api/auth/me, never inferred from a zero count."
+    },
+    "summary": {
+      "endpoint": "/api/user/collection-summary",
+      "method": "GET",
+      "queryParameters": [],
+      "shape": "{code:20000,message:'success',data:{userId:string,collections:{favorites:Metric,playlists:Metric,history:Metric,downloads:Metric,cloud:Metric}}}",
+      "metricFields": {
+        "status": "ready | unavailable",
+        "count": "nonnegative integer only when ready; null when unavailable",
+        "scope": "account | account_device | unattributed_shared_library",
+        "listEndpoint": "string path for available server list; null if not supplied by server",
+        "reason": "null when ready; stable reason string when unavailable"
+      },
+      "failures": "A count query failure rejects the entire summary with HTTP 500/code 50000/data=null, not a partial payload with zero counts. Lists return the same 500 envelope on query/serialization failure."
+    },
+    "collections": [
+      {
+        "key": "favorites",
+        "label": "我喜欢的音乐",
+        "summaryField": "data.collections.favorites.count",
+        "source": "Favorite JOIN MediaFile on song_id, filtered by Favorite.user_id=current_user_id()",
+        "endpoint": "GET /api/user/favorites?page=1&pageSize=20",
+        "pagination": "page default 1, range 1..2147483647; pageSize default 20, range 1..200; invalid values HTTP 400/code 40000/data=null.",
+        "total": "data.pagination.total counts all renderable Favorite records, before paging. Summary and list use the same query. Missing-song references are excluded from both. Offline source songs remain listed with existing availability metadata.",
+        "order": "Favorite.added_at DESC, Favorite.id DESC",
+        "duplicatePolicy": "Existing normal add/toggle path keeps one favorite row for a song. Pre-existing duplicate relation rows are preserved as repeated list entries and counted as rows, with no silent DISTINCT or data migration.",
+        "refreshOn": [
+          "Successful POST /api/player/interactions/favorite {id} (toggle)",
+          "Successful POST /api/user/favorites/add {id} (idempotent add)",
+          "Account/backend change; menu open/retry; media removal refresh"
+        ]
+      },
+      {
+        "key": "playlists",
+        "label": "我的歌单",
+        "summaryField": "data.collections.playlists.count",
+        "source": "Playlist WHERE user_id=current_user_id()",
+        "endpoint": "GET /api/playlists/",
+        "pagination": "Existing response data is the complete playlist array, no pagination object or page-size filter. Summary count matches the full array length in an unchanged database snapshot.",
+        "total": "All playlists owned by this account, including empty playlists. Not number of tracks. Existing .to_dict preserves coverUrl, coverSource and coverSongId.",
+        "order": "Existing Playlist.sort_order ASC",
+        "refreshOn": [
+          "Successful POST /api/playlists/ (create)",
+          "Successful DELETE /api/playlists/{id}",
+          "Successful PUT /api/playlists/{id} (refresh metadata/list even when count stays unchanged)",
+          "Account/backend change; menu open/retry"
+        ],
+        "permission": "Use current verified JWT. Legacy anonymous/default-user GET is retained for compatibility and must not supply personal-menu data while logged out."
+      },
+      {
+        "key": "history",
+        "label": "最近播放",
+        "summaryField": "data.collections.history.count",
+        "source": "PlayHistory JOIN MediaFile on song_id, filtered by PlayHistory.user_id=current_user_id()",
+        "endpoint": "GET /api/user/history?page=1&pageSize=20",
+        "pagination": "Same positive page/pageSize validation and response envelope as favorites.",
+        "total": "All retained, renderable history rows before paging. This is not lifetime plays. add_play_history updates played_at/duration for an existing user/song instead of appending on repeat; normal retention is HISTORY_LIMIT=300. Legacy duplicates are kept as repeated rows exactly as the existing list; existing retention algorithm is not rewritten.",
+        "order": "PlayHistory.played_at DESC, PlayHistory.id DESC",
+        "refreshOn": [
+          "Successful POST /api/player/interactions/play {id,durationPlayed}",
+          "Existing history:changed event from usePlayer after successful playback report",
+          "Account/backend change; menu open/retry; media removal refresh"
+        ],
+        "gaps": "No backend history-clear/delete API exists here; a local UI filter/remove is not a persisted delete and must not change the authoritative count."
+      },
+      {
+        "key": "downloads",
+        "label": "本地下载",
+        "summaryField": "data.collections.downloads.count",
+        "source": "No server model can prove browser/device save completion. UploadHistory records server uploads, not local downloads.",
+        "endpoint": null,
+        "serverResponse": {
+          "status": "unavailable",
+          "count": null,
+          "scope": "account_device",
+          "listEndpoint": null,
+          "reason": "CLIENT_CONFIRMED_SAVE_RECORDS_REQUIRED"
+        },
+        "existingRisk": "useDownloads marks completed after a.download click and even after iframe handoff on a fetch error. Neither proves file save. Existing in-memory queue and completed flags must not be used directly as confirmed download counts or migrated as proof.",
+        "feasibleClientPlan": "Shared core owns an account+backend+device-isolated durable ledger and the downloaded list backed by the same confirmed records. Count only a save with provable completion, such as a user-selected File System Access writable successfully closed. Unverified a.download/iframe handoffs remain unverified and are excluded. Unsupported save confirmation or unreadable ledger shows unavailable/error rather than zero. No directory scan.",
+        "refreshOn": [
+          "Confirmed save and successful ledger commit",
+          "Delete/clear confirmed record",
+          "Account/backend change; ledger read/retry"
+        ],
+        "countMeaning": "Count confirmed completion records for this account on this browser/device, not all files on the OS and not proof that a file still exists after a later external deletion."
+      },
+      {
+        "key": "cloud",
+        "label": "云盘",
+        "summaryField": "data.collections.cloud.count",
+        "source": "StorageSource and MediaFile have no user_id/owner/membership ACL. Current CloudDisk combines shared server sources/library with legacy browser WebDAV configuration; none establishes account ownership.",
+        "endpoint": null,
+        "serverResponse": {
+          "status": "unavailable",
+          "count": null,
+          "scope": "unattributed_shared_library",
+          "listEndpoint": null,
+          "reason": "NO_ACCOUNT_CLOUD_OWNERSHIP"
+        },
+        "existingAccess": {
+          "sharedSources": "GET /api/storage/sources returns shared sources; not a song count. Existing source write/test/browse APIs require admin.",
+          "sharedLibrary": "GET /api/library/songs?page=1&pageSize=20&sourceId=<optional> returns the shared indexed library. sourceId is source filtering, not account filtering. Both library and sources are public read endpoints in current code.",
+          "legacyWebDAV": "Browser-configured legacy WebDAV results are not account-owned server records and may be incomplete; do not count their current page or trigger discovery to calculate menu counts."
+        },
+        "feasibleClientPlan": "Keep count unavailable with an explicit explanation. Clicking may navigate to the existing cloud/source view showing its real shared/access scope and permissions; do not present shared or another user's songs as current-account ownership. Reuse metadata/list queries only, without new scans/downloads or automatic private storage enumeration. No invented ownership/ACL migration in this Assignment.",
+        "refreshOn": [
+          "Account/backend change; supported view refresh",
+          "Existing user-authorized source/library changes may refresh the shared view but do not turn the unavailable personal count into a shared-library count"
+        ]
+      }
+    ],
+    "listResponse": "{code:20000,message:'success',data:{list:ApiSong[],pagination:{page,pageSize,total,totalPages,hasNextPage}}}. Existing ApiSong strings IDs and cover/availability fields retained. Empty success is list=[] and total=totalPages=0; page beyond last returns [] while preserving true total.",
+    "failures": {
+      "authentication": {
+        "http": 401,
+        "body": {
+          "code": 41001,
+          "message": "authentication required",
+          "data": null
+        }
+      },
+      "invalidPagination": {
+        "http": 400,
+        "body": {
+          "code": 40000,
+          "message": "page must be 1-2147483647; pageSize must be 1-200",
+          "data": null
+        }
+      },
+      "queryFailure": {
+        "http": 500,
+        "body": {
+          "code": 50000,
+          "message": "Unable to load account collections",
+          "data": null
+        }
+      }
+    },
+    "stateAndRefresh": {
+      "states": [
+        "not_authenticated: count=null, no list requests, login action",
+        "loading: count=null/loading indicator; never fabricate 0",
+        "ready: valid nonnegative count from response or trusted confirmed client ledger, including real 0",
+        "error: no new count, error/retry; optional last good value only marked stale for same identity",
+        "unavailable: count=null with reason; no 0 substitution"
+      ],
+      "identitySwitch": "Key caches, in-flight requests, list pagination and client ledger by normalized backend identity + verified userId (and device-local ledger). On login/logout/auth:expired or account/backend change, abort or invalidate in-flight loads and clear previous visible data before reloading. Ignore late responses whose captured identity/generation or data.userId does not match the active identity. Do not store JWT in ledger keys.",
+      "mutations": "Requery summary and affected lists only after a successful corresponding mutation; clear stale pagination on reset. Counts must come from server total, not loaded songs.length, hasMore, optimistic page content or page filtering. A summary and later list request are separate snapshots; mutations between requests can change totals, so refresh together.",
+      "signals": "Existing history:changed and auth:expired can be reused. Favorite/playlist mutation successes and client confirmed-save ledger updates need explicit shared-core invalidation; events are not yet wired by this backend candidate."
+    },
+    "clientDownloadLedgerProposal": {
+      "status": "proposal_for_frontend_core_not_existing_backend_API",
+      "storageKey": "<normalized backend identity>/<verified userId>/<local device ledger schema version>",
+      "fields": [
+        "recordId",
+        "userId",
+        "backendIdentity",
+        "songSnapshot{id,title,artist,coverUrl}",
+        "fileName",
+        "byteLength",
+        "confirmedAt",
+        "confirmationMethod='file_system_access_close'"
+      ],
+      "rules": [
+        "Persist only after successful close of a writable handle following a user save action; optional file handle stays local, never send filesystem handles/paths to backend.",
+        "Use exactly the same records for count and downloaded list; do not count tasks that are pending, aborted, paused, errored, handed to browser, only fetched, or unknown.",
+        "Do not promote historical legacy completed flags. A readable valid empty ledger can mean 0 confirmed records; unavailable or corrupted storage is not 0.",
+        "Capture the originating account/backend for all tasks; switching accounts must abort/invalidate tasks and prevent late completion from entering the new account ledger.",
+        "This records application-observed successful saves, not permanent file existence. No OS directory scan or automatic private download is authorized."
+      ]
+    },
+    "changes": "Only user.py query/summary/cache semantics plus module tests and handoff evidence/docs. No models, migrations, auth/token internals, library.py, storage/player logic or existing playlist cover code changed. A compatible ready managed Python environment is sufficient; no new dependencies.",
+    "deployment": "Candidate only. Integration owns controlled publication/version/health/proxy verification in this serial plan. No browser may be launched by agents. Final project status must say 已交付，待用户浏览器验收 after authorized integration checks, without claiming browser acceptance."
+  }
+}

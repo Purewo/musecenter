@@ -1,3 +1,10 @@
+import { MobileLyricsEditor } from './MobileLyricsEditor';
+import type { PlaybackCollectionDetail } from '../../types';
+import { collectionIdentity, type AlbumNavigate } from '../../utils/albumCover';
+import type { useProfileCollections } from '../../hooks/useProfileCollections';
+import type { CollectionKey } from '../../types';
+import { ProfileSongCollection } from '../profile/ProfileSongCollection';
+import { AccountCollectionStatus } from '../profile/AccountCollectionStatus';
 
 import React, { useMemo, useState, useRef, useEffect } from 'react';
 import { View, Song, Playlist, Album, BackgroundMode } from '../../types';
@@ -9,8 +16,9 @@ import { MobileSearch } from './MobileSearch';
 import { MobileProfile } from './MobileProfile'; 
 import { MobileSearchResults } from './MobileSearchResults'; 
 import { PlaylistDetail } from '../PlaylistDetail'; 
-import { usePlayerContext } from '../../contexts/PlayerContext';
-import { MobilePlayer } from './MobilePlayer'; 
+import { usePlayerShell, usePlayerReader } from '../../hooks/usePlayerSubscriptions';
+
+import { SubscribedMobilePlayer as MobilePlayer } from './MobilePlayer';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useBackend } from '../../hooks/useBackend';
 import { useStorageSources } from '../../hooks/useStorageSources';
@@ -39,6 +47,10 @@ import {
 
 // Props passed from App.tsx
 interface MobileLayoutProps {
+  profileData: ReturnType<typeof useProfileCollections>;
+  onProfileCollection: (key: CollectionKey) => void;
+  downloadEntry: {tab:'downloading'|'downloaded';sequence:number};
+  onEditPlaylist?: (id: string) => void;
     currentView: View;
     onNavigate: (view: View) => void;
     
@@ -53,13 +65,13 @@ interface MobileLayoutProps {
     playlists: Playlist[];
     albums?: Album[]; 
     activePlaylistId?: string | null;
-    activeAlbum?: { info: any, songs: Song[] } | null;
+    activeAlbum?: PlaybackCollectionDetail | null;
     sortedSongs?: Song[];
     
     // Actions
     handlePlaySong: (song: Song, openPlayer?: boolean, context?: Song[]) => void;
     onNavigatePlaylist?: (id: string) => void;
-    onPlayAlbum?: (id: string) => void;
+    onPlayAlbum?: AlbumNavigate;
     handleToggleLike?: (song: Song) => Promise<boolean | null>;
     handleContextMenu: (e: React.MouseEvent, song: Song, context?: Song[], theme?: 'light' | 'dark') => void; 
     onCreatePlaylist?: () => void;
@@ -82,7 +94,8 @@ interface MobileLayoutProps {
 }
 
 export const MobileLayout: React.FC<MobileLayoutProps> = (props) => {
-    const player = usePlayerContext();
+    const player = usePlayerShell();
+  const playerReader = usePlayerReader();
     const { showToast } = useToast();
     const [isPlayerOpen, setIsPlayerOpen] = useState(false);
     const [isSearchOpen, setIsSearchOpen] = useState(false);
@@ -190,7 +203,7 @@ export const MobileLayout: React.FC<MobileLayoutProps> = (props) => {
     const getSourceColor = (type: string) => {
         switch (type) {
             case 'webdav': return 'bg-blue-50 text-blue-500';
-            case 'ftp': return 'bg-indigo-50 text-indigo-500';
+            case 'ftp': return 'bg-blue-50 text-blue-500';
             case 'smb': return 'bg-amber-50 text-amber-600';
             default: return 'bg-slate-100 text-slate-500';
         }
@@ -236,7 +249,7 @@ export const MobileLayout: React.FC<MobileLayoutProps> = (props) => {
                         onSearchClick={() => setIsSearchOpen(true)}
                         // New Props for Bento Grid
                         playlists={props.playlists}
-                        albums={props.albums || []}
+                        albums={(props.albums || []).map(album => ({ ...album, id: collectionIdentity(album) }))}
                         onNavigate={props.onNavigate}
                         onNavigateToAlbums={() => {
                             setLibraryTab('albums');
@@ -392,7 +405,7 @@ export const MobileLayout: React.FC<MobileLayoutProps> = (props) => {
                         }}
                         activeSource={props.activeCloudSource}
                         isLoading={props.activeCloudSource === 'backend' ? backend.isLoading : props.webDavLibrary.isLoading}
-                        onContextMenu={(e, s) => props.handleContextMenu(e, s)}
+                        onContextMenu={(e, s) => props.handleContextMenu(e, s, filesToShow.filter(f => f.type !== 'directory' && (f.url || f.id)))}
                         onScan={() => {
                             if (props.activeCloudSource === 'backend' && backend.currentSourceId) {
                                 startScan(backend.currentSourceId);
@@ -427,10 +440,11 @@ export const MobileLayout: React.FC<MobileLayoutProps> = (props) => {
                     </>
                 );
             case View.PLAYLISTS:
+                if (props.profileData.collections.playlists.status !== 'ready') return <AccountCollectionStatus state={props.profileData.collections.playlists} onRetry={() => { void (props.profileData.session.status === 'ready' ? props.profileData.refresh() : props.profileData.retryIdentity()); }} />;
                 return (
                     <MobileLibrary 
                         playlists={props.playlists}
-                        albums={props.albums || []} 
+                        albums={(props.albums || []).map(album => ({ ...album, id: collectionIdentity(album) }))}
                         currentTab={libraryTab}
                         onTabChange={setLibraryTab}
                         onNavigatePlaylist={(id) => {
@@ -439,14 +453,14 @@ export const MobileLayout: React.FC<MobileLayoutProps> = (props) => {
                         }}
                         onNavigateAlbum={(id) => {
                             setLibraryTab('albums');
-                            if (props.onPlayAlbum) props.onPlayAlbum(id);
+                            if (props.onPlayAlbum) props.onPlayAlbum(id, props.albums?.find(album => collectionIdentity(album) === id));
                         }}
                         onCreatePlaylist={props.onCreatePlaylist}
                     />
                 );
             case View.PROFILE:
                 return (
-                    <MobileProfile 
+                    <MobileProfile profileData={props.profileData} onProfileCollection={props.onProfileCollection}
                         onNavigateDownloads={() => props.onNavigate(View.LOCAL_DOWNLOADS)}
                         onNavigateHistory={() => props.onNavigate(View.RECENTLY_PLAYED)}
                         onNavigateFavorites={() => props.onNavigate(View.FAVORITES)}
@@ -455,7 +469,7 @@ export const MobileLayout: React.FC<MobileLayoutProps> = (props) => {
             case View.LOCAL_DOWNLOADS:
                 return (
                     <div className="h-full pb-20">
-                        <LocalDownloads 
+                        <LocalDownloads key={props.downloadEntry.sequence} initialTab={props.downloadEntry.tab} confirmedState={props.downloads.confirmedDownloads} onRetryDownloads={props.downloads.refresh}
                             downloads={props.downloads.downloadQueue}
                             uploads={props.uploads.uploadQueue}
                             onPause={props.downloads.handleDownloadAction.pause}
@@ -483,78 +497,17 @@ export const MobileLayout: React.FC<MobileLayoutProps> = (props) => {
                     </div>
                 );
             case View.RECENTLY_PLAYED:
-                return (
-                    <div className="pt-6 px-4 pb-32 min-h-full">
-                        <div className="flex items-center gap-2 mb-6">
-                             <button 
-                                onClick={() => props.onNavigate(View.PROFILE)} 
-                                className="w-10 h-10 flex items-center justify-center rounded-full bg-white border border-slate-200 text-slate-500 hover:text-slate-800 hover:border-slate-300 transition-all shadow-sm active:scale-95"
-                             >
-                                 <ChevronLeft size={24} className="-ml-0.5"/>
-                             </button>
-                             <span className="text-sm font-bold text-slate-400 uppercase tracking-wider">我的历史</span>
-                        </div>
-
-                        <div className="mb-6 px-1">
-                            <h1 className="text-3xl font-black text-slate-800 mb-1">最近播放</h1>
-                            <p className="text-slate-400 text-sm font-bold">{props.historySongs.length} 首歌曲</p>
-                        </div>
-
-                        <div className="flex items-center gap-3 mb-6 px-1">
-                             <button 
-                                onClick={() => props.historySongs.length > 0 && props.handlePlaySong(props.historySongs[0], true, props.historySongs)}
-                                disabled={props.historySongs.length === 0}
-                                className="flex-1 bg-blue-600 text-white rounded-full py-3 px-6 font-bold text-sm shadow-lg shadow-blue-200 flex items-center justify-center gap-2 active:scale-95 transition-transform disabled:opacity-50 disabled:shadow-none"
-                             >
-                                 <Play size={18} fill="currentColor" /> 播放全部
-                             </button>
-                             <button 
-                                className="w-12 h-12 flex items-center justify-center rounded-full bg-white border border-slate-200 text-slate-500 shadow-sm active:scale-95 transition-transform"
-                                title="随机播放"
-                             >
-                                 <Shuffle size={20} />
-                             </button>
-                        </div>
-                        
-                        {/* Reusing existing SongList but it's safe now */}
-                        <div className="px-2">
-                            {props.historySongs.map((song, i) => (
-                                <div 
-                                    key={song.id}
-                                    onClick={() => props.handlePlaySong(song, true, props.historySongs)}
-                                    className="flex items-center gap-3 py-2 border-b border-slate-50 last:border-0"
-                                >
-                                    <span className="w-6 text-center text-xs font-bold text-slate-300">{i + 1}</span>
-                                    <div className="flex-1 min-w-0">
-                                        <div className="text-sm font-bold text-slate-800 truncate">{song.title}</div>
-                                        <div className="text-xs text-slate-400 truncate">{song.artist}</div>
-                                    </div>
-                                    <button 
-                                        onClick={(e) => props.handleContextMenu(e, song)} 
-                                        className="p-2 text-slate-300 active:text-slate-600"
-                                    >
-                                        <MoreHorizontal size={18} />
-                                    </button>
-                                </div>
-                            ))}
-                        </div>
-                    </div>
-                );
+            case View.FAVORITES: {
+                const kind = props.currentView === View.FAVORITES ? 'favorites' : 'history';
+                return <ProfileSongCollection onPlayNext={player.handlePlayNext} currentSongId={player.currentSong?.id || null} isPlaying={player.isPlaying} onRetry={() => { void (props.profileData.session.status === 'ready' ? props.profileData.refresh() : props.profileData.retryIdentity()); }} kind={kind} state={props.profileData.collections[kind]} manager={props.profileData.lists[kind]} songs={props.sortedSongs} onPlay={props.handlePlaySong} onContextMenu={props.handleContextMenu} onToggleLike={props.handleToggleLike} onBack={() => props.onNavigate(View.PLAYLISTS)} currentSort={props.sortType} sortDirection={props.sortDirection} onSort={props.toggleSort} />;
+            }
             default:
-                if (props.currentView === View.PLAYLIST_DETAIL || props.currentView === View.FAVORITES || props.currentView === View.FRESH_ARRIVALS) {
+                if (props.currentView === View.PLAYLIST_DETAIL || props.currentView === View.FRESH_ARRIVALS) {
                     
                     let displayPlaylist: any = null;
                     const songsToRender = props.sortedSongs || [];
 
-                    if (props.currentView === View.FAVORITES) {
-                        displayPlaylist = { 
-                            id: 'favorites', 
-                            name: '我的收藏', 
-                            trackCount: songsToRender.length, 
-                            songs: songsToRender,
-                            coverUrl: '' 
-                        };
-                    } else if (props.currentView === View.FRESH_ARRIVALS) {
+                    if (props.currentView === View.FRESH_ARRIVALS) {
                         displayPlaylist = { 
                             id: 'fresh', 
                             name: '最新上架', 
@@ -564,10 +517,10 @@ export const MobileLayout: React.FC<MobileLayoutProps> = (props) => {
                         };
                     } else if (props.activeAlbum) {
                         displayPlaylist = {
-                            id: props.activeAlbum.info.id,
+                            id: collectionIdentity(props.activeAlbum.info),
                             name: props.activeAlbum.info.title || '未知专辑',
                             description: `${props.activeAlbum.info.artist} • ${props.activeAlbum.info.songCount} 首歌曲`,
-                            coverUrl: props.activeAlbum.info.coverUrl,
+                            coverUrl: props.activeAlbum.info.coverUrl, coverCandidates: props.activeAlbum.info.coverCandidates,
                             trackCount: songsToRender.length,
                             songs: songsToRender
                         };
@@ -589,11 +542,12 @@ export const MobileLayout: React.FC<MobileLayoutProps> = (props) => {
                         <div className="pb-32 h-full overflow-y-auto">
                              <PlaylistDetail 
                                 playlist={displayPlaylist}
+                                onEdit={!props.activeAlbum && props.playlists.some(p => p.id === displayPlaylist.id) ? props.onEditPlaylist : undefined}
                                 songs={songsToRender} 
                                 currentSongId={player.currentSong?.id || null}
                                 isPlaying={player.isPlaying}
                                 onPlay={(s, o) => props.handlePlaySong(s, o, songsToRender)}
-                                onContextMenu={(e, s) => props.handleContextMenu(e, s)} 
+                                onContextMenu={(e, s) => props.handleContextMenu(e, s, songsToRender)}
                                 currentSort={props.sortType}
                                 sortDirection={props.sortDirection}
                                 onSort={props.toggleSort}
@@ -653,6 +607,7 @@ export const MobileLayout: React.FC<MobileLayoutProps> = (props) => {
                 onPrev={player.handlePrev}
             />
 
+            <MobileLyricsEditor />
             {/* Search Overlay */}
             <MobileSearch 
                 isOpen={isSearchOpen} 
@@ -675,16 +630,13 @@ export const MobileLayout: React.FC<MobileLayoutProps> = (props) => {
                     onNext={player.handleNext}
                     onPrev={player.handlePrev}
                     onSeek={player.handleSeek}
-                    currentTime={player.currentTime}
-                    duration={player.duration}
                     playMode={player.playMode}
                     onToggleMode={player.togglePlayMode}
                     onToggleLike={(s) => props.handleToggleLike && props.handleToggleLike(s)}
                     onClose={() => setIsPlayerOpen(false)}
                     bgMode={BackgroundMode.SQUARE}
                     onContextMenu={(e, s) => props.handleContextMenu(e, s, undefined, 'dark')} 
-                    playQueue={player.playQueue}
-                    onPlay={(s) => props.handlePlaySong(s, false, player.playQueue)}
+                    onPlay={(s) => props.handlePlaySong(s, false, playerReader.playQueue)}
                     onPlayNext={(s) => {
                         player.handlePlayNext(s);
                         showToast("下一首播放", "play_next");

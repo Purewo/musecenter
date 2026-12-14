@@ -1,0 +1,25 @@
+// Receives actual isolated Flask responses; no browser or network access.
+import fs from 'node:fs';
+import vm from 'node:vm';
+import assert from 'node:assert/strict';
+import ts from 'typescript';
+const responses = JSON.parse(fs.readFileSync(0, 'utf8'));
+const module = { exports: {} };
+const source = fs.readFileSync(new URL('../utils/uploadOutcome.ts', import.meta.url), 'utf8');
+vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { module, exports: module.exports });
+const { parseUploadResponse } = module.exports;
+const parse = r => parseUploadResponse(r.status, JSON.stringify(r.body));
+const song = parse(responses.success);
+assert.ok(song.id);
+assert.equal(song.sourceId, 'src-local-upload');
+assert.throws(() => parse(responses.failure), e => e.outcome === 'failed' && e.message.includes('simulated'));
+const batch = parse(responses.mixed);
+assert.equal(batch.successCount, 1);
+assert.equal(batch.failedCount, 1);
+assert.equal(batch.ok.length, 1);
+assert.equal(batch.failed.length, 1);
+assert.equal(responses.history.body.code, 20000);
+const history = responses.history.body.data.items;
+assert.ok(history.some(h => h.status === 'success' && String(h.songId) === String(song.id)));
+assert.ok(history.some(h => h.status === 'failed' && h.songId == null));
+console.log('Flask -> TypeScript upload success/failure/mixed/history contract passed');

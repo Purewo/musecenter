@@ -1,0 +1,771 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "MuseCenter single-song share API candidate",
+    "version": "song-share-1.0.0",
+    "description": "Business authorization, public info and scoped cached assets only. Audio route is reserved for downstream storage implementation. Not installed into live OpenAPI distribution."
+  },
+  "paths": {
+    "/api/shares": {
+      "post": {
+        "security": [
+          {
+            "LoginJWT": []
+          }
+        ],
+        "summary": "Create one grant with fixed server-assigned 86400-second lifetime",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "songId"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "songId": {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^[0-9]+$"
+                      },
+                      {
+                        "type": "integer",
+                        "minimum": 1,
+                        "format": "int64"
+                      }
+                    ]
+                  }
+                }
+              },
+              "example": {
+                "songId": "277"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Created share (no-store)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/CreatedShare"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Sanitized error envelope; see x-client-contract.errors.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sanitized error envelope; see x-client-contract.errors.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sanitized error envelope; see x-client-contract.errors.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Sanitized error envelope; see x-client-contract.errors.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Sanitized error envelope; see x-client-contract.errors.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Sanitized error envelope; see x-client-contract.errors.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Sanitized error envelope; see x-client-contract.errors.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/shares/{shareToken}": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "shareToken",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "description": "Dedicated URL-safe share credential. Does not authorize login APIs."
+        }
+      ],
+      "get": {
+        "security": [],
+        "summary": "Anonymous share-scoped public song and sharer info",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "songId",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional, must match bound song; no source overrides."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Public metadata (no-store, no-referrer)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/PublicShareInfo"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Sanitized error envelope; see x-client-contract.errors.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sanitized error envelope; see x-client-contract.errors.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Sanitized error envelope; see x-client-contract.errors.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Sanitized error envelope; see x-client-contract.errors.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Sanitized error envelope; see x-client-contract.errors.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Sanitized error envelope; see x-client-contract.errors.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/shares/{shareToken}/cover": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "shareToken",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "description": "Dedicated URL-safe share credential. Does not authorize login APIs."
+        }
+      ],
+      "get": {
+        "security": [],
+        "summary": "Read grant-scoped existing cover bytes (implicit HEAD also validates)",
+        "responses": {
+          "200": {
+            "description": "Image bytes after full grant check, no-store",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/webp": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Sanitized error envelope; see x-client-contract.errors.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sanitized error envelope; see x-client-contract.errors.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Sanitized error envelope; see x-client-contract.errors.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Sanitized error envelope; see x-client-contract.errors.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Sanitized error envelope; see x-client-contract.errors.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Sanitized error envelope; see x-client-contract.errors.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/shares/{shareToken}/avatar": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "shareToken",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "description": "Dedicated URL-safe share credential. Does not authorize login APIs."
+        }
+      ],
+      "get": {
+        "security": [],
+        "summary": "Read grant-scoped existing avatar bytes (implicit HEAD also validates)",
+        "responses": {
+          "200": {
+            "description": "Image bytes after full grant check, no-store",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/webp": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Sanitized error envelope; see x-client-contract.errors.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sanitized error envelope; see x-client-contract.errors.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Sanitized error envelope; see x-client-contract.errors.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Sanitized error envelope; see x-client-contract.errors.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Sanitized error envelope; see x-client-contract.errors.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Sanitized error envelope; see x-client-contract.errors.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "LoginJWT": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    },
+    "schemas": {
+      "PublicShareInfo": {
+        "type": "object",
+        "required": [
+          "shareId",
+          "createdAt",
+          "expiresAt",
+          "sharer",
+          "song"
+        ],
+        "properties": {
+          "shareId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "createdAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "expiresAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sharer": {
+            "type": "object",
+            "required": [
+              "nickname",
+              "avatarUrl"
+            ],
+            "properties": {
+              "nickname": {
+                "type": "string",
+                "nullable": true
+              },
+              "avatarUrl": {
+                "type": "string",
+                "nullable": true
+              }
+            }
+          },
+          "song": {
+            "type": "object",
+            "required": [
+              "id",
+              "title",
+              "artist",
+              "duration",
+              "coverUrl"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "artist": {
+                "type": "string"
+              },
+              "duration": {
+                "type": "integer"
+              },
+              "coverUrl": {
+                "type": "string",
+                "nullable": true
+              }
+            }
+          }
+        }
+      },
+      "CreatedShare": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PublicShareInfo"
+          },
+          {
+            "type": "object",
+            "required": [
+              "shareToken",
+              "pagePath"
+            ],
+            "properties": {
+              "shareToken": {
+                "type": "string",
+                "description": "Opaque dedicated share credential, never a login JWT."
+              },
+              "pagePath": {
+                "type": "string",
+                "description": "Application-relative page route, e.g. share/<credential>; compose with actual public app base."
+              }
+            }
+          }
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer"
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "nullable": true,
+            "example": null
+          }
+        }
+      }
+    }
+  },
+  "x-client-contract": {
+    "version": "song-share-1.0.0",
+    "scope": "Business/auth/public-info candidate only. Actual share audio/Range streaming is the next backend_storage step; independent frontend page, full public URL, UI, release and live probes belong to later frozen steps. No browser or private storage I/O performed here.",
+    "endpoints": [
+      {
+        "method": "POST",
+        "path": "/api/shares",
+        "authentication": "Existing access JWT in Authorization: Bearer <login JWT>; active persisted User required.",
+        "body": {
+          "songId": "string or integer positive signed-64-bit MediaFile.id"
+        },
+        "rules": "Exactly one JSON property songId; nickname/creatorId/createdAt/expiresAt/storage URL/path/TTL cannot be supplied. User identity comes from current_user_id then the persisted User. Existing library is shared/public-readable; no song ownership/ACL exists. Ordinary active users and admins may share a recorded-available library song.",
+        "response": "{code:20000,message:'success',data:PublicShareInfo + {shareToken:string,pagePath:'share/<shareToken>'}}"
+      },
+      {
+        "method": "GET",
+        "path": "/api/shares/{shareToken}",
+        "authentication": "Anonymous recipients allowed only after signed grant validation; a recipient login header never selects the sharer.",
+        "parameters": "Optional query songId must match the bound song. Unknown or repeated query keys are rejected with 400. Requesting with no songId returns only the bound song.",
+        "response": "{code:20000,message:'success',data:PublicShareInfo}; no login token, raw storage path/config/source ID, creator login ID, username, password hash or arbitrary library list."
+      },
+      {
+        "method": "GET/HEAD",
+        "path": "/api/shares/{shareToken}/cover",
+        "authentication": "Same grant validation on every request including HEAD/conditional requests; query parameters rejected.",
+        "response": "Existing cached effective song-cover bytes. Manual cover has precedence over embedded. Missing/invalid cached cover => 404, and info.coverUrl=null when absent; no remote cover download."
+      },
+      {
+        "method": "GET/HEAD",
+        "path": "/api/shares/{shareToken}/avatar",
+        "authentication": "Same grant validation; query parameters rejected.",
+        "response": "Only an existing safe app-local /static/avatars/ image. No arbitrary filesystem/URL lookup. A safe external allowlisted URL is returned in info instead and is never fetched by backend."
+      }
+    ],
+    "publicInfo": {
+      "shareId": "32-hex random persisted grant ID",
+      "createdAt": "integer Unix epoch seconds, assigned once by server",
+      "expiresAt": "integer Unix epoch seconds, fixed createdAt+86400",
+      "sharer": {
+        "nickname": "Current User.nickname only, nullable if truly unset; never accepts client nickname or falls back to private login identifiers.",
+        "avatarUrl": "nullable. Safe app-local image becomes an expiring /api/shares/<token>/avatar URL; trusted public external HTTPS origin may be returned only when explicitly allowlisted, without userinfo/query/fragment/private literal addresses. Missing/unsafe/unapproved avatars are null. Client image failure uses a neutral placeholder."
+      },
+      "song": {
+        "id": "string bound MediaFile.id",
+        "title": "Current persisted title or 未命名歌曲 if absent; no file_path fallback",
+        "artist": "Current persisted artist or 未知歌手 if absent",
+        "duration": "Existing persisted duration in seconds, or 0 if absent",
+        "coverUrl": "nullable scoped API path /api/shares/<token>/cover; does not return private storage or arbitrary cache paths."
+      }
+    },
+    "lifetime": {
+      "seconds": 86400,
+      "precision": "integer seconds",
+      "creation": "now_epoch() from server at grant creation; row committed once. Database CheckConstraint enforces expires_at=created_at+86400.",
+      "validation": "Valid iff created_at <= now_epoch() < expires_at, the dedicated signature/payload, row binding, creator and song/source checks all pass. now==expires_at is HTTP 410 with no grace period.",
+      "noRenewal": "GET, HEAD, refresh, Range checks and restarts do not update times or create grants. New POST creates a distinct grant and new lifetime; do not silently POST on page open, refresh or playback retry.",
+      "restart": "Grant rows persist in database and token signing uses the existing persisted SECRET_KEY plus a separate salt. Restart with the same database/key preserves expiry. Rotating that key invalidates old signatures rather than renewing them.",
+      "preview": "Credential TTL is independent from supervised preview uptime. No guarantee that a temporary preview remains online for 24 hours."
+    },
+    "credential": {
+      "implementation": "itsdangerous.URLSafeSerializer, salt musecenter-song-share-v1, existing SECRET_KEY. Reuses existing signing dependency; deliberately does not reuse generate_preview_token because that payload can include path/config.",
+      "payload": "Only {v:1,shareId:<32-hex>,songId:<bound string>}. Opaque to clients, not a login JWT. Do not put access JWTs or storage credentials in links.",
+      "persistence": "SongShare row stores id, song_id, creator_id, binding_hash, created_at, expires_at; no plaintext share credential, login JWT or storage configuration copied into the table.",
+      "binding": "Server-only SHA-256 over song id/source id/file path/file size/media creation timestamp, source type/config_json and creator id/account creation timestamp. Changes that repoint the song/source or reuse an account ID invalidate existing grants. Song title/artist/cover, password/role or public nickname updates do not extend expiry or change the target.",
+      "deletion": "No new revoke/delete/cleanup endpoint or background job in this step. Unknown signed grant =>404; absent/disabled creator=>410; absent song=>404. References intentionally use logical IDs and are validated at read time; deletion does not cascade into other tables."
+    },
+    "availability": {
+      "metadataPrecheck": "MediaFile exists with a path, StorageSource exists, is connected, and type is one of local/webdav/smb/ftp/sftp. No adapter instantiation, remote stat, source scan or private audio download occurs during create/info.",
+      "actualMedia": "A connected DB status is not proof that upstream bytes exist/read successfully. The storage step must reject missing/unreadable/broken upstream media safely before returning audio and share no private error strings.",
+      "cache": "Cover lookup is local existing image cache only, accepting 32/64-hex IDs. Assets and JSON return Cache-Control:no-store, Referrer-Policy:no-referrer and X-Content-Type-Options:nosniff."
+    },
+    "avatarPolicy": {
+      "default": "External avatar allowlist is empty; no external avatar is returned until an operator has vetted a public image origin. App-local safe existing avatars work without that list.",
+      "configuration": "Config.SONG_SHARE_PUBLIC_AVATAR_ORIGINS, loaded from comma-separated MUSECENTER_PUBLIC_AVATAR_ORIGINS. No live configuration changed.",
+      "checks": "HTTPS, exact allowed origin, no query/fragment/userinfo, valid port, no localhost/internal names or private/reserved literal IPs; local image must resolve inside app.static_folder/avatars and have an image suffix. Backend never fetches remote avatars; client must handle unavailable hosts."
+    },
+    "errors": [
+      {
+        "http": 400,
+        "code": 40000,
+        "message": "请求无效",
+        "when": "Invalid create body/song ID, unsupported/ambiguous public query parameters."
+      },
+      {
+        "http": 401,
+        "code": 41001,
+        "message": "authentication required",
+        "when": "Create without valid login or without an active persisted account. Existing require_auth supplies this same auth envelope."
+      },
+      {
+        "http": 403,
+        "code": 41003,
+        "message": "分享无效",
+        "when": "Malformed/tampered/wrong-purpose credential; token/song row mismatch; requested song mismatch; song/source binding changed; clock before creation."
+      },
+      {
+        "http": 404,
+        "code": 40400,
+        "message": "分享不存在",
+        "when": "Validly signed but unknown grant ID."
+      },
+      {
+        "http": 404,
+        "code": 40401,
+        "message": "歌曲不可用",
+        "when": "Bound song missing or path absent."
+      },
+      {
+        "http": 404,
+        "code": 40400,
+        "message": "图片不可用",
+        "when": "Requested scoped cover/local avatar unavailable."
+      },
+      {
+        "http": 410,
+        "code": 41000,
+        "message": "分享已失效",
+        "when": "now>=expires_at or creator missing/disabled."
+      },
+      {
+        "http": 503,
+        "code": 50300,
+        "message": "歌曲暂不可用",
+        "when": "Source missing/offline/unsupported type."
+      },
+      {
+        "http": 500,
+        "code": 50000,
+        "message": "分享暂不可用",
+        "when": "Unexpected DB/cache/internal failure; no internal exception text in response."
+      }
+    ],
+    "errorEnvelope": "All JSON errors are {code,message,data:null}, never exception/storage details. Metadata and media routes must preserve the same grant failures and fixed-time decision.",
+    "mediaConsumer": {
+      "status": "Required downstream implementation, not an audio endpoint shipped by this candidate.",
+      "reservedRoute": "GET/HEAD /api/shares/{shareToken}/stream",
+      "imports": [
+        "from app.services.song_share_service import resolve_song_share, ShareError, now_epoch",
+        "from app.api.shares import share_error_response, share_server_error"
+      ],
+      "validationMethod": "resolve_song_share(token, expected_song_id=None) -> ShareGrant(share,song,creator,source). This helper is usable now and tested. It rechecks signature, fixed expiry, row/song match, actor active status, recorded availability and server-only target fingerprint without renewal.",
+      "handlerRules": [
+        "Resolve the URL credential on EVERY info/media/HEAD/Range request before contacting an adapter. Use grant.song.id exclusively. Optional caller songId, if supported, must be passed as expected_song_id; do not accept source/path/url/host/mode overrides.",
+        "Handle ShareError through share_error_response; unexpected errors through sanitized responses. ShareGrant/ORM source/config objects are INTERNAL and must never be serialized or returned.",
+        "Reuse range-capable storage/player machinery through a restricted, forced proxy path; do not return upstream redirects or private Location headers, raw adapters errors or arbitrary content/header metadata. Never forward login/share credentials to the upstream.",
+        "Do not let this credential pass require_auth or authorize existing non-share writes/lookup APIs. Preserve existing normal endpoint permissions; this step does not alter legacy public library/stream policy.",
+        "Recheck authorization for every new request/seek/Range; do not mint a refreshed link or cache a ShareGrant across requests. Stop granting reads at expiry; a streaming implementation must not convert buffering/retries into renewed authorization.",
+        "Existing player_service.stream_file may canonicalize a legacy WebDAV path and commit media.file_path. The share path must resolve canonical paths read-only, or it will change the stored target fingerprint and invalidate its own grant. Do not silently rewrite the grant binding or its lifetime.",
+        "Actual upstream file availability, safe redirect handling, finite timeouts, correct 200/206/416/HEAD and proxy header behavior require storage-role tests on isolated data. They are not claimed here."
+      ],
+      "editBoundary": "Consume this commit first. Add the stream handler to app/api/shares.py or a coordinated module using the same prefix; no duplicate SongShare model/migration/validator and no independent library.py schema changes. Shared serialization/business validator are owned by this candidate."
+    },
+    "frontendConsumer": {
+      "pagePath": "POST returns application-relative pagePath='share/<token>', with NO leading slash, scheme or backend host. It is a page route, not a stream/download URL.",
+      "fullUrl": "Use the project's effective explicit public site base URL if present and valid; otherwise current access origin plus actual app base/deployment prefix. Preserve protocol, host, explicit port and prefix. Resolve pagePath against a base ending in /. Do not infer frontend origin from the backend request Host, hardcode localhost/backend domains, invent a domain or put a login JWT in the link. Implement direct-open/refresh fallback to the independent page.",
+      "apiAssets": "API paths in this contract are logical /api paths. Reuse existing API/client/proxy base resolution so a deployment prefix is preserved for info, artwork and the later stream route.",
+      "load": "The independent page fetches only this grant's public info and the storage role's restricted stream; do not mount global library, account menu, scanning/downloading or unrelated queue loaders. No create request on anonymous page load/refresh.",
+      "render": "Necessary current title/artist/artwork, actual public sharer nickname/safe avatar and minimal playback controls only. No feature/tutorial/technical/marketing paragraphs, no 无需登录 or 24小时有效 explanatory copy. Error UI is a short status and necessary retry/action. Rename modal action to 复制分享链接.",
+      "playback": "Try normal autoplay once; if rejected use a standard play button and preserve expected player behavior. Browser autoplay policy cannot be bypassed or promised away.",
+      "privacy": "Set no-referrer for the share HTML page too, not merely the API; do not leak credential-bearing paths in external navigation/referrers, telemetry or login-token fields. Handle missing avatar/cover neutrally. Do not render this developer contract as product copy.",
+      "storageDependency": "Wait for and verify both this API handoff and the next storage/media handoff before wiring playable URLs; stream route is reserved here, not yet live."
+    },
+    "migration": {
+      "revision": "007_song_share",
+      "downRevision": "006_playlist_cover",
+      "effects": "Creates only song_share and 3 indexes plus fixed-lifetime CHECK. Existing user/media/storage/playlist rows and cover migration are unchanged.",
+      "application": "Use existing Flask-Migrate upgrade in a later authorized integration/release. create_all is insufficient for migration bookkeeping. No live migration run in this Assignment."
+    },
+    "compatibility": "No edits to user.py (parallel profile data work), library.py, player.py, storage.py, crypto/JWT/auth internals or frontend. app/__init__.py only registers shares prefix; app/models/__init__.py only imports new model. Existing playlist-cover work is retained. Parallel profile candidate f7e05e7 remains preserved separately and is not silently bundled/integrated into this share-only delta.",
+    "release": "Candidate only, no live publication/health/proxy/browser claims. Downstream integration owns combining serial outputs and controlled release verification. Record actual deployment revision and real preview expiry separately from the grant TTL; final project status remains 待用户浏览器验收."
+  }
+}

@@ -1,0 +1,25 @@
+// Non-browser state and serial-request tests with a fake scheduler.
+import assert from 'node:assert/strict';
+import { build } from 'esbuild';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+const out = join(process.env.TEMP, 'scan-broadcast.cjs');
+await build({ entryPoints: ['components/cloud/ScanBroadcastPanel.tsx'], outfile: out, bundle: true, platform: 'node', format: 'cjs', jsx: 'automatic' });
+const { nextScanBroadcast: next, createScanPoller } = createRequire(import.meta.url)(out);
+const active = { isScanning: true, processedCount: 12, currentFile: 'very long song.mp3', currentSourceId: 'a', phase: 'scanning' };
+let state = next({ mode: 'idle' }, active); assert.equal(state.mode, 'active');
+state = next(state); assert.equal(state.mode, 'lost'); assert.equal(state.snapshot.processedCount, 12);
+state = next(state, { ...active, processedCount: 13 }); assert.equal(state.mode, 'active');
+state = next(state, { ...active, isScanning: false, phase: 'done' }); assert.equal(state.mode, 'done');
+assert.equal(next({ mode: 'idle' }, { ...active, isScanning: false, phase: 'done' }).mode, 'idle');
+assert.equal(next({ mode: 'active', snapshot: active }, { ...active, isScanning: false, phase: 'done', errors: ['failed file'] }).mode, 'failed');
+assert.equal(next({ mode: 'active', snapshot: active }, { ...active, isScanning: false, phase: 'cancelled' }).mode, 'stopped');
+let resolve, count = 0, results = [], timers = new Map(), serial = 0;
+const poller = createScanPoller(() => { count++; return new Promise(r => resolve = r); }, s => results.push(s), fn => { timers.set(++serial, fn); return serial; }, id => timers.delete(id));
+const request = poller.poll(); await poller.poll(); assert.equal(count, 1); assert.equal(timers.size, 0);
+resolve(active); await request; assert.equal(results.length, 1); assert.equal(timers.size, 1);
+const late = poller.poll(); assert.equal(timers.size, 0); poller.dispose(); resolve(active); await late;
+assert.equal(results.length, 1); assert.equal(timers.size, 0);
+const failed = createScanPoller(async () => { throw Error('offline'); }, s => results.push(s), () => 99, () => {});
+await failed.poll(); assert.equal(results.at(-1), undefined); failed.dispose();
+console.log('PASS: existing scan, sampled updates, loss/recovery, truthful completion/error/stop, idle history, serial requests, wakeup, disposal and failed reads; no browser');

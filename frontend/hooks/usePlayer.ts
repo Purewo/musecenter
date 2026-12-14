@@ -1,35 +1,85 @@
+import { getPlaybackTransportMode, subscribePlaybackTransportMode } from '../utils/playbackTransportPreference';
 
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { Song, PlayMode } from '../types';
 import { resolveAudioUrl, cleanupAudio } from '../utils/audioPlayer';
 import { apiClient } from '../utils/apiClient';
+import { accountSession } from '../utils/accountSession';
+import { readAudioProgress, seekAudio } from '../utils/audioPlayback';
+import { useSongMetadataUpdates } from './useSongMetadataUpdates';
+import { songMetadataUpdates } from '../utils/songMetadataUpdates';
+import { createEffectivePlay } from '../utils/effectivePlay';
+import { notifyCollectionsChanged } from '../utils/profileEvents';
+import { libraryPlaybackBuffer, playbackScope } from '../utils/libraryPlaybackBuffer';
+import type { BufferState } from '../utils/playbackBuffer';
+
+import { createNextSongSelection } from '../utils/nextSongSelection';
 
 type ActivePlayer = 'A' | 'B';
 
 export const usePlayer = () => {
-  const [currentSong, setCurrentSong] = useState<Song | null>(null);
-  const [isPlaying, setIsPlaying] = useState<boolean>(false);
-  const [playQueue, setPlayQueue] = useState<Song[]>([]);
+  const buffer = useRef<ReturnType<typeof libraryPlaybackBuffer>|null>(null);
+  const bufferUnsubscribe = useRef<(()=>void)|undefined>(undefined);
+  const playIntent = useRef(false);
+  const [bufferState,setBufferState] = useState<BufferState>({phase:'idle',cache:'none',bytes:0,attempt:0,message:'',autoplayBlocked:false});
+  const audible = useRef(false);
+  const effective = useMemo(()=>createEffectivePlay(apiClient.recordPlayEvent, ()=>{
+      const auth=accountSession.getSnapshot();
+      return auth.status==='ready' ? JSON.stringify([auth.identity?.key,auth.generation]) : null;
+  }, ()=>{ notifyCollectionsChanged(['history']); window.dispatchEvent(new Event('search:ranking-changed')); }), []);
+  const beginEffective = (song: Song)=>{ audible.current=false; effective.begin(song.source==='backend' ? String(song.song_id || song.id) : '', song.durationSec || 0); };
+  const [currentSong, setRawCurrentSong] = useState<Song | null>(null);
+  const setCurrentSong = useCallback((update: React.SetStateAction<Song | null>) => setRawCurrentSong(previous => {
+      const next = typeof update === 'function' ? update(previous) : update;
+      return next ? songMetadataUpdates.reconcile(next) : null;
+  }), []);
+  const [isPlaying, setRawIsPlaying] = useState<boolean>(false);
+  const setIsPlaying = useCallback((update:React.SetStateAction<boolean>)=>{
+      const next=typeof update==='function'?update(playIntent.current):update;
+      playIntent.current=next;setRawIsPlaying(next);buffer.current?.intent(next);
+  },[]);
+  const [playQueue, setRawPlayQueue] = useState<Song[]>([]);
+  const setPlayQueue = useCallback((update: React.SetStateAction<Song[]>) => setRawPlayQueue(previous =>
+      (typeof update === 'function' ? update(previous) : update).map(songMetadataUpdates.reconcile)), []);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState(1);
   const [playMode, setPlayMode] = useState<PlayMode>(PlayMode.SEQUENCE);
   const [isBuffering, setIsBuffering] = useState(false);
+  useEffect(()=>{
+      let scope=playbackScope();
+      const reset=()=>{const next=playbackScope();if(next!==scope){scope=next;buffer.current?.clear();for(const media of [audioRefA.current,audioRefB.current])if(media)cleanupAudio(media);audible.current=false;effective.stop();setCurrentSong(null);setCurrentTime(0);setDuration(0);setIsPlaying(false);}};
+      const timer=setInterval(()=>{reset();buffer.current?.tick();},1000);
+      window.addEventListener('profile:session-context-changed',reset);window.addEventListener('auth:expired',reset);window.addEventListener('storage',reset);
+      return ()=>{clearInterval(timer);window.removeEventListener('profile:session-context-changed',reset);window.removeEventListener('auth:expired',reset);window.removeEventListener('storage',reset);bufferUnsubscribe.current?.();buffer.current?.dispose();buffer.current=null;};
+  },[]);
 
   const audioRefA = useRef<HTMLAudioElement>(null);
   const audioRefB = useRef<HTMLAudioElement>(null);
   const [activePlayerId, setActivePlayerId] = useState<ActivePlayer>('A');
+  const activePlayerIdRef = useRef<ActivePlayer>('A');
+  activePlayerIdRef.current = activePlayerId;
   
   const playQueueRef = useRef<Song[]>([]);
   const currentSongRef = useRef<Song | null>(null);
   const playModeRef = useRef<PlayMode>(PlayMode.SEQUENCE);
   const nextSongUrlRef = useRef<string | null>(null);
+  useEffect(() => subscribePlaybackTransportMode(() => {
+      nextSongUrlRef.current = null;
+      buffer.current?.refreshPendingResolution();
+  }), []);
+  const metadataUpdates = useSongMetadataUpdates(event => {
+      if (event.kind !== 'saved') return;
+      setCurrentSong(previous => previous ? metadataUpdates.reconcile(previous) : null);
+      setPlayQueue(previous => previous.map(metadataUpdates.reconcile));
+      if (currentSongRef.current) currentSongRef.current = metadataUpdates.reconcile(currentSongRef.current);
+      playQueueRef.current = playQueueRef.current.map(metadataUpdates.reconcile);
+  });
   
-  // Track how many songs have been inserted via "Play Next" for the current song context
-  // This ensures FIFO behavior (appending to the "Play Next" queue) rather than LIFO.
-  const playNextCountRef = useRef(0);
+  // Retain explicit Play Next intent across track transitions in FIFO order.
+  const playNextIdsRef = useRef<string[]>([]);
+  const nextSelection = useMemo(() => createNextSongSelection(), []);
   
-  const scrobbleStateRef = useRef<{ id: string | null; recorded: boolean }>({ id: null, recorded: false });
 
   // --- Audio Context & Analyser for Visualization ---
   const audioContextRef = useRef<AudioContext | null>(null);
@@ -64,12 +114,8 @@ export const usePlayer = () => {
 
   useEffect(() => { playQueueRef.current = playQueue; }, [playQueue]);
   useEffect(() => { currentSongRef.current = currentSong; }, [currentSong]);
+  useEffect(()=>{if(!currentSong){buffer.current?.clear();setIsPlaying(false);}},[currentSong]);
   useEffect(() => { playModeRef.current = playMode; }, [playMode]);
-
-  // Reset Play Next count when song changes
-  useEffect(() => {
-      playNextCountRef.current = 0;
-  }, [currentSong?.id]);
 
   const getActiveAudio = () => activePlayerId === 'A' ? audioRefA.current : audioRefB.current;
 
@@ -78,7 +124,8 @@ export const usePlayer = () => {
   const handlePlaySong = useCallback(async (
       song: Song, 
       contextSongs?: Song[], 
-      onMetadataUpdate?: (updatedSong: Song) => void
+      onMetadataUpdate?: (updatedSong: Song) => void,
+      fromNext = false
   ) => {
     // Ensure AudioContext is ready on user interaction (Play)
     initAudioContext();
@@ -96,12 +143,16 @@ export const usePlayer = () => {
         return;
     }
 
-    scrobbleStateRef.current = { id: activeSong.id, recorded: false };
+    if (!fromNext) playNextIdsRef.current = [];
+    nextSelection.clear();
+    beginEffective(activeSong);
+    bufferUnsubscribe.current?.();buffer.current?.dispose();buffer.current=null;
 
     const activeAudio = activePlayerId === 'A' ? audioRefA.current : audioRefB.current;
     const inactiveAudio = activePlayerId === 'A' ? audioRefB.current : audioRefA.current;
     
     setCurrentSong(activeSong);
+    currentSongRef.current=activeSong;
     setIsPlaying(true);
     setIsBuffering(true);
     setCurrentTime(0);
@@ -111,27 +162,16 @@ export const usePlayer = () => {
     if (inactiveAudio) cleanupAudio(inactiveAudio);
 
     if (activeAudio) {
-        // v2.0: Resolve URL using ID if possible
-        const url = resolveAudioUrl(activeSong.url || activeSong.proxyUrl, activeSong.song_id);
-        
-        console.log(`[Player] Playing: ${activeSong.title} (ID: ${activeSong.song_id}) -> ${url}`);
-        
-        if (activeAudio.src !== url) {
-            activeAudio.src = url;
-        }
-        activeAudio.volume = volume;
-        activeAudio.muted = false;
-        
-        try {
-            const playPromise = activeAudio.play();
-            if (playPromise !== undefined) {
-                playPromise.catch(e => {
-                    if (e.name !== 'AbortError') console.error("[Player] Play failed", e);
-                });
-            }
-        } catch (e) {
-             console.error("[Player] Sync play error", e);
-        }
+        const backend = activeSong.source==='backend' && /^[1-9][0-9]*$/.test(String(activeSong.song_id||activeSong.id));
+        activeAudio.volume=volume;activeAudio.muted=false;
+        const controller=libraryPlaybackBuffer(activeAudio, backend ? undefined : resolveAudioUrl(activeSong.url || activeSong.proxyUrl, activeSong.song_id));
+        buffer.current=controller;
+        bufferUnsubscribe.current=controller.subscribe(()=>{
+            const state=controller.getSnapshot();setBufferState(state);setIsBuffering(state.phase==='loading'||state.phase==='retrying');
+            if(state.phase==='loading'||state.phase==='retrying'){audible.current=false;effective.stop();}
+            if(state.phase==='failed'||state.phase==='paused'||state.autoplayBlocked){playIntent.current=false;setRawIsPlaying(false);audible.current=false;effective.stop();}
+        });
+        controller.select(String(activeSong.song_id||activeSong.id));
     }
   }, [activePlayerId, volume, initAudioContext]);
 
@@ -139,6 +179,7 @@ export const usePlayer = () => {
   useEffect(() => {
     const audio = getActiveAudio();
     if (!audio) return;
+    if(buffer.current?.owns())return;
     
     if (isPlaying && audio.src && audio.src !== window.location.href) {
         // Ensure context is running
@@ -162,23 +203,16 @@ export const usePlayer = () => {
   // --- Queue Logic ---
 
   const getNextSong = useCallback((currentId: string, isAutoEnded: boolean = false): Song | null => {
-      const queue = playQueueRef.current;
-      if (queue.length === 0) return currentSongRef.current || null;
-      const currentIndex = queue.findIndex(s => s.id === currentId);
-      if (currentIndex === -1 && queue.length > 0) return queue[0];
+      return nextSelection.select(playQueueRef.current, currentSongRef.current, currentId,
+          playModeRef.current, isAutoEnded, playNextIdsRef.current);
+  }, [nextSelection]);
 
-      const mode = playModeRef.current;
-      if (!isAutoEnded) {
-          return queue[(currentIndex + 1) % queue.length];
-      }
-      if (mode === PlayMode.SINGLE_LOOP) return queue[currentIndex];
-      if (mode === PlayMode.SHUFFLE) {
-          if (queue.length === 1) return queue[0];
-          let nextIndex = Math.floor(Math.random() * queue.length);
-          return queue[nextIndex === currentIndex ? (nextIndex + 1) % queue.length : nextIndex];
-      }
-      return queue[(currentIndex + 1) % queue.length];
-  }, []);
+  const advanceTo = useCallback((song: Song) => {
+      const pending = playNextIdsRef.current.filter(id => playQueueRef.current.some(s => s.id === id));
+      if (pending[0] === song.id) pending.shift();
+      playNextIdsRef.current = pending;
+      handlePlaySong(song, undefined, undefined, true);
+  }, [handlePlaySong]);
 
   const getPrevSong = useCallback((): Song | null => {
       const queue = playQueueRef.current;
@@ -192,8 +226,8 @@ export const usePlayer = () => {
   const handleNext = useCallback(() => {
       if (!currentSongRef.current) return;
       const next = getNextSong(currentSongRef.current.id, false); 
-      if (next) handlePlaySong(next);
-  }, [getNextSong, handlePlaySong]);
+      if (next) advanceTo(next);
+  }, [getNextSong, advanceTo]);
 
   const handlePrev = useCallback(() => {
       if (!currentSongRef.current) return;
@@ -201,74 +235,36 @@ export const usePlayer = () => {
       if (prev) handlePlaySong(prev);
   }, [getPrevSong, handlePlaySong]);
 
-  const handlePlayNext = useCallback((song: Song) => {
-    const queue = playQueueRef.current;
-    const currentId = currentSongRef.current?.id;
-    
-    if (!currentId) {
-        setPlayQueue(prev => [...prev, song]);
-        return;
-    }
+  // Explicit Play Next entries outrank shuffle and survive until consumed (FIFO).
+  const insertPlayNext = useCallback((songs: Song[], deduplicate: boolean) => {
+      const queue = playQueueRef.current;
+      const currentId = currentSongRef.current?.id;
+      const currentIndex = queue.findIndex(s => s.id === currentId);
+      if (!currentId || currentIndex < 0) {
+          const nextQueue = [...queue, ...songs];
+          playQueueRef.current = nextQueue;
+          setPlayQueue(nextQueue);
+          return;
+      }
+      const additions = songs.filter(s => s.id !== currentId);
+      if (!additions.length) return;
+      let pending = playNextIdsRef.current.filter(id => queue.some(s => s.id === id));
+      let nextQueue = [...queue];
+      if (deduplicate) {
+          const ids = new Set(additions.map(s => s.id));
+          nextQueue = nextQueue.filter(s => !ids.has(s.id));
+          pending = pending.filter(id => !ids.has(id));
+      }
+      const insertPos = nextQueue.findIndex(s => s.id === currentId) + 1 + pending.length;
+      nextQueue.splice(insertPos, 0, ...additions);
+      playNextIdsRef.current = [...pending, ...additions.map(s => s.id)];
+      playQueueRef.current = nextQueue;
+      setPlayQueue(nextQueue);
+      nextSelection.clear();
+  }, [nextSelection]);
 
-    const newQueue = [...queue];
-    let currentIdx = newQueue.findIndex(s => s.id === currentId);
-    
-    if (currentIdx === -1) {
-        newQueue.push(song);
-        setPlayQueue(newQueue);
-        return;
-    }
-
-    const existingIdx = newQueue.findIndex(s => s.id === song.id);
-    let adjustment = 0;
-
-    // Remove if already exists
-    if (existingIdx > -1) {
-        newQueue.splice(existingIdx, 1);
-        if (existingIdx < currentIdx) {
-            currentIdx--;
-        }
-        if (existingIdx > currentIdx && existingIdx <= currentIdx + playNextCountRef.current) {
-            adjustment = -1;
-        }
-    }
-
-    const insertPos = currentIdx + 1 + playNextCountRef.current + adjustment;
-    newQueue.splice(insertPos, 0, song);
-    
-    playNextCountRef.current = playNextCountRef.current + 1 + adjustment;
-    
-    setPlayQueue(newQueue);
-  }, []);
-
-  // NEW: Handle batch insertion for Play Next (e.g. whole playlist)
-  const handlePlayNextBatch = useCallback((songs: Song[]) => {
-    const queue = playQueueRef.current;
-    const currentId = currentSongRef.current?.id;
-    
-    if (!currentId || queue.length === 0) {
-        setPlayQueue(prev => [...prev, ...songs]);
-        return;
-    }
-
-    const newQueue = [...queue];
-    const currentIdx = newQueue.findIndex(s => s.id === currentId);
-    
-    if (currentIdx === -1) {
-        newQueue.push(...songs);
-        setPlayQueue(newQueue);
-        return;
-    }
-
-    // Insert after current song + any previously added "Play Next" songs
-    const insertPos = currentIdx + 1 + playNextCountRef.current;
-    newQueue.splice(insertPos, 0, ...songs);
-    
-    // Update the counter so subsequent "Play Next" actions append after this batch
-    playNextCountRef.current += songs.length;
-    
-    setPlayQueue(newQueue);
-  }, []);
+  const handlePlayNext = useCallback((song: Song) => insertPlayNext([song], true), [insertPlayNext]);
+  const handlePlayNextBatch = useCallback((songs: Song[]) => insertPlayNext(songs, false), [insertPlayNext]);
 
   const handleAddToQueue = useCallback((songs: Song[]) => {
       if (songs.length === 0) return;
@@ -283,7 +279,7 @@ export const usePlayer = () => {
           const nextSong = getNextSong(currentSongRef.current.id, true);
           if (!nextSong) return;
 
-          const nextUrl = resolveAudioUrl(nextSong.url || nextSong.proxyUrl, nextSong.song_id);
+          const nextUrl = JSON.stringify([nextSong.id, getPlaybackTransportMode(), resolveAudioUrl(nextSong.url || nextSong.proxyUrl, nextSong.song_id)]);
           if (nextSongUrlRef.current === nextUrl) return;
 
           // Optimization: Prefetch Lyrics for the next song when we decide to preload it
@@ -291,38 +287,10 @@ export const usePlayer = () => {
               const trackId = nextSong.song_id || nextSong.id;
               apiClient.prefetchLyrics(trackId);
           }
-
-          const inactiveAudio = activePlayerId === 'A' ? audioRefB.current : audioRefA.current;
-          if (inactiveAudio) {
-              nextSongUrlRef.current = nextUrl;
-              inactiveAudio.src = nextUrl;
-              inactiveAudio.muted = true;
-              inactiveAudio.load(); 
-          }
+          // Keep lyric prefetch; each next song enters the same native lifecycle.
+          nextSongUrlRef.current = nextUrl;
       }
   }, [activePlayerId, getNextSong]);
-
-  const recordHistory = useCallback(async (song: Song, durationPlayed: number) => {
-      if (!song.song_id) {
-          console.debug("[Player] Skipping scrobble: No song_id (Legacy mode?)");
-          return;
-      }
-      try {
-          // v2.0: Send ID only
-          await apiClient.recordPlayback(song.song_id, Math.floor(durationPlayed));
-      } catch (e) {
-          console.warn("[Player] Scrobble failed", e);
-      }
-  }, []);
-
-  const checkScrobble = useCallback((time: number, song: Song) => {
-      if (scrobbleStateRef.current.id === song.id && !scrobbleStateRef.current.recorded) {
-          if (time > 10) {
-              scrobbleStateRef.current.recorded = true;
-              recordHistory(song, time);
-          }
-      }
-  }, [recordHistory]);
 
   const handleAudioEnded = useCallback(() => {
       if (!currentSongRef.current) return;
@@ -333,63 +301,47 @@ export const usePlayer = () => {
            return;
       }
 
-      const nextUrl = resolveAudioUrl(nextSong.url || nextSong.proxyUrl, nextSong.song_id);
-      
-      if (nextSongUrlRef.current === nextUrl) {
-           // Seamless switch
-           const newActiveId = activePlayerId === 'A' ? 'B' : 'A';
-           const newActiveAudio = newActiveId === 'A' ? audioRefA.current : audioRefB.current;
-           const oldActiveAudio = newActiveId === 'A' ? audioRefB.current : audioRefA.current;
-
-           setActivePlayerId(newActiveId);
-           setCurrentSong(nextSong);
-           scrobbleStateRef.current = { id: nextSong.id, recorded: false };
-           setIsPlaying(true);
-           nextSongUrlRef.current = null; 
-
-           if (newActiveAudio) {
-               newActiveAudio.muted = false;
-               newActiveAudio.volume = volume;
-               newActiveAudio.play().catch(console.error);
-           }
-           if (oldActiveAudio) cleanupAudio(oldActiveAudio);
-      } else {
-          handlePlaySong(nextSong);
-      }
-  }, [activePlayerId, volume, getNextSong, handlePlaySong]);
+      if(nextSong.id===currentSongRef.current?.id)currentSongRef.current=null;
+      advanceTo(nextSong);
+  }, [getNextSong, advanceTo]);
 
   // --- Events ---
   const createEventHandler = useCallback((playerId: ActivePlayer) => {
-      const isSelfActive = () => playerId === activePlayerId;
+      const isSelfActive = () => playerId === activePlayerIdRef.current && (!buffer.current?.owns() || buffer.current.acceptsEvents());
       return {
         onTimeUpdate: (e: React.SyntheticEvent<HTMLAudioElement>) => {
             if (!isSelfActive()) return;
-            const t = e.currentTarget.currentTime;
-            const d = e.currentTarget.duration;
+            const { currentTime: t, duration: d } = readAudioProgress(e.currentTarget, duration);
             setCurrentTime(t);
             if (isFinite(d) && d !== duration) setDuration(d);
             checkPreload(t, d);
-            if (currentSongRef.current) checkScrobble(t, currentSongRef.current);
+            effective.sample(e.currentTarget, audible.current);
         },
         onDurationChange: (e: React.SyntheticEvent<HTMLAudioElement>) => {
             if (!isSelfActive()) return;
             const d = e.currentTarget.duration;
             if (isFinite(d)) setDuration(d);
         },
-        onCanPlay: () => { if (isSelfActive()) setIsBuffering(false); },
-        onWaiting: () => { if (isSelfActive()) setIsBuffering(true); },
-        onPlaying: () => { if (isSelfActive()) setIsBuffering(false); },
-        onPause: () => { if (isSelfActive()) setIsBuffering(false); }, // Clears buffering state on pause
-        onEnded: () => { if (isSelfActive()) handleAudioEnded(); },
+        onCanPlay: (e: React.SyntheticEvent<HTMLAudioElement>) => { if (isSelfActive() && e.currentTarget.readyState>=3) setIsBuffering(false); },
+        onWaiting: (e: React.SyntheticEvent<HTMLAudioElement>) => { if (isSelfActive() && playIntent.current && e.currentTarget.readyState<3) { audible.current=false;effective.stop();setIsBuffering(true); } },
+        onPlaying: (e: React.SyntheticEvent<HTMLAudioElement>) => { if (isSelfActive() && playIntent.current && !e.currentTarget.paused && e.currentTarget.readyState>=2) { audible.current=true;effective.sample(e.currentTarget,true);setIsBuffering(false); } },
+        onPause: () => { if (isSelfActive()) { audible.current=false;effective.stop();if(!playIntent.current)setIsBuffering(false); } },
+        onSeeking: () => { if(isSelfActive()) effective.stop(); },
+        onSeeked: () => { if(isSelfActive()) effective.stop(); },
+        onVolumeChange: () => { if(isSelfActive()) effective.stop(); },
+        onRateChange: () => { if(isSelfActive()) effective.stop(); },
+        onEnded: (e: React.SyntheticEvent<HTMLAudioElement>) => { if (isSelfActive() && e.currentTarget.ended) { audible.current=false;effective.stop();handleAudioEnded(); } },
         onError: (e: React.SyntheticEvent<HTMLAudioElement>) => {
             if (isSelfActive() && e.currentTarget.src !== window.location.href) {
+                if(buffer.current?.owns()){audible.current=false;effective.stop();buffer.current.error();return;}
                 console.error(`[Player] Error on ${playerId}`);
                 setIsBuffering(false);
                 setIsPlaying(false);
+                audible.current=false;effective.stop();
             }
         }
       };
-  }, [activePlayerId, duration, checkPreload, handleAudioEnded, checkScrobble]);
+  }, [activePlayerId, duration, checkPreload, handleAudioEnded]);
 
   const audioEventsA = useMemo(() => createEventHandler('A'), [createEventHandler]);
   const audioEventsB = useMemo(() => createEventHandler('B'), [createEventHandler]);
@@ -401,15 +353,18 @@ export const usePlayer = () => {
       else if (playModeRef.current === PlayMode.SHUFFLE) nextMode = PlayMode.SINGLE_LOOP;
       else nextMode = PlayMode.SEQUENCE;
       
+      playModeRef.current = nextMode;
+      nextSelection.clear();
+      nextSongUrlRef.current = null;
       setPlayMode(nextMode);
       return nextMode;
   }, []);
   
   const handleSeek = useCallback((t: number) => { 
+      if(buffer.current?.owns()){effective.stop();buffer.current.seek(t);setCurrentTime(t);return;}
       const audio = getActiveAudio();
       if(audio && isFinite(audio.duration)) { 
-          audio.currentTime = Math.max(0, Math.min(t, audio.duration));
-          setCurrentTime(audio.currentTime); 
+          setCurrentTime(seekAudio(audio, t));
       } 
   }, [activePlayerId]);
 
@@ -420,7 +375,9 @@ export const usePlayer = () => {
   }, []);
   
   // Revised clear queue logic: Keep current song if playing
-  const handleClearQueue = useCallback(() => { 
+  const handleClearQueue = useCallback(() => {
+      playNextIdsRef.current = [];
+      nextSelection.clear();
       if (currentSongRef.current) {
           setPlayQueue([currentSongRef.current]);
       } else {
@@ -433,6 +390,7 @@ export const usePlayer = () => {
   }, [activePlayerId]);
 
   return {
+      bufferState,
       currentSong, setCurrentSong, isPlaying, setIsPlaying, playQueue, setPlayQueue, currentTime, duration, volume, playMode, isBuffering,
       audioRefA, audioRefB, audioEventsA, audioEventsB,
       analyser: analyserRef.current, // Expose AnalyserNode

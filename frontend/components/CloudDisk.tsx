@@ -1,3 +1,5 @@
+import { ScanBroadcastPanel, createScanPoller, nextScanBroadcast, type ScanBroadcastState } from './cloud/ScanBroadcastPanel';
+import { usePlayerContext } from '../contexts/PlayerContext';
 
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { Song, BackendFile, UploadItem } from '../types';
@@ -306,68 +308,35 @@ export const CloudDisk: React.FC<CloudDiskProps> = ({
       }
   };
 
-  // --- Scan Logic ---
-  const pollScanStatus = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  const stopPolling = useCallback(() => {
-      if (pollScanStatus.current) {
-          clearInterval(pollScanStatus.current);
-          pollScanStatus.current = null;
-      }
-      setIsScanning(false);
-  }, []);
-
-  const triggerPolling = useCallback(() => {
-      if (pollScanStatus.current) return;
-      
-      pollScanStatus.current = setInterval(async () => {
-          try {
-              const status = await apiClient.getScanStatus();
-              
-              if (status.isScanning) {
-                  setIsScanning(true);
-                  setScanProgress({ 
-                      count: status.processedCount, 
-                      current: status.currentFile,
-                      sourceId: status.currentSourceId || ''
-                  });
-              } else {
-                  setIsScanning(false);
-                  stopPolling();
-                  // Refresh library content using ref to avoid dep change
-                  backendRef.current.refresh();
-              }
-          } catch (e) {
-              console.warn("Poll failed", e);
-          }
-      }, 3000); // 3 seconds interval
-  }, [stopPolling]); 
-
-  // Initial Status Check on Mount
+  // A single serial poller serves both cloud views and discovers existing scans.
+  const [scanBroadcast, setScanBroadcast] = useState<ScanBroadcastState>({ mode: 'idle' });
+  const scanBroadcastRef = useRef(scanBroadcast);
+  const scanPoller = useRef<ReturnType<typeof createScanPoller> | null>(null);
+  const scanStarting = useRef(false);
+  const player = usePlayerContext();
   useEffect(() => {
-      const initCheck = async () => {
-          try {
-              const status = await apiClient.getScanStatus();
-              if (status.isScanning) {
-                  setIsScanning(true);
-                  setScanProgress({ 
-                      count: status.processedCount, 
-                      current: status.currentFile,
-                      sourceId: status.currentSourceId || ''
-                  });
-                  triggerPolling();
-              }
-          } catch (e) {
-              console.warn("Status check failed", e);
+      const poller = createScanPoller(apiClient.getScanStatus, snapshot => {
+          if (scanStarting.current && !snapshot?.isScanning) return;
+          const previous = scanBroadcastRef.current;
+          const next = nextScanBroadcast(previous, snapshot);
+          if (next.mode === 'starting') return;
+          scanBroadcastRef.current = next;
+          setScanBroadcast(next);
+          if (snapshot) {
+              setIsScanning(snapshot.isScanning);
+              setScanProgress({ count: snapshot.processedCount, current: snapshot.currentFile, sourceId: snapshot.currentSourceId || '' });
+              if (previous.snapshot?.isScanning && !snapshot.isScanning) void backendRef.current.refresh();
           }
-      };
-      initCheck();
-      
-      return () => stopPolling();
-  }, [triggerPolling, stopPolling]);
-
+      });
+      scanPoller.current = poller;
+      void poller.poll();
+      return () => { scanPoller.current = null; poller.dispose(); };
+  }, []);
   const startScan = async (sourceId?: string) => {
-      if (isScanning) return;
+      if (isScanning || scanStarting.current) return;
+      scanStarting.current = true;
+      const starting: ScanBroadcastState = { mode: 'starting', previousStartedAt: scanBroadcastRef.current.snapshot?.startedAt };
+      scanBroadcastRef.current = starting; setScanBroadcast(starting);
       setIsScanning(true);
       if (showToast) showToast(sourceId ? "正在扫描存储源..." : "库扫描已开始...", "info");
 
@@ -378,12 +347,14 @@ export const CloudDisk: React.FC<CloudDiskProps> = ({
               await apiClient.scanLibrary();
           }
           // Start polling immediately
-          triggerPolling();
+          if (scanPoller.current) void scanPoller.current.poll();
       } catch (e) {
+          if (!scanPoller.current) return;
+          scanBroadcastRef.current = { mode: 'failed' }; setScanBroadcast(scanBroadcastRef.current);
           console.error("Scan failed to start", e);
           if (showToast) showToast("扫描启动失败", "error");
           setIsScanning(false);
-      }
+      } finally { scanStarting.current = false; }
   };
 
   // --- Handlers ---
@@ -467,6 +438,7 @@ export const CloudDisk: React.FC<CloudDiskProps> = ({
   if (!activeSource) {
       return (
       <>
+        <ScanBroadcastPanel state={scanBroadcast} sourceName={storageSources.find(source => String(source.id) === String(scanProgress.sourceId))?.name} playerVisible={!!player.currentSong} />
         <CloudSourceGrid 
             storageSources={storageSources}
             onSelectSource={(id) => {
@@ -541,6 +513,7 @@ export const CloudDisk: React.FC<CloudDiskProps> = ({
   // --- RENDER 3: File List View ---
   return (
     <>
+        <ScanBroadcastPanel state={scanBroadcast} sourceName={storageSources.find(source => String(source.id) === String(scanProgress.sourceId))?.name} playerVisible={!!player.currentSong} />
         <UploadDestinationModal
             isOpen={showUploadDestinationModal}
             onClose={() => setShowUploadDestinationModal(false)}

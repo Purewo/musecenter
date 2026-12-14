@@ -69,7 +69,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
                     className={`flex-1 py-3.5 text-white font-bold text-sm rounded-2xl transition-all shadow-lg hover:scale-[1.02] active:scale-95 flex items-center justify-center gap-2
                         ${isDanger
                             ? 'bg-gradient-to-br from-red-500 to-rose-600 hover:from-red-600 hover:to-rose-700 shadow-red-200'
-                            : 'bg-gradient-to-br from-blue-500 to-indigo-600 hover:from-blue-600 hover:to-indigo-700 shadow-blue-200'
+                            : 'bg-gradient-to-br from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 shadow-blue-200'
                         }
                     `}
                 >

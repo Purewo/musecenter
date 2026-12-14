@@ -1,3 +1,4 @@
+import { usePlayerQueue } from '../hooks/usePlayerSubscriptions';
 
 import React, { useEffect, useRef, useState, useMemo } from 'react';
 import { Song, PlayMode } from '../types';
@@ -425,4 +426,9 @@ export const PlaybackQueue: React.FC<PlaybackQueueProps> = ({
 
     </div>
   );
+};
+
+export const SubscribedPlaybackQueue: React.FC<Omit<PlaybackQueueProps, 'songs'>> = props => {
+    const queue = usePlayerQueue();
+    return <PlaybackQueue {...props} songs={queue.playQueue} />;
 };

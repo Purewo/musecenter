@@ -1,14 +1,14 @@
 
 import React, { useEffect, useState } from 'react';
-import { 
-  Settings, 
-  BarChart2, 
-  UserPlus, 
-  Heart, 
-  Music, 
-  Clock, 
-  Download, 
-  Cloud, 
+import {
+  Settings,
+  BarChart2,
+  UserPlus,
+  Heart,
+  Music,
+  Clock,
+  Download,
+  Cloud,
   ShoppingBag,
   ChevronRight,
   Gem,
@@ -16,47 +16,39 @@ import {
   Loader2
 } from 'lucide-react';
 import { apiClient } from '../utils/apiClient';
+import { accountSession } from '../utils/accountSession';
+import { ProfileCollectionGrid } from './profile/ProfileCollectionGrid';
+import type { useProfileCollections } from '../hooks/useProfileCollections';
+import type { CollectionKey } from '../types';
 
-import { SettingsModal } from './SettingsModal';
 
-export const UserProfilePopup: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+import { useSettingsNavigation } from '../contexts/SettingsNavigationContext';
+
+export const UserProfilePopup: React.FC<{ onClose: () => void; data: ReturnType<typeof useProfileCollections>; onCollection: (key: CollectionKey) => void }> = ({ onClose, data, onCollection }) => {
   const [profile, setProfile] = useState<{ id: string, username: string, nickname: string, vipLevel: number, role?: string } | null>(null);
   const [loading, setLoading] = useState(true);
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const { onOpenSettings } = useSettingsNavigation();
 
+  const [profileError, setProfileError] = useState<string | null>(null);
   useEffect(() => {
-      apiClient.getMe()
-        .then(data => setProfile({
-            id: data.user?.id || 'user',
-            username: data.user?.username || 'user',
-            nickname: data.user?.nickname || data.user?.username || 'User',
-            vipLevel: data.user?.vipLevel || 0,
-            role: data.user?.role
-        }))
-        .catch(console.error)
-        .finally(() => setLoading(false));
-  }, []);
-
-  if (loading) {
-      return (
-        <>
-        <div className="fixed inset-0 z-[55]" onClick={onClose}></div>
-        <div className="absolute top-14 right-0 w-[340px] bg-white rounded-xl shadow-2xl border border-slate-100 z-[60] p-8 flex justify-center animate-in fade-in zoom-in-95 duration-200 origin-top-right">
-            <Loader2 className="animate-spin text-slate-300" />
-        </div>
-        </>
-      );
-  }
-
-  const user = profile || { id: 'guest', nickname: '游客', vipLevel: 0 };
+      void data.refresh();
+      const captured = data.session;
+      const controller = new AbortController();
+      setProfile(null); setProfileError(null); setLoading(captured.status === 'ready');
+      if (captured.status === 'ready') apiClient.getMe(controller.signal).then(result => {
+          if (!controller.signal.aborted && accountSession.isCurrent(captured) && result.user.id === captured.identity?.userId) setProfile(result.user as any);
+      }).catch(() => { if (!controller.signal.aborted) setProfileError('资料读取失败'); }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
+      return () => controller.abort();
+  }, [data.session.generation, data.session.status]);
+  const user = profile || { id: data.session.identity?.userId || '', nickname: loading || data.session.status === 'loading' ? '加载中…' : profileError || (data.session.status === 'error' ? '账号验证失败' : '未登录'), vipLevel: 0 };
 
   return (
     <>
     {/* Backdrop for clicking outside */}
     <div className="fixed inset-0 z-[55]" onClick={onClose}></div>
-    
-    <div className="absolute top-14 right-0 w-[340px] bg-white rounded-xl shadow-2xl border border-slate-100 z-[60] overflow-hidden animate-in fade-in zoom-in-95 duration-200 origin-top-right select-none">
-      
+
+    <div className="absolute top-14 right-0 w-[340px] max-w-[calc(100vw-1.5rem)] bg-white rounded-xl shadow-2xl border border-slate-100 z-[60] overflow-hidden animate-in fade-in zoom-in-95 duration-200 origin-top-right select-none">
+
       {/* Header Info */}
       <div className="p-5 pb-2">
         <div className="flex items-start justify-between mb-3">
@@ -83,9 +75,9 @@ export const UserProfilePopup: React.FC<{ onClose: () => void }> = ({ onClose })
                  </div>
               </div>
            </div>
-           
+
            <div className="flex gap-3 text-slate-300">
-              <button onClick={() => setIsSettingsOpen(true)} className="hover:text-slate-600 transition-colors bg-slate-100 p-1.5 rounded-full text-slate-500"><Settings size={18} /></button>
+              <button type="button" aria-label="设置" aria-haspopup="dialog" onClick={() => { onOpenSettings(); onClose(); }} className="hover:text-slate-600 transition-colors bg-slate-100 p-1.5 rounded-full text-slate-500"><Settings size={18} /></button>
            </div>
         </div>
       </div>
@@ -112,16 +104,7 @@ export const UserProfilePopup: React.FC<{ onClose: () => void }> = ({ onClose })
          </div>
       </div>
 
-      {/* Stats Grid */}
-      <div className="grid grid-cols-3 gap-y-6 gap-x-2 px-4 mb-6">
-         <GridItem icon={<Heart size={24} className="text-red-500 fill-red-500 drop-shadow-sm" />} label="我喜欢的音乐" count="492" />
-         <GridItem icon={<div className="bg-slate-800 text-white p-1 rounded-md shadow-sm"><Music size={16} /></div>} label="我的歌单" count="20" />
-         <GridItem icon={<div className="bg-slate-800 text-white p-1 rounded-full shadow-sm"><Clock size={16} /></div>} label="最近播放" count="1000" />
-         
-         <GridItem icon={<div className="bg-slate-800 text-white p-1 rounded-md shadow-sm"><Download size={16} /></div>} label="本地与下载" count="102" />
-         <GridItem icon={<Cloud size={24} className="text-slate-600 fill-slate-100" />} label="云盘" count="292" />
-         <GridItem icon={<div className="bg-slate-800 text-white p-1 rounded-md shadow-sm"><ShoppingBag size={16} /></div>} label="已购" count="0" />
-      </div>
+      <ProfileCollectionGrid collections={data.collections} onNavigate={onCollection} onRetry={() => { void data.refresh(); }} onRetryIdentity={() => { void data.retryIdentity(); }} />
 
       {/* Footer Links */}
       <div className="border-t border-slate-100 flex items-center text-xs text-slate-500 bg-slate-50/80">
@@ -139,18 +122,10 @@ export const UserProfilePopup: React.FC<{ onClose: () => void }> = ({ onClose })
 
     </div>
 
-    {isSettingsOpen && <SettingsModal user={profile} onClose={() => setIsSettingsOpen(false)} />}
+
     </>
   );
 };
-
-const GridItem = ({ icon, label, count }: { icon: React.ReactNode, label: string, count: string }) => (
-  <div className="flex flex-col items-center justify-center gap-1.5 cursor-pointer group">
-     <div className="mb-0.5 transform group-hover:-translate-y-1 transition-transform duration-200">{icon}</div>
-     <div className="text-xs text-slate-700 font-medium group-hover:text-blue-600 transition-colors">{label}</div>
-     <div className="text-[10px] text-slate-400 group-hover:text-blue-400 transition-colors">{count}</div>
-  </div>
-);
 
 const FooterLink = ({ label, onClick }: { label: string, onClick?: () => void }) => (
    <div className="flex-1 hover:bg-slate-100 py-4 text-center cursor-pointer transition-colors hover:text-slate-800" onClick={onClick}>

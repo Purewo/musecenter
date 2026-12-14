@@ -122,7 +122,7 @@ export const AddSourceModal: React.FC<AddSourceModalProps> = ({ isOpen, onClose,
                     <div>
                         <label className="block text-xs font-bold text-slate-500 uppercase mb-1 ml-1">路径</label>
                         <div className="flex gap-2">
-                            <input type="text" value={newSourceConfig.path || ''} onChange={e => setNewSourceConfig({...newSourceConfig, path: e.target.value})} className="w-full bg-white border border-slate-200 rounded-xl py-2.5 px-3 text-sm focus:border-indigo-500 outline-none font-mono" placeholder="/var/media/music" />
+                            <input type="text" value={newSourceConfig.path || ''} onChange={e => setNewSourceConfig({...newSourceConfig, path: e.target.value})} className="w-full bg-white border border-slate-200 rounded-xl py-2.5 px-3 text-sm focus:border-blue-500 outline-none font-mono" placeholder="/var/media/music" />
                         </div>
                     </div>
                 );
@@ -136,7 +136,7 @@ export const AddSourceModal: React.FC<AddSourceModalProps> = ({ isOpen, onClose,
                         <div className="grid grid-cols-3 gap-4">
                             <div className="col-span-2">
                                 <label className="block text-xs font-bold text-slate-500 uppercase mb-1 ml-1">主机 / IP</label>
-                                <input type="text" value={newSourceConfig.host || ''} onChange={e => setNewSourceConfig({...newSourceConfig, host: e.target.value})} className="w-full bg-white border border-slate-200 rounded-xl py-2.5 px-3 text-sm focus:border-indigo-500 outline-none font-mono" placeholder={newSourceType === 'smb' ? "192.168.1.100 (无 \\\\)" : "example.com"} />
+                                <input type="text" value={newSourceConfig.host || ''} onChange={e => setNewSourceConfig({...newSourceConfig, host: e.target.value})} className="w-full bg-white border border-slate-200 rounded-xl py-2.5 px-3 text-sm focus:border-blue-500 outline-none font-mono" placeholder={newSourceType === 'smb' ? "192.168.1.100 (无 \\\\)" : "example.com"} />
                             </div>
                             {newSourceType !== 'smb' && (
                                 <div>
@@ -145,7 +145,7 @@ export const AddSourceModal: React.FC<AddSourceModalProps> = ({ isOpen, onClose,
                                         type="number" 
                                         value={newSourceConfig.port || ''}
                                         onChange={e => setNewSourceConfig({...newSourceConfig, port: parseInt(e.target.value)})} 
-                                        className="w-full bg-white border border-slate-200 rounded-xl py-2.5 px-3 text-sm focus:border-indigo-500 outline-none font-mono" 
+                                        className="w-full bg-white border border-slate-200 rounded-xl py-2.5 px-3 text-sm focus:border-blue-500 outline-none font-mono"
                                         placeholder={newSourceType === 'ftp' ? '21' : newSourceType === 'sftp' ? '22' : '443'} 
                                     />
                                 </div>
@@ -155,11 +155,11 @@ export const AddSourceModal: React.FC<AddSourceModalProps> = ({ isOpen, onClose,
                         <div className="grid grid-cols-2 gap-4">
                             <div>
                                 <label className="block text-xs font-bold text-slate-500 uppercase mb-1 ml-1">用户名</label>
-                                <input type="text" value={newSourceConfig.username || ''} onChange={e => setNewSourceConfig({...newSourceConfig, username: e.target.value})} className="w-full bg-white border border-slate-200 rounded-xl py-2.5 px-3 text-sm focus:border-indigo-500 outline-none" placeholder="必填" />
+                                <input type="text" value={newSourceConfig.username || ''} onChange={e => setNewSourceConfig({...newSourceConfig, username: e.target.value})} className="w-full bg-white border border-slate-200 rounded-xl py-2.5 px-3 text-sm focus:border-blue-500 outline-none" placeholder="必填" />
                             </div>
                             <div>
                                 <label className="block text-xs font-bold text-slate-500 uppercase mb-1 ml-1">密码</label>
-                                <input type="password" value={newSourceConfig.password || ''} onChange={e => setNewSourceConfig({...newSourceConfig, password: e.target.value})} className="w-full bg-white border border-slate-200 rounded-xl py-2.5 px-3 text-sm focus:border-indigo-500 outline-none" placeholder="必填" />
+                                <input type="password" value={newSourceConfig.password || ''} onChange={e => setNewSourceConfig({...newSourceConfig, password: e.target.value})} className="w-full bg-white border border-slate-200 rounded-xl py-2.5 px-3 text-sm focus:border-blue-500 outline-none" placeholder="必填" />
                             </div>
                         </div>
 
@@ -170,7 +170,7 @@ export const AddSourceModal: React.FC<AddSourceModalProps> = ({ isOpen, onClose,
                                 type="text" 
                                 value={newSourceConfig.root ?? '/dav'}
                                 onChange={e => setNewSourceConfig({...newSourceConfig, root: e.target.value})} 
-                                className="w-full bg-white border border-slate-200 rounded-xl py-2.5 px-3 text-sm focus:border-indigo-500 outline-none font-mono" 
+                                className="w-full bg-white border border-slate-200 rounded-xl py-2.5 px-3 text-sm focus:border-blue-500 outline-none font-mono"
                                 placeholder="/dav"
                                 />
                                 <p className="text-[10px] text-slate-400 mt-1 ml-1">Alist 默认: /dav, Nextcloud: /remote.php/webdav</p>
@@ -188,7 +188,7 @@ export const AddSourceModal: React.FC<AddSourceModalProps> = ({ isOpen, onClose,
                                     type="text" 
                                     value={newSourceConfig.path || ''}
                                     onChange={(e) => setNewSourceConfig({...newSourceConfig, path: e.target.value})}
-                                    className="w-full bg-white border border-slate-200 rounded-xl py-3 pl-10 pr-3 text-sm text-slate-700 outline-none font-mono focus:border-indigo-500" 
+                                    className="w-full bg-white border border-slate-200 rounded-xl py-3 pl-10 pr-3 text-sm text-slate-700 outline-none font-mono focus:border-blue-500"
                                     placeholder={newSourceType === 'smb' ? "选择文件夹或输入路径..." : "/"} 
                                     />
                                     <FolderOpen size={16} className="absolute left-3 top-3.5 text-slate-400" />
@@ -202,7 +202,7 @@ export const AddSourceModal: React.FC<AddSourceModalProps> = ({ isOpen, onClose,
                                     }
                                     setShowFilePicker(true);
                                 }}
-                                className="flex items-center gap-2 px-4 bg-indigo-50 hover:bg-indigo-100 text-indigo-600 border border-indigo-200 rounded-xl transition-all font-bold text-xs shadow-sm hover:shadow-md shrink-0"
+                                className="flex items-center gap-2 px-4 bg-blue-50 hover:bg-blue-100 text-blue-600 border border-blue-200 rounded-xl transition-all font-bold text-xs shadow-sm hover:shadow-md shrink-0"
                                 title="浏览远程目录"
                                 >
                                     <Folder size={16} /> 浏览
@@ -221,13 +221,13 @@ export const AddSourceModal: React.FC<AddSourceModalProps> = ({ isOpen, onClose,
                                 <button 
                                     type="button" 
                                     onClick={() => setShowAdvanced(!showAdvanced)} 
-                                    className="text-xs font-bold text-indigo-500 hover:text-indigo-600 flex items-center gap-1 mb-2 ml-1"
+                                    className="text-xs font-bold text-blue-500 hover:text-blue-600 flex items-center gap-1 mb-2 ml-1"
                                 >
                                     {showAdvanced ? <ChevronUp size={12}/> : <ChevronDown size={12}/>} 
                                     高级选项
                                 </button>
                                 {showAdvanced && (
-                                    <div className="p-3 bg-indigo-50/50 rounded-xl border border-indigo-100 animate-in fade-in slide-in-from-top-2 duration-200">
+                                    <div className="p-3 bg-blue-50/50 rounded-xl border border-blue-100 animate-in fade-in slide-in-from-top-2 duration-200">
                                         {newSourceType === 'smb' && (
                                             <div>
                                                 <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Workgroup</label>
@@ -235,7 +235,7 @@ export const AddSourceModal: React.FC<AddSourceModalProps> = ({ isOpen, onClose,
                                                     type="text" 
                                                     value={newSourceConfig.workgroup || ''} 
                                                     onChange={e => setNewSourceConfig({...newSourceConfig, workgroup: e.target.value})} 
-                                                    className="w-full bg-white border border-slate-200 rounded-lg py-2 px-3 text-xs focus:border-indigo-500 outline-none font-mono" 
+                                                    className="w-full bg-white border border-slate-200 rounded-lg py-2 px-3 text-xs focus:border-blue-500 outline-none font-mono"
                                                     placeholder="WORKGROUP"
                                                 />
                                             </div>
@@ -247,7 +247,7 @@ export const AddSourceModal: React.FC<AddSourceModalProps> = ({ isOpen, onClose,
                                                      type="checkbox"
                                                      checked={newSourceConfig.secure === true}
                                                      onChange={e => setNewSourceConfig({...newSourceConfig, secure: e.target.checked})}
-                                                     className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                                                     className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                                                  />
                                           <span className="text-xs text-slate-600 font-medium">使用 HTTPS</span>
                                              </label>
@@ -278,7 +278,7 @@ export const AddSourceModal: React.FC<AddSourceModalProps> = ({ isOpen, onClose,
         <div className="fixed inset-0 z-[100] bg-black/30 backdrop-blur-md flex items-center justify-center p-4">
              <div className="bg-white rounded-[32px] shadow-2xl w-full max-w-lg p-8 animate-in zoom-in-95 duration-200 max-h-[90vh] overflow-y-auto custom-scrollbar border border-white/50">
                  <div className="flex items-center justify-between mb-6">
-                     <h2 className="text-2xl font-black text-slate-800 flex items-center gap-2"><Server size={24} className="text-indigo-600" /> 添加数据源</h2>
+                     <h2 className="text-2xl font-black text-slate-800 flex items-center gap-2"><Server size={24} className="text-blue-600" /> 添加数据源</h2>
                      <button onClick={onClose} className="p-2 rounded-full hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors"><X size={24} /></button>
                  </div>
                  
@@ -289,7 +289,7 @@ export const AddSourceModal: React.FC<AddSourceModalProps> = ({ isOpen, onClose,
                              <div 
                                 key={t}
                                 onClick={() => handleTypeSelect(t)}
-                                className={`cursor-pointer rounded-xl py-3 flex flex-col items-center justify-center gap-1 border-2 transition-all ${newSourceType === t ? 'border-indigo-500 bg-indigo-50 text-indigo-700 shadow-sm' : 'border-slate-100 bg-white text-slate-500 hover:border-indigo-200 hover:bg-slate-50'}`}
+                                className={`cursor-pointer rounded-xl py-3 flex flex-col items-center justify-center gap-1 border-2 transition-all ${newSourceType === t ? 'border-blue-500 bg-blue-50 text-blue-700 shadow-sm' : 'border-slate-100 bg-white text-slate-500 hover:border-blue-200 hover:bg-slate-50'}`}
                              >
                                  <span className="uppercase text-[10px] font-bold">{t}</span>
                              </div>
@@ -298,7 +298,7 @@ export const AddSourceModal: React.FC<AddSourceModalProps> = ({ isOpen, onClose,
 
                      <div>
                          <label className="block text-xs font-bold text-slate-500 uppercase mb-1 ml-1">数据源名称</label>
-                         <input type="text" value={newSourceName} onChange={e => setNewSourceName(e.target.value)} className="w-full bg-slate-50 border border-slate-200 rounded-xl py-3 px-4 text-sm focus:border-indigo-500 outline-none font-bold" placeholder="例如：客厅 NAS" required />
+                         <input type="text" value={newSourceName} onChange={e => setNewSourceName(e.target.value)} className="w-full bg-slate-50 border border-slate-200 rounded-xl py-3 px-4 text-sm focus:border-blue-500 outline-none font-bold" placeholder="例如：客厅 NAS" required />
                      </div>
 
                      {/* Dynamic Config Fields */}
@@ -323,7 +323,7 @@ export const AddSourceModal: React.FC<AddSourceModalProps> = ({ isOpen, onClose,
                          >
                              {isTestingConnection ? <Loader2 size={16} className="animate-spin"/> : '测试连接'}
                          </button>
-                         <button type="submit" className="flex-[2] py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold transition-colors shadow-lg shadow-indigo-200 flex items-center justify-center gap-2">
+                         <button type="submit" className="flex-[2] py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold transition-colors shadow-lg shadow-blue-200 flex items-center justify-center gap-2">
                              <Save size={18} /> 保存数据源
                          </button>
                      </div>

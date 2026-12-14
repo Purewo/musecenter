@@ -26,6 +26,10 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
+class _InvalidWebDAVResponse(Exception):
+    """Sanitized marker for malformed or invalid PROPFIND response bodies."""
+
+
 # ============================================================================
 # Happy Eyeballs (RFC 8305): 同时尝试 IPv4 与 IPv6，先连上者胜出。
 # 解决域名同时配置 A/AAAA 但仅 IPv4 实际可达时，requests 默认走 IPv6 卡 ~15s
@@ -242,6 +246,73 @@ def _get_session() -> requests.Session:
 
 
 
+def _health_peer_info(response):
+    """Return the connected peer when requests exposes it, never the request URL."""
+    raw = getattr(response, 'raw', None)
+    connection = getattr(raw, '_connection', None)
+    sock = getattr(connection, 'sock', None)
+    if sock is None:
+        original = getattr(raw, '_original_response', None)
+        fp = getattr(original, 'fp', None)
+        sock = getattr(getattr(fp, 'raw', None), '_sock', None)
+
+    try:
+        peer = sock.getpeername()[0]
+        family = sock.family
+    except (AttributeError, OSError, IndexError, TypeError):
+        return 'unknown', 'unknown'
+
+    if family == socket.AF_INET:
+        family_name = 'ipv4'
+    elif family == socket.AF_INET6:
+        family_name = 'ipv6'
+    else:
+        family_name = 'unknown'
+    return family_name, str(peer)
+
+
+def _health_error_kind(error):
+    """Expose an exception class, not its potentially credential-bearing text."""
+    current = error
+    seen = set()
+    preferred = None
+    for _ in range(8):
+        if current is None or id(current) in seen:
+            break
+        seen.add(id(current))
+        name = type(current).__name__
+        if name in {
+            'RemoteDisconnected', 'ConnectionResetError', 'ConnectionAbortedError',
+            'BrokenPipeError', 'ConnectTimeout', 'ReadTimeout', 'Timeout',
+            'ChunkedEncodingError', 'ProtocolError', 'NewConnectionError',
+        }:
+            preferred = name
+        current = getattr(current, '__cause__', None) or getattr(current, '__context__', None)
+    return preferred or type(error).__name__
+
+
+def _is_transient_health_error(error):
+    if isinstance(error, requests.exceptions.SSLError):
+        return False
+    if isinstance(error, (requests.exceptions.ConnectionError, requests.exceptions.Timeout)):
+        return True
+    current = error
+    seen = set()
+    transient_names = {
+        'RemoteDisconnected', 'ConnectionResetError', 'ConnectionAbortedError',
+        'BrokenPipeError', 'ConnectTimeoutError', 'ReadTimeoutError',
+        'ChunkedEncodingError', 'ProtocolError', 'NewConnectionError', 'IncompleteRead',
+    }
+    for _ in range(8):
+        if current is None or id(current) in seen:
+            break
+        seen.add(id(current))
+        if type(current).__name__ in transient_names:
+            return True
+        current = getattr(current, '__cause__', None) or getattr(current, '__context__', None)
+    return False
+
+
 class WebDAVClient:
     def __init__(self, config):
         self.base_url = config.get('baseUrl')
@@ -255,6 +326,118 @@ class WebDAVClient:
         # 确保 base_url 以 / 结尾
         if not self.base_url.endswith('/'):
             self.base_url += '/'
+
+    def check_health(self):
+        """Run a read-only PROPFIND with one fresh-connection retry at most.
+
+        Each attempt owns and closes its Session, so a server-closed pooled
+        socket cannot be reused and failures in one source cannot evict another
+        source's pool. Credentials, URL paths, query strings and response bodies
+        are deliberately excluded from health logs and failure details.
+        """
+        started = time.monotonic()
+        parsed = urlparse(self.base_url)
+        host = parsed.hostname or 'unknown'
+        try:
+            port = parsed.port or (443 if parsed.scheme == 'https' else 80)
+        except ValueError:
+            port = 'unknown'
+        headers = {'Depth': '1', 'Accept': '*/*'}
+
+        for attempt in (1, 2):
+            session = requests.Session()
+            session.mount('http://', HappyEyeballsAdapter())
+            session.mount('https://', HappyEyeballsAdapter())
+            response = None
+            details = {
+                'attempts': attempt,
+                'retryable': False,
+                'error_kind': 'unknown',
+                'stage': 'request',
+                'http_status': None,
+                'address_family': 'unknown',
+                'peer': 'unknown',
+                'host': host,
+                'port': port,
+            }
+            try:
+                response = session.request(
+                    'PROPFIND', self.base_url,
+                    auth=(self.username, self.password),
+                    headers=headers,
+                    timeout=15,
+                    verify=self.verify_ssl,
+                    stream=True,
+                )
+                family, peer = _health_peer_info(response)
+                details.update(stage='response', address_family=family, peer=peer,
+                               http_status=response.status_code)
+                if response.status_code >= 500:
+                    retryable = response.status_code in (500, 502, 503, 504)
+                    details.update(error_kind=f'HTTP_{response.status_code}', retryable=retryable)
+                    if retryable and attempt == 1:
+                        logger.warning(
+                            'webdav_health_probe host=%s port=%s attempt=%d stage=response '
+                            'outcome=retry address_family=%s peer=%s http_status=%d',
+                            host, port, attempt, family, peer, response.status_code,
+                        )
+                        continue
+                    logger.warning(
+                        'webdav_health_probe host=%s port=%s attempt=%d stage=response '
+                        'outcome=failed address_family=%s peer=%s http_status=%d',
+                        host, port, attempt, family, peer, response.status_code,
+                    )
+                    return False, int((time.monotonic() - started) * 1000), details['error_kind'], details
+                if response.status_code >= 400:
+                    details.update(error_kind=f'HTTP_{response.status_code}', retryable=False)
+                    logger.warning(
+                        'webdav_health_probe host=%s port=%s attempt=%d stage=response '
+                        'outcome=failed address_family=%s peer=%s http_status=%d',
+                        host, port, attempt, family, peer, response.status_code,
+                    )
+                    return False, int((time.monotonic() - started) * 1000), details['error_kind'], details
+
+                details.update(error_kind=None, retryable=False)
+                # Match the existing connect check's protocol validation while
+                # keeping this probe restricted to the read-only PROPFIND.
+                details['stage'] = 'response_body'
+                self._parse_xml_response(response.content, '/', strict=True)
+                details['stage'] = 'response'
+                logger.info(
+                    'webdav_health_probe host=%s port=%s attempt=%d stage=response '
+                    'outcome=connected address_family=%s peer=%s http_status=%d',
+                    host, port, attempt, family, peer, response.status_code,
+                )
+                return True, int((time.monotonic() - started) * 1000), 'Connected', details
+            except Exception as error:
+                transient = _is_transient_health_error(error)
+                stage = 'response_body' if details.get('stage') == 'response_body' else 'request'
+                details.update(
+                    stage=stage, error_kind=_health_error_kind(error),
+                    retryable=transient,
+                )
+                if transient and attempt == 1:
+                    logger.warning(
+                        'webdav_health_probe host=%s port=%s attempt=%d stage=%s '
+                        'outcome=retry error_kind=%s address_family=%s peer=%s http_status=%s',
+                        host, port, attempt, stage, details['error_kind'],
+                        details['address_family'], details['peer'], details['http_status'],
+                    )
+                    continue
+                logger.warning(
+                    'webdav_health_probe host=%s port=%s attempt=%d stage=%s '
+                    'outcome=failed error_kind=%s address_family=%s peer=%s http_status=%s',
+                    host, port, attempt, stage, details['error_kind'],
+                    details['address_family'], details['peer'], details['http_status'],
+                )
+                return False, int((time.monotonic() - started) * 1000), details['error_kind'], details
+            finally:
+                if response is not None:
+                    response.close()
+                session.close()
+
+        # Both bounded attempts returned retryable failures.
+        return False, int((time.monotonic() - started) * 1000), details['error_kind'], details
 
     def put_file(self, remote_path, data):
         """Upload file bytes to WebDAV via PUT."""
@@ -333,14 +516,12 @@ class WebDAVClient:
         safe_path = encoded_path.lstrip('/')
         full_url = self.base_url + safe_path
 
-        headers = {}
+        # Byte ranges and Content-Length refer to the unencoded representation.
+        headers = {'Accept-Encoding': 'identity', 'Cache-Control': 'no-cache'}
         if range_header:
             headers['Range'] = range_header
 
-        # 使用 print 确保控制台可见
-        print(f">>> [WebDAV] Requesting Stream: {full_url}")
-        if range_header:
-            print(f">>> [WebDAV] Range: {range_header}")
+        logger.debug('webdav_stream_open ranged=%s', bool(range_header))
 
         try:
             # [Optimization] allow_redirects=False
@@ -355,21 +536,17 @@ class WebDAVClient:
                 verify=self.verify_ssl,
             )
             
-            # [Debug] 显式打印上游返回的状态码
-            print(f">>> [WebDAV] Upstream Response Code: {response.status_code}")
-
-            if response.status_code in [301, 302, 303, 307, 308]:
-                target = response.headers.get('Location')
-                print(f">>> [WebDAV] 302 Redirect Captured! Target: {target}")
-            elif response.status_code == 200:
-                print(f">>> [WebDAV] Upstream returned 200 (Proxying data...)")
+            logger.debug('webdav_stream_response status=%d', response.status_code)
 
             if response.status_code >= 400:
                 logger.error(f"Upstream returned error: {response.status_code}")
 
             return response
         except Exception as e:
-            logger.error(f"Stream Error: {str(e)}")
+            kind = ('connect_timeout' if isinstance(e, requests.exceptions.ConnectTimeout)
+                    else 'read_timeout' if isinstance(e, requests.exceptions.ReadTimeout)
+                    else 'connection_error')
+            logger.warning('webdav_stream_open_failed kind=%s', kind)
             return None
 
     def get_file_bytes(self, remote_path, start_byte=0, end_byte=None):
@@ -405,7 +582,7 @@ class WebDAVClient:
             logger.error(f"Byte Fetch Error: {str(e)}")
             return None
 
-    def _parse_xml_response(self, xml_content, remote_path='/'):
+    def _parse_xml_response(self, xml_content, remote_path='/', *, strict=False):
         """
         解析 WebDAV 返回的 XML，提取文件信息 (Rich Metadata)
         注意：部分 WebDAV 服务端返回的 href 不是相对当前目录的稳定路径，
@@ -413,6 +590,8 @@ class WebDAVClient:
         """
         try:
             root = ET.fromstring(xml_content)
+            if strict and root.tag.rsplit('}', 1)[-1] != 'multistatus':
+                raise ValueError('invalid WebDAV root element')
             namespace = ''
             if root.tag.startswith('{'):
                 namespace = root.tag.split('}')[0] + '}'
@@ -484,5 +663,9 @@ class WebDAVClient:
             return items
 
         except Exception as e:
-            logger.error(f"XML Parsing Error: {str(e)}")
+            logger.error('XML Parsing Error: error_kind=%s', type(e).__name__)
+            if strict:
+                # Do not propagate parser messages: they may include response
+                # fields supplied by the remote server.
+                raise _InvalidWebDAVResponse('Invalid WebDAV response') from None
             return []

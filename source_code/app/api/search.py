@@ -1,127 +1,80 @@
-
-from flask import Blueprint, request, current_app
-from sqlalchemy import or_, desc, case, func
+from flask import Blueprint, request, current_app, g
+from sqlalchemy import func
 from app.utils.common import api_response
+from app.utils.auth import current_user_id
 from app.extensions import db
 from app.models.media import MediaFile
-from app.models.playlist import Playlist
+from app.models.playlist import Playlist, PlaylistTrack
+from app.services.search_ranking import songs, structured_suggest, relevance, counts, artist_results, artist_songs
 
 bp = Blueprint('search', __name__)
 
+
+@bp.after_request
+def private_search(response):
+    response.headers['Cache-Control'] = 'private, no-store'
+    response.vary.add('Authorization')
+    return response
+
+
+def page_info(query, page, size):
+    total = query.order_by(None).count()
+    return query.offset((page - 1) * size).limit(size).all(), {
+        'page': page, 'pageSize': size, 'total': total,
+        'totalPages': (total + size - 1) // size, 'hasNextPage': page * size < total}
+
+
+def grouped(word, column, album=False):
+    frequency = counts()
+    rank = relevance([column], word)
+    query = db.session.query(column.label('name'), func.count(MediaFile.id).label('song_count'),
+            func.max(MediaFile.effective_cover_id).label('cover_id'),
+            func.min(MediaFile.artist).label('artist')).outerjoin(
+            frequency, frequency.c.song_id == MediaFile.id).filter(rank > 0, column != '',
+            column != ('Unknown Album' if album else 'Unknown Artist')).group_by(column)
+    return query.order_by(func.max(rank).desc(), func.sum(func.coalesce(frequency.c.play_count, 0)).desc(), column.asc())
+
+
 @bp.route('/', methods=['GET'], strict_slashes=False)
 def execute_search():
-    """
-    执行综合搜索 (Schema v3.6.2)
-    Updated: Artists/Albums now return coverUrl via aggregation
-    """
-    keyword = request.args.get('q', '').strip()
-
-    if not keyword:
+    word = request.args.get('q', '').strip()
+    if not word:
         return api_response(code=400, message="Keyword 'q' is required")
-
-    search_term = f"%{keyword}%"
-
     try:
-        # -------------------------------------------------------------------------
-        # 1. 歌曲搜索
-        # -------------------------------------------------------------------------
-        match_score = case(
-            (MediaFile.title == keyword, 100),
-            (MediaFile.title.ilike(search_term), 50),
-            (MediaFile.artist.ilike(search_term), 30),
-            (MediaFile.album.ilike(search_term), 10),
-            else_=0
-        ).label('score')
-
-        song_query = MediaFile.query.filter(or_(
-            MediaFile.title.ilike(search_term),
-            MediaFile.artist.ilike(search_term),
-            MediaFile.album.ilike(search_term),
-            MediaFile.file_name.ilike(search_term)
-        ))
-
-        song_results = song_query.with_entities(MediaFile, match_score) \
-            .order_by(match_score.desc(), MediaFile.created_at.desc()) \
-            .limit(10) \
-            .all()
-
-        songs = [media.to_dict() for media, score in song_results]
-
-        # -------------------------------------------------------------------------
-        # 2. 艺术家聚合 (Artists) - [v3.6.2] Add Cover URL
-        # -------------------------------------------------------------------------
-        # 使用 max(cover_id) 聚合出一张封面
-        artist_query = db.session.query(
-            MediaFile.artist,
-            func.count(MediaFile.id).label('count'),
-            func.max(MediaFile.cover_id).label('cover_id')
-        ).filter(
-            MediaFile.artist.ilike(search_term),
-            MediaFile.artist != None,
-            MediaFile.artist != "",
-            MediaFile.artist != "Unknown Artist"
-        ).group_by(MediaFile.artist).limit(3).all()
-
-        artists = []
-        for art_name, count, cover_id in artist_query:
-            artists.append({
-                "id": art_name, 
-                "name": art_name,
-                "songCount": count,
-                "coverUrl": f"/api/library/covers/{cover_id}" if cover_id else None
-            })
-
-        # -------------------------------------------------------------------------
-        # 3. 专辑聚合 (Albums) - [v3.6.2] Add Cover URL
-        # -------------------------------------------------------------------------
-        album_query = db.session.query(
-            MediaFile.album,
-            MediaFile.artist,
-            func.count(MediaFile.id).label('count'),
-            func.max(MediaFile.cover_id).label('cover_id')
-        ).filter(
-            MediaFile.album.ilike(search_term),
-            MediaFile.album != None,
-            MediaFile.album != "",
-            MediaFile.album != "Unknown Album"
-        ).group_by(MediaFile.album).limit(3).all()
-
-        albums = []
-        for alb_name, art_name, count, cover_id in album_query:
-            albums.append({
-                "id": alb_name,
-                "name": alb_name,
-                "artist": art_name,
-                "songCount": count,
-                "coverUrl": f"/api/library/covers/{cover_id}" if cover_id else None
-            })
-
-        # -------------------------------------------------------------------------
-        # 4. 歌单搜索 (Playlists)
-        # -------------------------------------------------------------------------
-        playlist_results = Playlist.query.filter(
-            Playlist.name.ilike(search_term)
-        ).limit(3).all()
-
-        playlists = []
-        for pl in playlist_results:
-            playlists.append({
-                "id": pl.id,
-                "name": pl.name,
-                "trackCount": len(pl.tracks),
-                "coverUrl": pl.cover_url
-            })
-
-        return api_response(data={
-            "songs": songs,
-            "artists": artists,
-            "albums": albums,
-            "playlists": playlists
-        })
-
-    except Exception as e:
-        print(f"[Search Error] q={keyword}: {str(e)}")
-        return api_response(code=50000, message=f"Search failed: {str(e)}")
+        artist = request.args.get('artist', '').strip()
+        if len(request.args.getlist('artist')) > 1 or ('artist' in request.args and not artist) or len(artist) > 256:
+            raise ValueError()
+        page = int(request.args.get('page', '1'))
+        size = int(request.args.get('pageSize', '10'))
+        if not 1 <= page <= 2147483647 or not 1 <= size <= 100 or len(word) > 256:
+            raise ValueError()
+    except ValueError:
+        return api_response(code=40000, message='Invalid keyword/page/pageSize', http_status=400)
+    try:
+        song_query = artist_songs(artist) if artist else songs(word)
+        rows, song_page = page_info(song_query, page, size)
+        result = {'songs': [song.to_dict() for song in rows], 'pagination': {'songs': song_page}}
+        category_size = size if 'pageSize' in request.args else 3
+        for kind, column in [('artists', MediaFile.artist), ('albums', MediaFile.album)]:
+            matches, pagination = page_info(artist_results(word) if kind == 'artists' else grouped(word, column, True), page, category_size)
+            result[kind] = [dict(id=row.name, name=row.name, songCount=row.song_count,
+                coverUrl='/api/library/covers/' + row.cover_id if row.cover_id else None,
+                **({'artist': row.artist} if kind == 'albums' else {})) for row in matches]
+            result['pagination'][kind] = pagination
+        rank = relevance([Playlist.name], word)
+        tracks = db.session.query(PlaylistTrack.playlist_id, func.count().label('count')).group_by(PlaylistTrack.playlist_id).subquery()
+        playlists = db.session.query(Playlist, func.coalesce(tracks.c.count, 0)).outerjoin(
+            tracks, tracks.c.playlist_id == Playlist.id).filter(rank > 0, Playlist.user_id == current_user_id())
+        if getattr(g, 'user', {}).get('is_anonymous', True):
+            playlists = playlists.filter(db.false())
+        rows, pagination = page_info(playlists.order_by(rank.desc(), Playlist.id.asc()), page, category_size)
+        result['playlists'] = [dict(id=pl.id, name=pl.name, trackCount=count, coverUrl=pl.cover_url) for pl, count in rows]
+        result['pagination']['playlists'] = pagination
+        return api_response(data=result)
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception('Search failed')
+        return api_response(code=50000, message='Search failed', http_status=500)
 
 
 @bp.route('/hot', methods=['GET'])
@@ -141,23 +94,15 @@ def get_hot_search():
 
 @bp.route('/suggest', methods=['GET'])
 def get_search_suggestions():
-    """获取搜索建议"""
-    q = request.args.get('q', '').strip()
-    if not q:
-        return api_response(data={"keywords": []})
-
-    search_term = f"{q}%"
-
-    titles = MediaFile.query.with_entities(MediaFile.title) \
-        .filter(MediaFile.title.ilike(search_term)) \
-        .limit(5).all()
-
-    artists = MediaFile.query.with_entities(MediaFile.artist) \
-        .filter(MediaFile.artist.ilike(search_term)) \
-        .distinct().limit(3).all()
-
-    keywords = [t[0] for t in titles if t[0]] + [a[0] for a in artists if a[0]]
-
-    return api_response(data={
-        "keywords": list(set(keywords))
-    })
+    word = request.args.get('q', '').strip()
+    if not word:
+        return api_response(data={'keywords': [], 'suggestions': []})
+    if len(word) > 256:
+        return api_response(code=40000, message='Keyword too long', http_status=400)
+    try:
+        items = structured_suggest(word)
+        return api_response(data={'keywords': list(dict.fromkeys(item['label'] for item in items)), 'suggestions': items})
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception('Suggestions failed')
+        return api_response(code=50000, message='Suggestions failed', http_status=500)

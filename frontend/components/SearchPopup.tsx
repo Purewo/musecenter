@@ -1,19 +1,25 @@
+import { useSearchHistory } from '../hooks/useSearchHistory';
+import { SearchSuggestionRows } from './SearchSuggestionRows';
+import type { SearchSuggestion } from '../types';
 
 import React, { useEffect, useState, useRef } from 'react';
 import { Calendar, BarChart2, LayoutGrid, Disc, Trash2, ChevronDown, Search, Flame, Clock, Sparkles, ArrowRight } from 'lucide-react';
+import type { useRankedSearch } from '../hooks/useRankedSearch';
 import { apiClient } from '../utils/apiClient';
 
 interface SearchPopupProps {
+    ranked: ReturnType<typeof useRankedSearch>;
     query: string;
+    activeIndex?: number;
+    onSelectSuggestion: (item: SearchSuggestion) => void;
     onSelect: (val: string) => void;
 }
 
-export const SearchPopup: React.FC<SearchPopupProps> = ({ query, onSelect }) => {
+export const SearchPopup: React.FC<SearchPopupProps> = ({ query, onSelect, ranked, activeIndex, onSelectSuggestion }) => {
   const [hotSearch, setHotSearch] = useState<{ rank: number, keyword: string, trend: string }[]>([]);
-  const [suggestions, setSuggestions] = useState<string[]>([]);
-  const [loadingSuggest, setLoadingSuggest] = useState(false);
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
+  const history = useSearchHistory(true);
+  const suggestions = ranked.suggestions;
+  const loadingSuggest = ranked.status === 'loading';
   // Fetch Hot Search on mount
   useEffect(() => {
       apiClient.getHotSearch()
@@ -31,38 +37,6 @@ export const SearchPopup: React.FC<SearchPopupProps> = ({ query, onSelect }) => 
         });
   }, []);
 
-  // Fetch Suggestions when query changes
-  useEffect(() => {
-      if (!query.trim()) {
-          setSuggestions([]);
-          return;
-      }
-
-      if (debounceRef.current) clearTimeout(debounceRef.current);
-
-      setLoadingSuggest(true);
-      debounceRef.current = setTimeout(() => {
-          apiClient.getSearchSuggestions(query)
-            .then(data => {
-                setSuggestions(data.keywords || []);
-            })
-            .catch(err => {
-                // Mock suggestions on failure
-                setSuggestions([
-                    `${query} Remix`,
-                    `${query} Live`,
-                    `${query} Cover`,
-                    `Best of ${query}`
-                ]);
-            })
-            .finally(() => setLoadingSuggest(false));
-      }, 300); // 300ms debounce
-
-      return () => {
-          if (debounceRef.current) clearTimeout(debounceRef.current);
-      };
-  }, [query]);
-
   // --- RENDER 1: Suggestions List (When user is typing) ---
   if (query.trim()) {
       return (
@@ -71,29 +45,10 @@ export const SearchPopup: React.FC<SearchPopupProps> = ({ query, onSelect }) => 
                 <span className="flex items-center gap-1.5"><Sparkles size={12} className="text-blue-500" /> 搜索建议</span>
                 {loadingSuggest && <span className="animate-pulse text-blue-500">搜索中...</span>}
             </div>
-            {suggestions.length === 0 && !loadingSuggest ? (
+            {ranked.error ? <div role="alert" className="p-6 text-center text-sm text-red-500">{ranked.error}</div> : suggestions.length === 0 && !loadingSuggest ? (
                 <div className="p-6 text-center text-slate-400 text-sm font-medium">未找到匹配项</div>
             ) : (
-                <div className="flex flex-col gap-1">
-                    {suggestions.map((keyword, idx) => (
-                        <div 
-                            key={idx}
-                            onClick={() => onSelect(keyword)}
-                            className="group/item flex items-center justify-between px-3 py-2.5 cursor-pointer rounded-xl transition-all duration-300 hover:bg-blue-50 border border-transparent hover:border-blue-100/50"
-                        >
-                            {/* NOTE: overflow-hidden removed from this inner flex container to prevent clipping the scaled icon */}
-                            <div className="flex items-center gap-3.5 min-w-0 flex-1">
-                                <div className="w-9 h-9 rounded-full bg-blue-100/50 flex items-center justify-center text-blue-500 transition-all duration-300 group-hover/item:bg-blue-500 group-hover/item:text-white group-hover/item:scale-105 shadow-sm group-hover/item:shadow-blue-200 shrink-0">
-                                    <Search size={16} strokeWidth={2.5} />
-                                </div>
-                                <span className="text-sm font-medium text-slate-600 group-hover/item:text-blue-600 transition-colors truncate">
-                                    {keyword}
-                                </span>
-                            </div>
-                            <ArrowRight size={16} className="text-blue-400 opacity-0 -translate-x-2 group-hover/item:opacity-100 group-hover/item:translate-x-0 transition-all duration-300 shrink-0" />
-                        </div>
-                    ))}
-                </div>
+                <SearchSuggestionRows items={suggestions} activeIndex={activeIndex} onSelect={onSelectSuggestion} />
             )}
         </div>
       );
@@ -102,13 +57,13 @@ export const SearchPopup: React.FC<SearchPopupProps> = ({ query, onSelect }) => 
   // --- RENDER 2: Default View (History & Hot) ---
   return (
     <div className="absolute top-full left-0 w-full mt-3 bg-white/90 backdrop-blur-2xl rounded-2xl shadow-[0_20px_50px_-12px_rgba(0,0,0,0.15)] border border-white/60 p-5 z-50 animate-in fade-in zoom-in-95 duration-200 origin-top select-none ring-1 ring-black/5">
-        
+
         {/* Quick Actions */}
         <div className="grid grid-cols-4 gap-2 mb-6">
             {[
                 { label: '每日推荐', icon: Calendar, color: 'text-red-500', bg: 'bg-red-50 hover:bg-red-100' },
                 { label: '排行榜', icon: BarChart2, color: 'text-sky-500', bg: 'bg-sky-50 hover:bg-sky-100' },
-                { label: '曲风', icon: LayoutGrid, color: 'text-indigo-500', bg: 'bg-indigo-50 hover:bg-indigo-100' },
+                { label: '曲风', icon: LayoutGrid, color: 'text-blue-500', bg: 'bg-blue-50 hover:bg-blue-100' },
                 { label: '最新上架', icon: Disc, color: 'text-emerald-500', bg: 'bg-emerald-50 hover:bg-emerald-100' },
             ].map((item, i) => (
                 <div key={i} className="flex flex-col items-center gap-2 cursor-pointer group">
@@ -120,23 +75,29 @@ export const SearchPopup: React.FC<SearchPopupProps> = ({ query, onSelect }) => 
             ))}
         </div>
 
-        {/* History (Static for now, could be dynamic later) */}
+        {/* Account search history */}
         <div className="mb-6">
             <div className="flex items-center justify-between text-xs text-slate-500 mb-3 px-1">
                 <span className="font-bold text-slate-700 flex items-center gap-1.5"><Clock size={14} className="text-slate-400"/> 搜索历史</span>
-                <button className="p-1.5 hover:bg-red-50 text-slate-300 hover:text-red-500 rounded-full transition-all">
+                <button type="button" aria-label="清空搜索历史" title="清空搜索历史" disabled={history.status === 'loading' || history.list.length === 0} onClick={() => { void history.clear(); }} className="disabled:opacity-40 disabled:cursor-not-allowed p-1.5 hover:bg-red-50 text-slate-300 hover:text-red-500 rounded-full transition-all">
                     <Trash2 size={14} />
                 </button>
             </div>
-            <div className="flex flex-wrap gap-2">
-                 {['雪花', '笑傲江湖', '科目三'].map((tag, i) => (
-                     <span 
-                        key={i} 
+            <div aria-live="polite" className="text-xs text-slate-400 px-1 mb-2">
+                {(history.status === 'idle' || history.status === 'loading') && <span>加载历史中...</span>}
+                {history.status === 'not_authenticated' && <span>登录后同步搜索历史</span>}
+                {history.status === 'ready' && history.list.length === 0 && <span>暂无搜索历史</span>}
+                {history.status === 'error' && <div role="alert" className="text-red-500">{history.error || '历史加载失败'} <button type="button" onClick={() => { void history.refresh(); }} className="underline ml-2">重试</button></div>}
+            </div>
+            <div className="flex flex-wrap gap-2 max-h-40 overflow-y-auto">
+                 {history.list.map((tag) => (
+                     <button type="button"
+                        key={tag}
                         onClick={() => onSelect(tag)}
-                        className="px-3.5 py-1.5 bg-slate-100/80 hover:bg-slate-200 text-xs font-medium text-slate-600 hover:text-slate-900 rounded-lg cursor-pointer transition-all border border-transparent hover:border-slate-300/50"
+                        className="px-3.5 py-1.5 max-w-full break-all text-left bg-slate-100/80 hover:bg-slate-200 text-xs font-medium text-slate-600 hover:text-slate-900 rounded-lg cursor-pointer transition-all border border-transparent hover:border-slate-300/50"
                      >
                         {tag}
-                     </span>
+                     </button>
                  ))}
             </div>
         </div>
@@ -149,14 +110,14 @@ export const SearchPopup: React.FC<SearchPopupProps> = ({ query, onSelect }) => 
                     <span className="text-slate-700">热搜榜</span>
                  </div>
              </div>
-             
+
              <div className="space-y-2">
                 {hotSearch.length === 0 ? (
                     <div className="text-center text-xs text-slate-400 py-4">加载热搜中...</div>
                 ) : (
                     hotSearch.map((item) => (
-                        <div 
-                            key={item.rank} 
+                        <div
+                            key={item.rank}
                             onClick={() => onSelect(item.keyword)}
                             className="group flex items-center gap-4 text-xs cursor-pointer hover:bg-gradient-to-r hover:from-orange-50/50 hover:to-white p-2 rounded-xl transition-all border border-transparent hover:border-orange-100/50"
                         >

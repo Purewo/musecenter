@@ -9,6 +9,7 @@ export const useFilteredSongs = (
     librarySongs: Song[],
     favoritesSongs: Song[],
     freshSongs: Song[],
+    historySongs: Song[],
     playlistManager: any,
     favoriteSet: Set<string>,
     albumSongs?: Song[] // New optional prop for album view
@@ -29,6 +30,8 @@ export const useFilteredSongs = (
             songs = favoritesSongs;
         } else if (currentView === View.FRESH_ARRIVALS) {
             songs = freshSongs;
+        } else if (currentView === View.RECENTLY_PLAYED) {
+            songs = historySongs;
         } else {
             // Default to library songs for other views or fallback
             songs = librarySongs;
@@ -66,5 +69,5 @@ export const useFilteredSongs = (
         }
   
         return songs;
-    }, [currentView, activePlaylistId, playlistManager.playlists, librarySongs, favoritesSongs, freshSongs, searchQuery, favoriteSet, albumSongs]);
+    }, [currentView, activePlaylistId, playlistManager.playlists, librarySongs, favoritesSongs, freshSongs, historySongs, searchQuery, favoriteSet, albumSongs]);
 };

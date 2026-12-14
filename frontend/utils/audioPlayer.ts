@@ -2,17 +2,7 @@
 import { getConfig } from './webdav';
 import { getBackendBaseUrl } from './apiClient';
 
-export const cleanupAudio = (audioEl: HTMLAudioElement) => {
-    try {
-        if (!audioEl.paused) {
-            audioEl.pause();
-        }
-        audioEl.removeAttribute('src');
-        try { audioEl.load(); } catch (e) {}
-    } catch (e) {
-        console.warn("Error cleaning up audio", e);
-    }
-};
+export { cleanupAudio } from './audioPlayback';
 
 /**
  * Resolves the song URL for playback.

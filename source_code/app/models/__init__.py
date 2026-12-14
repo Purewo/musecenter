@@ -6,3 +6,7 @@ from .playlist import Playlist, PlaylistTrack
 from .storage import StorageSource
 from .metadata_audit import MetadataEditAudit
 from .scan_state import ScanState
+from .song_share import SongShare
+from .song_cover import SongCoverAsset
+from .play_count import SongPlayCount, PlayEvent
+from .search_history import SearchHistory

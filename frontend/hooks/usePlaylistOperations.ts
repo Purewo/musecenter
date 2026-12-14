@@ -82,10 +82,10 @@ export const usePlaylistOperations = (
             const id = deletePlaylistState.id;
             const success = await playlistManager.deletePlaylist(id);
             if (success) {
-                showToast("Playlist deleted successfully", "success");
+                showToast("歌单已删除", "success");
                 onDeleteSuccess(id);
             } else {
-                showToast("Failed to delete playlist", "error");
+                showToast("删除歌单失败", "error");
             }
         }
         closeModals();

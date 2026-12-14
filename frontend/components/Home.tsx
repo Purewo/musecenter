@@ -1,3 +1,6 @@
+import { songMetadataUpdates } from '../utils/songMetadataUpdates';
+import { useSongMetadataUpdates } from '../hooks/useSongMetadataUpdates';
+import { collectionIdentity, type AlbumNavigate } from '../utils/albumCover';
 
 import React, { useEffect, useState, useMemo, useRef, useCallback } from 'react';
 import { Play, Clock, HardDrive, Zap, Disc, Sparkles, Music, ChevronRight, ChevronLeft, RefreshCw, AudioWaveform } from 'lucide-react';
@@ -13,22 +16,12 @@ type SongTier = 'Lo-Fi' | 'Standard' | 'Master';
 
 interface HomeProps {
     onNavigate: (view: View) => void;
-    onPlayAlbum: (albumId: string) => void;
+    onPlayAlbum: AlbumNavigate;
     // New props for lifted state
     historySongs: Song[];
     historyLoading: boolean;
     isLibrarySyncing: boolean;
 }
-
-// --- Global Cache (Module Level) ---
-const homeDataCache = {
-    freshSongs: [] as Song[],
-    featuredAlbums: [] as Album[],
-    stats: { sources: 0, count: 0, formats: 'FLAC' },
-    hasLoadedFresh: false,
-    hasLoadedAlbums: false,
-    hasLoadedStats: false
-};
 
 // --- Helper: Determine Tier ---
 const getSongTier = (song: Song): SongTier => {
@@ -111,7 +104,7 @@ const MusicCard: React.FC<MusicCardProps> = ({ song, onClick, tier = 'Standard',
                 <div className="absolute inset-0 bg-black/10 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center backdrop-blur-[2px]">
                     <div className={`
                         w-12 h-12 rounded-full flex items-center justify-center shadow-xl transform scale-50 group-hover:scale-100 transition-all duration-300
-                        ${isMaster ? 'bg-gradient-to-br from-indigo-500 to-purple-600 text-white' : 'bg-white/90 text-slate-800'}
+                        ${isMaster ? 'bg-gradient-to-br from-blue-500 to-blue-600 text-white' : 'bg-white/90 text-slate-800'}
                     `}>
                         <Play size={isMaster ? 24 : 20} className="fill-current ml-1" />
                     </div>
@@ -213,12 +206,12 @@ export const Home: React.FC<HomeProps> = ({
     historyLoading,
     isLibrarySyncing
 }) => {
-  const [stats, setStats] = useState(homeDataCache.stats);
-  const [freshSongs, setFreshSongs] = useState<Song[]>(homeDataCache.freshSongs);
-  const [featuredAlbums, setFeaturedAlbums] = useState<Album[]>(homeDataCache.featuredAlbums);
+  const [stats, setStats] = useState({ sources: 0, count: 0, formats: 'FLAC' });
+  const [freshSongs, setFreshSongs] = useState<Song[]>([]);
+  const [featuredAlbums, setFeaturedAlbums] = useState<Album[]>([]);
   
-  const [loadingFresh, setLoadingFresh] = useState(!homeDataCache.hasLoadedFresh);
-  const [loadingAlbums, setLoadingAlbums] = useState(!homeDataCache.hasLoadedAlbums);
+  const [loadingFresh, setLoadingFresh] = useState(true);
+  const [loadingAlbums, setLoadingAlbums] = useState(true);
   
   const historyScrollRef = useRef<HTMLDivElement>(null);
   const featuredScrollRef = useRef<HTMLDivElement>(null);
@@ -234,26 +227,30 @@ export const Home: React.FC<HomeProps> = ({
   }, []);
 
   const fetchFreshArrivals = () => {
-      if (!homeDataCache.hasLoadedFresh) setLoadingFresh(true);
+      const context = songMetadataUpdates.getContext(), revision = songMetadataUpdates.getRevision();
+      const current = () => context === songMetadataUpdates.getContext() && revision === songMetadataUpdates.getRevision();
+      setLoadingFresh(true);
       
       apiClient.getNewArrivals(12)
-        .then(data => {
+        .then(data => { if (!current()) return;
             const mapped = data.list.map(mapApiSongToSong);
             setFreshSongs(mapped);
-            homeDataCache.freshSongs = mapped;
-            homeDataCache.hasLoadedFresh = true;
         })
         .catch(err => console.warn(err))
-        .finally(() => setLoadingFresh(false));
+        .finally(() => { if (current()) setLoadingFresh(false); });
   };
 
   const fetchAlbums = () => {
-      if (!homeDataCache.hasLoadedAlbums) setLoadingAlbums(true);
+      const context = songMetadataUpdates.getContext(), revision = songMetadataUpdates.getRevision();
+      const current = () => context === songMetadataUpdates.getContext() && revision === songMetadataUpdates.getRevision();
+      setLoadingAlbums(true);
       
       apiClient.getFeaturedAlbums(1, 20)
-        .then(data => {
+        .then(data => { if (!current()) return;
             const mapped = data.list.map(album => ({
                 id: album.id,
+                collectionId: album.collectionId,
+                collectionType: album.collectionType,
                 title: album.title,
                 artist: album.artist,
                 coverUrl: resolveFileUrl(album.coverUrl),
@@ -261,11 +258,9 @@ export const Home: React.FC<HomeProps> = ({
             }));
             
             setFeaturedAlbums(mapped);
-            homeDataCache.featuredAlbums = mapped;
-            homeDataCache.hasLoadedAlbums = true;
         })
         .catch(err => console.warn(err))
-        .finally(() => setLoadingAlbums(false));
+        .finally(() => { if (current()) setLoadingAlbums(false); });
   };
 
   useEffect(() => {
@@ -274,10 +269,10 @@ export const Home: React.FC<HomeProps> = ({
   }, []);
 
   useEffect(() => {
-      apiClient.getHomeStats().then(status => {
+      const context = songMetadataUpdates.getContext();
+      apiClient.getHomeStats().then(status => { if (context !== songMetadataUpdates.getContext()) return;
           if (status) {
               setStats(prev => ({ ...prev, count: status.libraryCount || 0 }));
-              homeDataCache.stats.count = status.libraryCount || 0;
           }
       }).catch(() => {});
   }, []);
@@ -289,8 +284,12 @@ export const Home: React.FC<HomeProps> = ({
       if (backendSources) count += backendSources.length;
 
       setStats(prev => ({ ...prev, sources: count }));
-      homeDataCache.stats.sources = count;
   }, [backendSources]);
+
+  useSongMetadataUpdates(() => {
+      setFeaturedAlbums([]); setFreshSongs([]);
+      fetchAlbums(); fetchFreshArrivals();
+  });
 
   const heroSong = useMemo(() => {
       if (historySongs.length > 0) return historySongs[0];
@@ -365,7 +364,7 @@ export const Home: React.FC<HomeProps> = ({
           <section>
               <div className="flex items-center justify-between mb-4 lg:mb-6 px-2">
                   <h3 className="text-lg lg:text-xl 2xl:text-2xl font-black text-slate-800 flex items-center gap-2">
-                      <Clock size={24} className="text-indigo-500" /> 继续收听
+                      <Clock size={24} className="text-blue-500" /> 继续收听
                   </h3>
                   
                   <div className="flex items-center gap-2">
@@ -445,8 +444,8 @@ export const Home: React.FC<HomeProps> = ({
                ) : (
                    featuredAlbums.map((album) => (
                        <div 
-                            key={album.id} 
-                            onClick={() => onPlayAlbum(album.id)} 
+                            key={collectionIdentity(album)}
+                            onClick={() => onPlayAlbum(collectionIdentity(album), album)}
                             // Removed group-hover:-translate-y-2
                             className="group relative flex-shrink-0 snap-start cursor-pointer perspective-1000"
                             style={{ width: 'clamp(200px, 15vw, 300px)' }}

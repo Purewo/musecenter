@@ -1,10 +1,12 @@
+import { watchVinylReadiness } from './common/vinylRevealState';
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Song, BackgroundMode } from '../types';
 import { Disc, Music, Sparkles, Stamp, Heart, Cloud, Wind, Star, Aperture, Paintbrush } from 'lucide-react';
-import { usePlayerContext } from '../contexts/PlayerContext';
+import { usePlayerBackground, usePlayerReader } from '../hooks/usePlayerSubscriptions';
 import { AudioVisualizer, VisualizerMode } from './visualizers/AudioVisualizer';
 import { generateCoverStyle } from '../utils/generativeArt';
+import { VinylDisc } from './common/VinylDisc';
 
 interface BackgroundRendererProps {
   song: Song;
@@ -33,13 +35,13 @@ const ENVELOPE_THEMES: EnvelopeTheme[] = [
     {
         id: 'blue',
         bodyFrom: 'from-sky-200',
-        bodyTo: 'to-indigo-200',
+        bodyTo: 'to-blue-200',
         flap: 'bg-[#7dd3fc]', // Sky-300
         sticker: 'bg-rose-400', // Pink Heart
         stickerIcon: <Heart size={18} className="text-white fill-white animate-pulse" />,
-        textMain: 'text-indigo-400',
-        textSub: 'text-indigo-300',
-        lineColor: 'bg-indigo-100',
+        textMain: 'text-blue-400',
+        textSub: 'text-blue-300',
+        lineColor: 'bg-blue-100',
     },
     {
         id: 'pink',
@@ -54,14 +56,14 @@ const ENVELOPE_THEMES: EnvelopeTheme[] = [
     },
     {
         id: 'purple', // Creative Freedom: "Wisteria Night"
-        bodyFrom: 'from-violet-200',
-        bodyTo: 'to-fuchsia-200',
-        flap: 'bg-[#c4b5fd]', // Violet-300
+        bodyFrom: 'from-blue-200',
+        bodyTo: 'to-blue-200',
+        flap: 'bg-[#93c5fd]', // Violet-300
         sticker: 'bg-emerald-400', // Mint Green Button
         stickerIcon: <Sparkles size={18} className="text-white fill-white animate-pulse" />,
-        textMain: 'text-violet-500',
-        textSub: 'text-violet-400',
-        lineColor: 'bg-violet-100',
+        textMain: 'text-blue-500',
+        textSub: 'text-blue-400',
+        lineColor: 'bg-blue-100',
     }
 ];
 
@@ -166,7 +168,7 @@ export const DynamicBackground: React.FC<{ song: Song, bgMode: BackgroundMode, i
                             </div>
                         </div>
                     )}
-                    <div className="absolute top-1/4 left-1/4 w-[500px] h-[500px] bg-purple-600/20 rounded-full blur-[120px] mix-blend-screen animate-[pulse_8s_ease-in-out_infinite]"></div>
+                    <div className="absolute top-1/4 left-1/4 w-[500px] h-[500px] bg-blue-600/20 rounded-full blur-[120px] mix-blend-screen animate-[pulse_8s_ease-in-out_infinite]"></div>
                     <div className="absolute bottom-1/4 right-1/4 w-[400px] h-[400px] bg-blue-600/20 rounded-full blur-[100px] mix-blend-screen animate-[pulse_10s_ease-in-out_infinite]" style={{ animationDelay: '2s'}}></div>
                 </>
             )}
@@ -194,32 +196,29 @@ export const BackgroundRenderer: React.FC<BackgroundRendererProps> = ({
     isImmersive = false
 }) => {
   // Access Analyser from Context
-  const { analyser } = usePlayerContext();
+  const { analyser, currentSong, bufferState } = usePlayerBackground();
+  const reader = usePlayerReader();
 
   // --- 1. Animation State Management ---
-  const [vinylMounted, setVinylMounted] = useState(false);
+  const vinylKey = String(song.song_id || song.id) + ':' + bgMode;
+  const [vinylReady, setVinylReady] = useState({ key: '', ready: false });
+
+  const canRevealVinyl = bgMode === BackgroundMode.VINYL && isPlaying && !isBuffering
+    && String(currentSong?.song_id || currentSong?.id) === String(song.song_id || song.id)
+    && !['idle', 'loading', 'retrying', 'failed'].includes(bufferState.phase)
+    && !bufferState.autoplayBlocked;
+  const vinylMounted = canRevealVinyl && vinylReady.key === vinylKey && vinylReady.ready;
   const [activeTheme, setActiveTheme] = useState<EnvelopeTheme>(ENVELOPE_THEMES[0]);
   
   // State Machine for Letter: 
   // 'intro' (fall in) -> 'sealed' (waiting) -> 'opening' (opening) -> 'extracted' (playing) -> 'closing' (pausing)
   const [letterStage, setLetterStage] = useState<'intro' | 'sealed' | 'opening' | 'extracted' | 'closing'>('intro');
 
-  // Vinyl Logic
+  // View-only observation, scoped to this song/mode and cleaned on exit.
   useEffect(() => {
-    if (bgMode !== BackgroundMode.VINYL) {
-        setVinylMounted(false);
-        return;
-    }
-    if (isBuffering) {
-        setVinylMounted(false);
-        return;
-    }
-    const timer = setTimeout(() => {
-        setVinylMounted(true);
-    }, 100); 
-    return () => clearTimeout(timer);
-  }, [song.id, bgMode, isBuffering]);
-
+    const media = [reader.audioRefA.current, reader.audioRefB.current].filter((audio): audio is HTMLAudioElement => !!audio);
+    return watchVinylReadiness(media, canRevealVinyl, ready => setVinylReady({ key: vinylKey, ready }));
+  }, [vinylKey, canRevealVinyl, reader]);
   // Reset to Intro on song change
   useEffect(() => {
       if (bgMode !== BackgroundMode.LYRICS) return;
@@ -417,7 +416,7 @@ export const BackgroundRenderer: React.FC<BackgroundRendererProps> = ({
                             )}
                          </div>
                          <div className="absolute inset-0 rounded-full pointer-events-none z-20" style={{ background: 'radial-gradient(circle at 30% 30%, rgba(255,255,255,0.2) 0%, rgba(0,0,0,0) 30%, rgba(0,0,0,0.5) 70%, rgba(0,0,0,0.85) 100%)', boxShadow: 'inset -10px -10px 40px rgba(0,0,0,0.8), inset 2px 2px 10px rgba(255,255,255,0.2)' }}></div>
-                         <div className="absolute inset-[-20px] rounded-full bg-indigo-500/20 blur-3xl pointer-events-none z-0"></div>
+                         <div className="absolute inset-[-20px] rounded-full bg-blue-500/20 blur-3xl pointer-events-none z-0"></div>
                          <div className="absolute inset-0 rounded-full border-[1px] border-white/10 z-30 opacity-40"></div>
                     </div>
                </div>
@@ -484,7 +483,7 @@ export const BackgroundRenderer: React.FC<BackgroundRendererProps> = ({
               {isPlaying && (
                   <>
                     <div className="absolute inset-0 bg-pink-500/20 rounded-full blur-[100px] animate-pulse"></div>
-                    <div className="absolute inset-10 bg-indigo-600/20 rounded-full blur-[60px] animate-[pulse_1.5s_ease-in-out_infinite]"></div>
+                    <div className="absolute inset-10 bg-blue-600/20 rounded-full blur-[60px] animate-[pulse_1.5s_ease-in-out_infinite]"></div>
                   </>
               )}
               {/* NOTE: Replaced static CSS animation bars with Real-time Circle Visualizer for Rhythm Mode */}
@@ -494,7 +493,7 @@ export const BackgroundRenderer: React.FC<BackgroundRendererProps> = ({
 
               <div className={`absolute inset-[15%] flex items-center justify-center ${isPlaying ? 'animate-[spin_20s_linear_infinite_reverse]' : ''}`} style={{ animationPlayState: isPlaying ? 'running' : 'paused' }}>
                   {rhythmBars.filter((_, i) => i % 2 === 0).map((bar, i) => (
-                      <div key={`inner-${i}`} className="absolute top-0 w-[4px] bg-indigo-400/50 h-4 rounded-full" style={{ transform: `rotate(${bar.rotation}deg) translateY(-${160 * scale}px)`, animation: isPlaying ? `pulse-opacity ${bar.duration * 0.5}s ease-in-out infinite` : 'none', }}></div>
+                      <div key={`inner-${i}`} className="absolute top-0 w-[4px] bg-blue-400/50 h-4 rounded-full" style={{ transform: `rotate(${bar.rotation}deg) translateY(-${160 * scale}px)`, animation: isPlaying ? `pulse-opacity ${bar.duration * 0.5}s ease-in-out infinite` : 'none', }}></div>
                   ))}
               </div>
               <div className="relative z-20 rounded-full shadow-[0_0_50px_rgba(0,0,0,0.5)] bg-black flex items-center justify-center border-[8px] border-[#1a1a1a]" style={{ width: coverSize, height: coverSize }}>
@@ -632,7 +631,7 @@ export const BackgroundRenderer: React.FC<BackgroundRendererProps> = ({
                                   )}
                                   <div className="absolute inset-0 shadow-inner pointer-events-none border border-black/5"></div>
                               </div>
-                              <div className="absolute -bottom-6 -right-6 w-20 h-20 border-2 border-indigo-50/50 rounded-full flex items-center justify-center transform -rotate-12 pointer-events-none opacity-80 bg-white/80 backdrop-blur-sm shadow-sm">
+                              <div className="absolute -bottom-6 -right-6 w-20 h-20 border-2 border-blue-50/50 rounded-full flex items-center justify-center transform -rotate-12 pointer-events-none opacity-80 bg-white/80 backdrop-blur-sm shadow-sm">
                                     <div className={`absolute inset-1 border border-dotted ${activeTheme.textMain} rounded-full opacity-50`}></div>
                                     <div className={`text-[9px] font-bold ${activeTheme.textMain} text-center leading-tight`}>WIND<br/>MAIL<br/>♥</div>
                               </div>
@@ -703,19 +702,7 @@ export const BackgroundRenderer: React.FC<BackgroundRendererProps> = ({
                  </div>
 
                   <div className="absolute rounded-full flex items-center justify-center transition-transform duration-1000 shadow-[0_0_10px_rgba(0,0,0,0.5)]" style={{ width: baseDiskSize, height: baseDiskSize, transitionTimingFunction: 'cubic-bezier(0.18, 0.89, 0.32, 1.28)', transform: `translateX(${(isPlaying && vinylMounted) ? transXActiveDesktop : transXBase}px)` }}>
-                     <div className={`relative w-full h-full rounded-full flex items-center justify-center overflow-hidden border border-white/5 ${(isPlaying && !isBuffering && vinylMounted) ? 'animate-[spin_6s_linear_infinite]' : ''}`} style={{ animationPlayState: (isPlaying && !isBuffering && vinylMounted) ? 'running' : 'paused' }}>
-                          <div className="absolute inset-0 bg-cover bg-center blur-2xl scale-125 opacity-80" style={song.coverUrl ? { backgroundImage: `url(${song.coverUrl})` } : genStyle}></div>
-                          <div className="absolute inset-0 bg-black/20"></div>
-                          <div className="absolute inset-0 rounded-full opacity-60 mix-blend-overlay" style={{ background: 'repeating-radial-gradient(#000 0px, #000 2px, transparent 3px, transparent 4px)' }}></div>
-                          <div className="absolute inset-0 rounded-full opacity-40 mix-blend-plus-lighter" style={{ background: 'conic-gradient(from 45deg, transparent 0%, rgba(255,255,255,0.3) 25%, transparent 50%, rgba(255,255,255,0.3) 75%, transparent 100%)' }}></div>
-                          <div className="relative z-10 rounded-full border-4 border-black/80 shadow-2xl overflow-hidden" style={{ width: baseDiskSize * 0.6, height: baseDiskSize * 0.6 }}>
-                              {song.coverUrl ? (
-                                  <img src={song.coverUrl} alt="vinyl-label" className="w-full h-full object-cover" />
-                              ) : (
-                                  <div className="w-full h-full" style={genStyle}></div>
-                              )}
-                          </div>
-                     </div>
+                     <VinylDisc coverUrl={song.coverUrl} alt="vinyl-label" isPlaying={isPlaying && vinylMounted} isBuffering={isBuffering} fallbackStyle={genStyle} />
                  </div>
                  <div className="relative z-20 drop-shadow-[-10px_0_20px_rgba(0,0,0,0.5)]" style={{ width: jacketSize, height: jacketSize }}>
                      <div className="w-full h-full bg-slate-900 relative rounded-md overflow-hidden" style={{ WebkitMaskImage: 'radial-gradient(circle at 100% 50%, transparent 16px, black 16.5px)', maskImage: 'radial-gradient(circle at 100% 50%, transparent 16px, black 16.5px)' }}>

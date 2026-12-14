@@ -11,10 +11,18 @@ import {
   FileAudio,
   Cloud,
   ArrowUpCircle,
+  ArrowDown,
+  ArrowUp,
   PlayCircle,
   GripVertical
 } from 'lucide-react';
 import { View, Playlist } from '../types';
+import { useTransferActivity } from '../contexts/TransferActivityContext';
+import {
+  buildTransferAriaLabel,
+  formatTransferCount,
+  getTransferIconVisualSpec
+} from './transfer/transferIndicatorHelpers';
 import { PlaylistContextMenu } from './common/PlaylistContextMenu'; // Import Menu
 
 interface SidebarProps {
@@ -69,6 +77,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
   });
 
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
+  const transferActivity = useTransferActivity();
+  const isTransferRouteActive = activeView === View.LOCAL_DOWNLOADS;
+  const transferVisual = getTransferIconVisualSpec(transferActivity, isTransferRouteActive);
+  const { ariaLabel: transferAriaLabel, title: transferTitle } = buildTransferAriaLabel(transferActivity);
+  const hasDualTransferBadges = transferActivity.download.active > 0 && transferActivity.upload.active > 0;
 
   const handleContextMenu = (e: React.MouseEvent, playlist: Playlist) => {
       e.preventDefault();
@@ -118,7 +131,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             className="flex items-center gap-3 text-xl font-black tracking-tight cursor-pointer group"
             onClick={() => onNavigate(View.HOME)}
          >
-            <div className="w-9 h-9 bg-gradient-to-br from-blue-600 to-violet-600 rounded-xl flex items-center justify-center text-white shadow-lg shadow-blue-200 group-hover:rotate-3 transition-transform duration-300">
+            <div className="w-9 h-9 bg-gradient-to-br from-blue-600 to-blue-600 rounded-xl flex items-center justify-center text-white shadow-lg shadow-blue-200 group-hover:rotate-3 transition-transform duration-300">
                 <Music className="w-5 h-5 fill-current" />
             </div>
             <span className="bg-clip-text text-transparent bg-gradient-to-r from-slate-800 to-slate-600 text-2xl" style={{ fontSize: 'clamp(20px, 1.5vw, 28px)' }}>
@@ -160,10 +173,51 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 onClick={() => onNavigate(View.RECENTLY_PLAYED)}
             />
             <SidebarItem 
-                icon={<ArrowUpCircle size={18} className="w-[1.1em] h-[1.1em]" />} 
-                label="本地与下载" 
-                active={activeView === View.LOCAL_DOWNLOADS}
+                icon={
+                  <span className="relative inline-flex items-center justify-center">
+                    {transferVisual.showHalo && (
+                      <span
+                        aria-hidden="true"
+                        className={`pointer-events-none absolute inset-[-3px] rounded-full ${transferVisual.haloToneClass} ${transferVisual.haloMotionClass}`}
+                      />
+                    )}
+                    <ArrowUpCircle
+                      size={18}
+                      aria-hidden="true"
+                      className={`relative w-[1.1em] h-[1.1em] ${transferVisual.iconMotionClass}`}
+                    />
+                  </span>
+                }
+                iconClassName={transferVisual.iconColorClass}
+                label="传输"
+                active={isTransferRouteActive}
                 onClick={() => onNavigate(View.LOCAL_DOWNLOADS)}
+                ariaLabel={transferAriaLabel}
+                title={transferTitle}
+                trailing={
+                  transferActivity.activeCount > 0 ? (
+                    <span className={`ml-auto shrink-0 flex items-center gap-1 ${transferVisual.isWaitingOnly ? 'opacity-90' : ''}`}>
+                      {transferActivity.download.active > 0 && (
+                        <span
+                          aria-hidden="true"
+                          className={`inline-flex items-center justify-center gap-0.5 h-5 ${hasDualTransferBadges ? 'min-w-[26px]' : 'min-w-[28px]'} px-1.5 rounded-full text-[11px] font-semibold leading-none tabular-nums bg-blue-50 text-blue-600 ring-1 ring-inset ring-blue-200/75`}
+                        >
+                          <ArrowDown size={11} strokeWidth={2.5} aria-hidden="true" />
+                          <span>{formatTransferCount(transferActivity.download.active)}</span>
+                        </span>
+                      )}
+                      {transferActivity.upload.active > 0 && (
+                        <span
+                          aria-hidden="true"
+                          className={`inline-flex items-center justify-center gap-0.5 h-5 ${hasDualTransferBadges ? 'min-w-[26px]' : 'min-w-[28px]'} px-1.5 rounded-full text-[11px] font-semibold leading-none tabular-nums bg-emerald-50 text-emerald-600 ring-1 ring-inset ring-emerald-200/75`}
+                        >
+                          <ArrowUp size={11} strokeWidth={2.5} aria-hidden="true" />
+                          <span>{formatTransferCount(transferActivity.upload.active)}</span>
+                        </span>
+                      )}
+                    </span>
+                  ) : undefined
+                }
             />
             <SidebarItem 
                 icon={<Cloud size={18} className="text-blue-500 w-[1.1em] h-[1.1em]" />} 
@@ -249,29 +303,49 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
 interface SidebarItemProps {
   icon: React.ReactNode;
+  iconClassName?: string;
   label: string;
   active?: boolean;
   onClick?: () => void;
   onContextMenu?: (e: React.MouseEvent) => void;
+  trailing?: React.ReactNode;
+  ariaLabel?: string;
+  title?: string;
 }
 
-const SidebarItem: React.FC<SidebarItemProps> = ({ icon, label, active, onClick, onContextMenu }) => {
+const SidebarItem: React.FC<SidebarItemProps> = ({
+  icon,
+  iconClassName,
+  label,
+  active,
+  onClick,
+  onContextMenu,
+  trailing,
+  ariaLabel,
+  title,
+}) => {
   return (
-    <div 
+    <button
+      type="button"
       onClick={onClick}
       onContextMenu={onContextMenu}
+      aria-current={active ? 'page' : undefined}
+      aria-label={ariaLabel}
+      title={title}
       // OPTIMIZATION: replaced transition-all with specific properties
       className={`
-      flex items-center gap-3 px-4 py-3 rounded-xl cursor-pointer transition-[background-color,color,box-shadow] duration-200 group mx-2
+      w-[calc(100%-1rem)] text-left flex items-center gap-3 px-4 py-3 rounded-xl cursor-pointer transition-[background-color,color,box-shadow] duration-200 group mx-2
+      focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 focus-visible:ring-offset-1
       ${active 
         ? 'bg-white shadow-sm text-slate-900 font-bold ring-1 ring-slate-100' 
         : 'text-slate-500 hover:bg-white hover:text-slate-800 hover:shadow-sm'}
     `}>
-      <span className={`transition-colors duration-200 ${active ? 'text-blue-600' : 'text-slate-400 group-hover:text-blue-500'}`}>
+      <span className={`shrink-0 transition-colors duration-200 ${iconClassName ?? (active ? 'text-blue-600' : 'text-slate-400 group-hover:text-blue-500')}`}>
         {icon}
       </span>
-      <span className="truncate text-sm" style={{ fontSize: 'clamp(14px, 0.9vw, 18px)' }}>{label}</span>
-    </div>
+      <span className="flex-1 min-w-0 truncate text-sm" style={{ fontSize: 'clamp(14px, 0.9vw, 18px)' }}>{label}</span>
+      {trailing}
+    </button>
   );
 };
 
@@ -326,8 +400,8 @@ const PlaylistItem: React.FC<PlaylistItemProps> = ({
                 {hasCover ? (
                     <img src={playlist.coverUrl} alt={playlist.name} className="w-full h-full object-cover" />
                 ) : (
-                    <div className="w-full h-full bg-gradient-to-br from-indigo-100 via-purple-100 to-pink-100 flex items-center justify-center">
-                        <ListMusic className="text-indigo-400/80 w-[50%] h-[50%]" />
+                    <div className="w-full h-full bg-gradient-to-br from-blue-100 via-blue-100 to-pink-100 flex items-center justify-center">
+                        <ListMusic className="text-blue-400/80 w-[50%] h-[50%]" />
                     </div>
                 )}
                 

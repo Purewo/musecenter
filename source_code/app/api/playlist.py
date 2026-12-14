@@ -1,11 +1,15 @@
 
 import uuid
-from flask import Blueprint, request
+from flask import Blueprint, request, current_app
+from werkzeug.exceptions import RequestEntityTooLarge
+from app.utils.cache import save_cover_file
+from app.utils.playlist_cover import validate_cover_upload
 from app.utils.auth import current_user_id, require_auth
 from app.utils.common import api_response
 from app.extensions import db
 from app.models.playlist import Playlist, PlaylistTrack
 from app.models.media import MediaFile
+from app.services.song_cover_service import cover_available
 
 bp = Blueprint('playlist', __name__, url_prefix='/api/playlists')
 
@@ -16,18 +20,20 @@ def _update_playlist_cover(playlist):
     策略：取歌单中第一首（按排序）具有封面的歌曲作为歌单封面。
     如果歌单为空或所有歌都没封面，置空。
     """
-    # 查询该歌单中第一首有封面的歌
+    if playlist.cover_source not in (None, 'auto'):
+        return
+    # 查询该歌单中第一首有封面的歌（优先手动封面）
     # 注意：需要 join MediaFile 以判断 cover_id 是否存在
     stmt = db.session.query(PlaylistTrack).join(MediaFile)\
         .filter(PlaylistTrack.playlist_id == playlist.id)\
-        .filter(MediaFile.cover_id != None)\
-        .filter(MediaFile.cover_id != "")\
+        .filter(MediaFile.effective_cover_id.isnot(None))\
         .order_by(PlaylistTrack.sort_order.asc())
     
     first_track_with_cover = stmt.first()
 
     if first_track_with_cover and first_track_with_cover.song:
-        playlist.cover_url = f"/api/library/covers/{first_track_with_cover.song.cover_id}"
+        song = first_track_with_cover.song
+        playlist.cover_url = f"/api/library/covers/{song.effective_cover_id}"
     else:
         # 设为空字符串，前端显示默认占位图
         playlist.cover_url = ""
@@ -142,14 +148,94 @@ def update_playlist_details(playlist_id):
     if not pl:
         return api_response(code=40400, message="Playlist not found", http_status=404)
 
-    data = request.get_json() or {}
+    # Multipart sends a file only on Save; opening/cancelling needs no write API.
+    if request.mimetype == 'multipart/form-data':
+        data = request.form.to_dict()
+        files = request.files.getlist('cover')
+        if len(files) != 1 or len(request.files) != 1:
+            return api_response(code=40000, message='Exactly one cover file required', http_status=400)
+        if set(data) - {'name', 'description'}:
+            return api_response(code=40000, message='Upload cannot include a second cover source', http_status=400)
+        selection = 'upload'
+    elif request.is_json:
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return api_response(code=40000, message='JSON object required', http_status=400)
+        selection = data.get('coverSource')
+        if 'coverUrl' in data or ('coverSongId' in data and selection != 'song'):
+            return api_response(code=40000, message='Use coverSource=song with coverSongId; arbitrary coverUrl is forbidden', http_status=400)
+        if 'coverSource' in data and selection not in ('song', 'auto'):
+            return api_response(code=40000, message='Invalid coverSource', http_status=400)
+    else:
+        return api_response(code=40000, message='JSON or multipart/form-data required', http_status=400)
 
-    # Only allow safe fields
-    if 'name' in data: pl.name = data['name']
-    if 'description' in data: pl.description = data['description']
+    # Validate every field before mutating either text or cover.
+    if 'name' in data and (not isinstance(data['name'], str) or not data['name'].strip() or len(data['name']) > 100):
+        return api_response(code=40000, message='name must contain 1-100 characters', http_status=400)
+    if 'description' in data and (not isinstance(data['description'], str) or len(data['description']) > 255):
+        return api_response(code=40000, message='description must be a string of at most 255 characters', http_status=400)
 
-    db.session.commit()
-    return api_response(message="Updated successfully", data=None)
+    try:
+        cover_url = None
+        song_id = None
+        if selection == 'song':
+            value = data.get('coverSongId')
+            if isinstance(value, bool) or not isinstance(value, (int, str)) or not str(value).isascii() or not str(value).isdigit():
+                raise ValueError('coverSongId must be a positive song ID')
+            song_id = int(value)
+            if song_id <= 0 or song_id > 9223372036854775807:
+                raise ValueError('coverSongId must be a positive song ID')
+            song = db.session.query(MediaFile).join(PlaylistTrack).filter(
+                PlaylistTrack.playlist_id == pl.id, MediaFile.id == song_id).first()
+            if not song:
+                raise ValueError('Selected cover song is not a current playlist member')
+            cover_id = song.effective_cover_id
+            if not cover_available(cover_id):
+                raise ValueError('Selected song has no available cover')
+            cover_url = f'/api/library/covers/{cover_id}'
+        elif selection == 'upload':
+            validated = validate_cover_upload(files[0])
+            cover_id = save_cover_file(validated, source='manual', entity='playlists')
+            if not cover_id:
+                raise OSError('Failed to save cover file')
+            cover_url = f'/api/library/covers/{cover_id}'
+
+        if 'name' in data:
+            pl.name = data['name']
+        if 'description' in data:
+            pl.description = data['description']
+        if selection:
+            pl.cover_source = selection
+            pl.cover_song_id = song_id
+            if selection == 'auto':
+                _update_playlist_cover(pl)
+            else:
+                pl.cover_url = cover_url
+        db.session.flush()
+        result = pl.to_dict()
+        db.session.commit()
+        return api_response(message='Updated successfully', data=result)
+    except RequestEntityTooLarge as exc:
+        db.session.rollback()
+        return api_response(code=40000, message=exc.description, http_status=413)
+    except ValueError as exc:
+        db.session.rollback()
+        return api_response(code=40000, message=str(exc), http_status=400)
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception('Playlist update failed')
+        return api_response(code=50000, message='Playlist update failed; saved content unchanged', http_status=500)
+
+
+@bp.route('/cover-config', methods=['GET'])
+@require_auth
+def playlist_cover_config():
+    return api_response(data={
+        'allowedExtensions': ['.jpg', '.jpeg', '.png'],
+        'allowedMimeTypes': ['image/jpeg', 'image/png'],
+        'maxBytes': current_app.config['PLAYLIST_COVER_MAX_BYTES'],
+        'maxPixels': current_app.config['PLAYLIST_COVER_MAX_PIXELS'],
+    })
 
 @bp.route('/<playlist_id>', methods=['DELETE'])
 @require_auth

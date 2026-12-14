@@ -1,3 +1,9 @@
+import { usePlayerState } from '../../hooks/usePlayerSubscriptions';
+import type { SongContextHandler } from '../../utils/playbackInteractions';
+import { useSongMetadataUpdates } from '../../hooks/useSongMetadataUpdates';
+import { useRankedSearch } from '../../hooks/useRankedSearch';
+import { SearchPagination } from '../SearchPagination';
+import type { SearchPage } from '../../types';
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { Song } from '../../types';
@@ -20,7 +26,7 @@ import {
 interface MobileSearchResultsProps {
     query: string;
     onPlay: (song: Song, context?: Song[]) => void;
-    onContextMenu?: (e: React.MouseEvent, song: Song) => void;
+    onContextMenu?: SongContextHandler;
     onSearchClick?: () => void; // New Prop
 }
 
@@ -58,32 +64,30 @@ const SectionTitle = ({ title, icon: Icon, onClickMore }: any) => (
 );
 
 export const MobileSearchResults: React.FC<MobileSearchResultsProps> = ({ query, onPlay, onContextMenu, onSearchClick }) => {
+    const { currentSong, isPlaying } = usePlayerState();
     const [activeTab, setActiveTab] = useState<Tab>('all');
     const [data, setData] = useState<{ songs: Song[], artists: any[], albums: any[], playlists: any[] }>({ 
         songs: [], artists: [], albums: [], playlists: [] 
     });
-    const [loading, setLoading] = useState(false);
 
-    useEffect(() => {
-        if (!query.trim()) return;
-        setLoading(true);
-        // Reset tab on new search
-        setActiveTab('all');
-        
-        apiClient.search(query)
-            .then(res => {
-                const normalize = (item: any) => ({ ...item, coverUrl: resolveFileUrl(item.coverUrl || item.picUrl) });
-                setData({
-                    songs: (res.songs || []).map(mapApiSongToSong),
-                    artists: (res.artists || []).map(normalize),
-                    albums: (res.albums || []).map(normalize),
-                    playlists: (res.playlists || []).map(normalize)
-                });
-            })
-            .catch(console.error)
-            .finally(() => setLoading(false));
-    }, [query]);
-
+  const ranked = useRankedSearch('complete');
+  const [paging, setPaging] = useState({ query, target: ranked.target, page: 1 });
+  const page = paging.query === query && paging.target === ranked.target ? paging.page : 1;
+  const setPage = (next: number) => setPaging({ query, target: ranked.target, page: next });
+  const isLoading = ranked.status === 'loading';
+  const loading = isLoading;
+  const error = ranked.error;
+  const pagination = (ranked.data as SearchPage|null)?.pagination;
+  const selectTab = (tab: Tab) => { setActiveTab(tab); setPage(1); };
+  useEffect(() => { setPage(1); setActiveTab('all'); }, [query, ranked.target]);
+  useEffect(() => { ranked.query(query, page); }, [query, page, ranked.query]);
+  useEffect(() => {
+      const res = ranked.data as SearchPage|null;
+      const normalize = (item: any) => ({ ...item, coverUrl: resolveFileUrl(item.coverUrl ?? item.cover ?? item.avatar ?? item.picUrl) });
+      setData({ songs: (res?.songs || []).map(mapApiSongToSong), artists: (res?.artists || []).map(normalize), albums: (res?.albums || []).map(normalize), playlists: (res?.playlists || []).map(normalize) });
+  }, [ranked.data]);
+  const fetchResults = ranked.refresh;
+  useSongMetadataUpdates(() => ranked.refresh());
     const bestMatch = useMemo(() => {
         if (data.artists.length > 0) {
             const exact = data.artists.find(a => a.name.toLowerCase() === query.toLowerCase());
@@ -109,7 +113,7 @@ export const MobileSearchResults: React.FC<MobileSearchResultsProps> = ({ query,
                     onClick={() => !isArtist && onPlay(item, [item])}
                     className={`
                         relative overflow-hidden rounded-[28px] p-5 shadow-lg active:scale-[0.98] transition-transform duration-300
-                        ${isArtist ? 'bg-gradient-to-br from-violet-100 to-fuchsia-100 shadow-purple-100' : 'bg-gradient-to-br from-blue-100 to-cyan-100 shadow-blue-100'}
+                        ${isArtist ? 'bg-gradient-to-br from-blue-100 to-blue-100 shadow-blue-100' : 'bg-gradient-to-br from-blue-100 to-cyan-100 shadow-blue-100'}
                     `}
                 >
                     {/* Background Decor */}
@@ -125,7 +129,7 @@ export const MobileSearchResults: React.FC<MobileSearchResultsProps> = ({ query,
                             )}
                         </div>
                         <div className="flex-1 min-w-0">
-                            <div className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider mb-2 text-white shadow-sm ${isArtist ? 'bg-violet-400' : 'bg-blue-400'}`}>
+                            <div className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider mb-2 text-white shadow-sm ${isArtist ? 'bg-blue-400' : 'bg-blue-400'}`}>
                                 {isArtist ? '歌手' : '歌曲'}
                             </div>
                             <h3 className="text-2xl font-black leading-tight truncate mb-1 text-slate-800">{item.name || item.title}</h3>
@@ -151,6 +155,8 @@ export const MobileSearchResults: React.FC<MobileSearchResultsProps> = ({ query,
                 {list.map((song, idx) => (
                     <div 
                         key={song.id}
+                        aria-current={currentSong?.id === song.id ? true : undefined}
+                        data-playback={currentSong?.id === song.id ? (isPlaying ? 'playing' : 'paused') : undefined}
                         onClick={() => onPlay(song, data.songs)}
                         className="flex items-center gap-3 p-2 rounded-2xl bg-white active:bg-slate-50 transition-colors border border-transparent active:border-slate-100"
                     >
@@ -166,7 +172,7 @@ export const MobileSearchResults: React.FC<MobileSearchResultsProps> = ({ query,
                             <p className="text-xs text-slate-400 truncate">{song.artist}</p>
                         </div>
                         <button 
-                            onClick={(e) => { e.stopPropagation(); onContextMenu && onContextMenu(e, song); }}
+                            onClick={(e) => { e.stopPropagation(); onContextMenu && onContextMenu(e, song, data.songs); }}
                             className="p-2 text-slate-300 active:text-slate-600 rounded-full"
                         >
                             <MoreHorizontal size={20} />
@@ -222,7 +228,7 @@ export const MobileSearchResults: React.FC<MobileSearchResultsProps> = ({ query,
             {/* Header (Copied from MobileHome) */}
             <div className="flex items-center justify-between mb-6">
                 <div className="flex items-center gap-2.5">
-                    <div className="w-9 h-9 bg-gradient-to-tr from-indigo-500 to-violet-500 rounded-xl flex items-center justify-center text-white shadow-lg shadow-indigo-200/50">
+                    <div className="w-9 h-9 bg-gradient-to-tr from-blue-500 to-blue-500 rounded-xl flex items-center justify-center text-white shadow-lg shadow-blue-200/50">
                         <Music size={18} className="fill-white/20" />
                     </div>
                     <div>
@@ -247,10 +253,10 @@ export const MobileSearchResults: React.FC<MobileSearchResultsProps> = ({ query,
             {/* Tabs - Centered & Blended */}
             <div className="sticky top-0 z-30 py-3 bg-[#f8fafc]/95 backdrop-blur-xl flex justify-center items-center gap-1.5 mb-4 -mx-5 px-5">
                 <div className="bg-slate-200/50 p-1 rounded-full flex items-center">
-                    <JellyTab label="全部" isActive={activeTab === 'all'} onClick={() => setActiveTab('all')} />
-                    <JellyTab label="单曲" isActive={activeTab === 'songs'} onClick={() => setActiveTab('songs')} />
-                    <JellyTab label="歌手" isActive={activeTab === 'artists'} onClick={() => setActiveTab('artists')} />
-                    <JellyTab label="专辑" isActive={activeTab === 'albums'} onClick={() => setActiveTab('albums')} />
+                    <JellyTab label="全部" isActive={activeTab === 'all'} onClick={() => selectTab('all')} />
+                    <JellyTab label="单曲" isActive={activeTab === 'songs'} onClick={() => selectTab('songs')} />
+                    <JellyTab label="歌手" isActive={activeTab === 'artists'} onClick={() => selectTab('artists')} />
+                    <JellyTab label="专辑" isActive={activeTab === 'albums'} onClick={() => selectTab('albums')} />
                 </div>
             </div>
 
@@ -268,7 +274,7 @@ export const MobileSearchResults: React.FC<MobileSearchResultsProps> = ({ query,
                             
                             {data.songs.length > 0 && (
                                 <section>
-                                    <SectionTitle title="单曲" onClickMore={() => setActiveTab('songs')} />
+                                    <SectionTitle title="单曲" onClickMore={() => selectTab('songs')} />
                                     {renderSongList(data.songs, 5)}
                                 </section>
                             )}
@@ -282,7 +288,7 @@ export const MobileSearchResults: React.FC<MobileSearchResultsProps> = ({ query,
 
                             {data.albums.length > 0 && (
                                 <section className="mt-8">
-                                    <SectionTitle title="专辑" onClickMore={() => setActiveTab('albums')} />
+                                    <SectionTitle title="专辑" onClickMore={() => selectTab('albums')} />
                                     <div className="flex gap-4 overflow-x-auto hide-scrollbar -mx-5 px-5">
                                         {data.albums.slice(0, 6).map((album: any) => (
                                             <div key={album.id} className="w-32 shrink-0">
@@ -324,6 +330,8 @@ export const MobileSearchResults: React.FC<MobileSearchResultsProps> = ({ query,
 
                 </div>
             )}
-        </div>
+          {error && <div role="alert" className="text-center text-red-500">{error}<button onClick={ranked.refresh}>重试</button></div>}
+      <SearchPagination pagination={pagination} category={activeTab} busy={isLoading} onPage={setPage} />
+    </div>
     );
 };

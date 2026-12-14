@@ -1,3 +1,4 @@
+import { songPresentation } from '../utils/songPresentation';
 
 import React, { useRef, memo, useState, useEffect } from 'react';
 import { Song } from '../types';
@@ -53,6 +54,7 @@ const SongListItem = memo(({
 
     if (!song) return null;
 
+    const display = songPresentation(song);
     const displayMeta = metaMode === 'duration' 
         ? (song.duration || '00:00') 
         : (song.fileSize || '--');
@@ -140,7 +142,7 @@ const SongListItem = memo(({
                 <div className="flex flex-col justify-center min-w-0 gap-0.5">
                     <div className="flex items-center gap-2">
                         <span className={`truncate text-sm font-bold leading-tight ${isActive ? 'text-blue-600' : 'text-slate-800'}`}>
-                            {song.title || 'Unknown Title'}
+                            {display.title}
                         </span>
                         {song.isVip && (
                             <span className="text-[9px] px-1.5 py-0.5 bg-orange-50 text-orange-600 border border-orange-100 rounded-md font-bold leading-none shrink-0">VIP</span>
@@ -150,15 +152,15 @@ const SongListItem = memo(({
                         )}
                     </div>
                     
-                    <span className={`truncate text-xs ${isActive ? 'text-blue-500' : 'text-slate-500'}`}>
-                        {song.artist || 'Unknown Artist'}
-                    </span>
+                    {display.artist && <span className={`truncate text-xs ${isActive ? 'text-blue-500' : 'text-slate-500'}`}>
+                        {display.artist}
+                    </span>}
                 </div>
             </div>
 
             {/* 3. Album */}
             <div className="hidden md:block text-slate-500 truncate text-sm font-medium px-2">
-                {song.album || '-'}
+                {display.album}
             </div>
 
             {/* 4. Duration / Size */}
@@ -216,7 +218,7 @@ const SongListItem = memo(({
     );
 }, (prev, next) => {
     return (
-        prev.song.id === next.song.id &&
+        prev.song === next.song &&
         prev.song.isFavorite === next.song.isFavorite &&
         prev.isActive === next.isActive &&
         (prev.isActive ? prev.isPlaying === next.isPlaying : true) && 

@@ -6,10 +6,12 @@ import { LazyImage } from './common/LazyImage';
 import { SongList } from './SongList';
 import { SortMenu } from './SortMenu';
 import { SortType, SortDirection } from '../hooks/useSongSort';
-import { CreatePlaylistModal } from './CreatePlaylistModal';
 import { PlaylistContextMenu } from './common/PlaylistContextMenu';
 
 interface PlaylistDetailProps {
+  onLoadMore?: () => void;
+  hasMore?: boolean;
+  isLoadingMore?: boolean;
   playlist: Playlist | null | any;
   songs: Song[];
   currentSongId: string | null;
@@ -20,6 +22,7 @@ interface PlaylistDetailProps {
   sortDirection: SortDirection;
   onSort: (type: SortType) => void;
   onUpdate: (id: string, name: string, description: string) => Promise<boolean>;
+  onEdit?: (id: string) => void;
   onDelete?: (id: string) => void; // Added onDelete
   onToggleLike?: (song: Song) => Promise<boolean | null> | void;
   variant?: 'default' | 'simple';
@@ -27,7 +30,10 @@ interface PlaylistDetailProps {
   onPlayNext?: (song: Song) => void;
 }
 
+const CollectionCover = ({ urls, className }: { urls: string[]; className: string }) => <LazyImage src={urls[0] || ''} className={className} fallback={urls.length > 1 ? <CollectionCover urls={urls.slice(1)} className={className} /> : undefined} />;
+
 export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({
+  onLoadMore, hasMore, isLoadingMore,
   playlist,
   songs,
   currentSongId,
@@ -37,14 +43,13 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({
   currentSort,
   sortDirection,
   onSort,
-  onUpdate,
+  onEdit,
   onDelete,
   onToggleLike,
   variant = 'default',
   onBack,
   onPlayNext
 }) => {
-  const [isEditing, setIsEditing] = useState(false);
   const [localSearch, setLocalSearch] = useState('');
   const [showMobileMenu, setShowMobileMenu] = useState(false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
@@ -58,12 +63,6 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({
           </div>
       );
   }
-
-  const handleEditSubmit = async (name: string, description: string) => {
-      const success = await onUpdate(playlist.id, name, description);
-      if (success) setIsEditing(false);
-      return success;
-  };
 
   const displaySongs = localSearch 
     ? songs.filter(s => 
@@ -108,10 +107,10 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({
                     <div className="absolute inset-0 z-0 select-none pointer-events-none">
                         {isFavorites ? (
                             // Special Design for Favorites
-                            <div className="w-full h-full bg-gradient-to-br from-rose-400 via-fuchsia-500 to-indigo-500 relative overflow-hidden">
+                            <div className="w-full h-full bg-gradient-to-br from-rose-400 via-blue-500 to-blue-500 relative overflow-hidden">
                                 {/* Ambient Orbs */}
                                 <div className="absolute top-[-20%] right-[-10%] w-[80%] h-[80%] bg-white/20 rounded-full blur-[80px] mix-blend-overlay"></div>
-                                <div className="absolute bottom-[-10%] left-[-20%] w-[60%] h-[60%] bg-indigo-600/30 rounded-full blur-[60px] mix-blend-multiply"></div>
+                                <div className="absolute bottom-[-10%] left-[-20%] w-[60%] h-[60%] bg-blue-600/30 rounded-full blur-[60px] mix-blend-multiply"></div>
                                 
                                 {/* Center Glass Heart */}
                                 <div className="absolute inset-0 flex items-center justify-center pb-8">
@@ -122,7 +121,7 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({
                                 </div>
                             </div>
                         ) : playlist.coverUrl ? (
-                            <LazyImage src={playlist.coverUrl} className="w-full h-full object-cover" />
+                            <CollectionCover urls={playlist.coverCandidates || [playlist.coverUrl]} className="w-full h-full object-cover" />
                         ) : (
                             <div className="w-full h-full bg-gradient-to-br from-slate-200 to-slate-300 flex items-center justify-center">
                                 <Music size={80} className="text-slate-400" />
@@ -210,7 +209,7 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({
                             </button>
                             
                             {/* Only show 'More' for actual playlists (not favorites or system lists) */}
-                            {!isFavorites && playlist.id !== 'fresh' && (
+                            {onEdit && (
                                 <button 
                                     onClick={() => setShowMobileMenu(true)}
                                     className="h-11 w-11 bg-white border border-slate-100 rounded-full flex items-center justify-center text-slate-500 shadow-sm active:scale-95 transition-transform"
@@ -225,7 +224,7 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({
                 {/* 3. List */}
                 <div className="px-2 min-h-[500px] bg-[#f8fafc]">
                     {displaySongs.length > 0 ? (
-                        <SongList 
+                        <SongList onLoadMore={onLoadMore} hasMore={hasMore} isLoading={isLoadingMore}
                             songs={displaySongs}
                             currentSongId={currentSongId}
                             isPlaying={isPlaying}
@@ -255,19 +254,8 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({
                     onPlayNext={() => {}} // Play Next Playlist
                     onAddToQueue={() => {}} // Add to Queue
                     onDelete={() => onDelete && onDelete(playlist.id)}
-                    onRename={() => setIsEditing(true)}
+                    onRename={() => onEdit?.(playlist.id)}
                     isPlaying={false} 
-                />
-            )}
-
-            {/* Edit Modal (Mobile Triggered) */}
-            {isEditing && (
-                <CreatePlaylistModal 
-                    mode="edit"
-                    initialName={playlist.name}
-                    initialDescription={playlist.description}
-                    onClose={() => setIsEditing(false)}
-                    onSubmit={handleEditSubmit}
                 />
             )}
         </div>
@@ -294,9 +282,9 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({
                       </div>
                   </div>
               ) : playlist.coverUrl ? (
-                  <LazyImage src={playlist.coverUrl} className="w-full h-full object-cover" />
+                  <CollectionCover urls={playlist.coverCandidates || [playlist.coverUrl]} className="w-full h-full object-cover" />
               ) : (
-                  <div className="w-full h-full bg-gradient-to-br from-indigo-50 to-purple-50 flex items-center justify-center text-indigo-200">
+                  <div className="w-full h-full bg-gradient-to-br from-blue-50 to-blue-50 flex items-center justify-center text-blue-200">
                       <ListMusic className="w-[40%] h-[40%]" />
                   </div>
               )}
@@ -343,13 +331,13 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({
                     <Play className="fill-current w-[1.2em] h-[1.2em]" /> 播放全部
                  </button>
                  
-                 <button 
-                    onClick={() => setIsEditing(true)}
+                 {onEdit && (<button
+                    onClick={() => onEdit(playlist.id)}
                     className="flex items-center gap-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-full font-bold transition-colors"
                     style={{ padding: '0.6rem 1.5rem', fontSize: 'clamp(12px, 0.9vw, 16px)' }}
                  >
-                    <Edit3 className="w-[1.1em] h-[1.1em]" /> 编辑
-                 </button>
+                    <Edit3 className="w-[1.1em] h-[1.1em]" /> 编辑歌单
+                 </button>)}
               </div>
           </div>
       </div>
@@ -412,7 +400,7 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({
       {/* List */}
       <div className="flex-1 overflow-y-auto custom-scrollbar px-0 pb-32 bg-slate-50">
          {displaySongs.length > 0 ? (
-             <SongList 
+             <SongList onLoadMore={onLoadMore} hasMore={hasMore} isLoading={isLoadingMore}
                 songs={displaySongs}
                 currentSongId={currentSongId}
                 isPlaying={isPlaying}
@@ -430,17 +418,6 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({
              </div>
          )}
       </div>
-
-      {/* Edit Modal */}
-      {isEditing && (
-          <CreatePlaylistModal 
-            mode="edit"
-            initialName={playlist.name}
-            initialDescription={playlist.description}
-            onClose={() => setIsEditing(false)}
-            onSubmit={handleEditSubmit}
-          />
-      )}
     </div>
   );
 };

@@ -1,18 +1,22 @@
 
-import React, { createContext, useContext, useRef } from 'react';
+import React, { createContext, useContext, useRef, useLayoutEffect } from 'react';
 import { usePlayer as usePlayerHook } from '../hooks/usePlayer';
-import { Song, PlayMode } from '../types';
+import { createPlayerSubscriptions, type PlayerSubscriptions } from '../utils/playerSubscriptions';
+import { usePlayerShell, usePlayerProgress, usePlayerQueue, usePlayerReader } from '../hooks/usePlayerSubscriptions';
 
 // Define the shape of the context based on usePlayer return type
 type PlayerContextType = ReturnType<typeof usePlayerHook>;
 
-const PlayerContext = createContext<PlayerContextType | undefined>(undefined);
+const PlayerContext = createContext<PlayerSubscriptions | undefined>(undefined);
 
 export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const player = usePlayerHook();
+  const store = useRef<PlayerSubscriptions | null>(null);
+  if (!store.current) store.current = createPlayerSubscriptions(player);
+  useLayoutEffect(() => { store.current!.publish(player); });
 
   return (
-    <PlayerContext.Provider value={player}>
+    <PlayerContext.Provider value={store.current}>
       {children}
       {/* Hidden Audio Elements managed by the hook */}
       {/* Removed crossOrigin="anonymous" to prevent playback blocking on non-CORS servers. 
@@ -31,10 +35,16 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 };
 
-export const usePlayerContext = () => {
+export const usePlayerStore = () => {
   const context = useContext(PlayerContext);
   if (!context) {
     throw new Error('usePlayerContext must be used within a PlayerProvider');
   }
   return context;
+};
+
+// Compatibility for unmigrated leaf consumers; shell owners use narrow hooks.
+export const usePlayerContext = (): PlayerContextType => {
+  const shell = usePlayerShell(), progress = usePlayerProgress(), queue = usePlayerQueue(), reader = usePlayerReader();
+  return { ...shell, ...progress, ...queue, audioRefA: reader.audioRefA, audioRefB: reader.audioRefB, audioEventsA: reader.audioEventsA, audioEventsB: reader.audioEventsB };
 };
