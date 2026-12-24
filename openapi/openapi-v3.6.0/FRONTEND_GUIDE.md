@@ -18,7 +18,7 @@
 
 ## 4) 本地与公网验收
 - 本地：`http://localhost:5003`
-- 公网（Lucky）：`https://pw.pioneer.fan:83`
+- 公网（Lucky）：`https://music.example.com`
 
 ## 5) 兼容策略
 - 如发现字段变更，以同版本 OpenAPI json 为准

@@ -1,0 +1,192 @@
+/* Mobile (<640px) adaptation for the shared SettingsModal "AI 与 MCP" panel
+   and its z-[160] confirmation overlays.
+   Desktop (>=640px) layout and styles are untouched.
+   Loaded automatically by MobileLayout.tsx; integration may also import this
+   file in SettingsModal.tsx or index.css for narrow desktop viewports. */
+
+@media (max-width: 639.98px) {
+  /* 1. Bottom drawer spacing, scroll containment, and safe-area breathing room */
+  [role="dialog"][aria-modal="true"]:has([id$="-panel-mcp"]),
+  .mobile-mcp-settings-dialog {
+    overscroll-behavior: contain;
+  }
+
+  .mobile-mcp-settings-dialog .mobile-mcp-settings-header {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  .mobile-mcp-settings-dialog .mobile-mcp-settings-body {
+    padding: 16px 16px max(20px, env(safe-area-inset-bottom));
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y;
+  }
+
+  /* 2. Touch targets (>=44px floor) and double-tap zoom prevention */
+  [id$="-panel-mcp"] button,
+  [id$="-panel-mcp"] label,
+  [id$="-panel-mcp"] select,
+  [id$="-panel-mcp"] input {
+    touch-action: manipulation;
+  }
+
+  /* Sub-tabs ("令牌" / "记录"), error retry button, example copy buttons, hide-inactive toggle */
+  [id$="-panel-mcp"] [role="tablist"][aria-label="MCP 管理视图"] [role="tab"],
+  [id$="-panel-mcp"] [role="alert"] button,
+  [id$="-panel-mcp"] button:has(svg.lucide-copy),
+  [id$="-panel-mcp"] button:has(svg.lucide-check) {
+    min-height: 44px;
+  }
+
+  [id$="-panel-mcp"] label:has(input[type="checkbox"]) {
+    min-height: 44px;
+    align-items: center;
+  }
+
+  /* Compact inline chip actions (remove scope ×, expand/collapse chips) */
+  [id$="-panel-mcp"] button[aria-label^="移除目录 "] {
+    min-width: 36px;
+    min-height: 36px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-right: -4px;
+  }
+
+  [id$="-panel-mcp"] article button:not([disabled]) {
+    min-height: 36px;
+  }
+
+  /* 3. Prevent iOS Safari automatic viewport zoom on <16px form controls */
+  [id$="-panel-mcp"] input[type="text"],
+  [id$="-panel-mcp"] input[type="datetime-local"],
+  [id$="-panel-mcp"] select {
+    font-size: 16px;
+    line-height: 1.4;
+  }
+
+  /* 4. Long endpoint URL, code examples, and one-time secret copying */
+  [id$="-panel-mcp"] .font-mono.whitespace-nowrap {
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    touch-action: pan-x;
+    -webkit-user-select: all;
+    user-select: all;
+  }
+
+  [id$="-panel-mcp"] .overflow-x-auto,
+  [id$="-panel-mcp"] pre {
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    touch-action: pan-x pan-y;
+  }
+
+  [id$="-panel-mcp"] .font-mono.break-all {
+    overflow-wrap: anywhere;
+    word-break: break-all;
+    line-height: 1.65;
+    -webkit-user-select: all;
+    user-select: all;
+  }
+
+  /* 5. Small-screen permission selection and sticky create-form footer */
+  [id$="-panel-mcp"] form label:has(input[type="checkbox"]) {
+    min-height: 48px;
+    align-items: flex-start;
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+
+  [id$="-panel-mcp"] form > div:last-child {
+    position: sticky;
+    bottom: -16px;
+    margin-left: -16px;
+    margin-right: -16px;
+    padding: 12px 16px max(12px, env(safe-area-inset-bottom));
+    background: rgba(255, 255, 255, 0.96);
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+    z-index: 10;
+  }
+
+  [id$="-panel-mcp"] form > div:last-child > div:last-child {
+    display: flex;
+    width: 100%;
+    gap: 10px;
+  }
+
+  [id$="-panel-mcp"] form > div:last-child > div:last-child > button {
+    flex: 1 1 0%;
+    min-height: 44px;
+    justify-content: center;
+  }
+
+  /* 6. Token card mobile ergonomics & audit list full-width load-more */
+  [id$="-panel-mcp"] > div > div:has([role="tablist"][aria-label="MCP 管理视图"]) {
+    flex-wrap: wrap;
+  }
+
+  [id$="-panel-mcp"] article h4 {
+    max-width: 100%;
+  }
+
+  [id$="-panel-mcp"] article > div:last-child > button {
+    margin-left: auto;
+    min-height: 44px;
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+
+  [id$="-panel-mcp"] > div > div:last-child > button {
+    min-height: 44px;
+  }
+
+  /* 7. High-priority confirmation dialogs (z-[160]: revoke & uncopied secret guard) */
+  [role="alertdialog"][aria-modal="true"] {
+    overscroll-behavior: contain;
+    padding-bottom: max(16px, env(safe-area-inset-bottom));
+  }
+
+  [role="alertdialog"][aria-modal="true"] > div:last-of-type > div:last-child {
+    display: flex;
+    width: 100%;
+    gap: 10px;
+  }
+
+  [role="alertdialog"][aria-modal="true"] > div:last-of-type > div:last-child > button {
+    flex: 1 1 0%;
+    min-height: 44px;
+    justify-content: center;
+    touch-action: manipulation;
+  }
+}
+
+/* Short / landscape mobile viewports: reclaim vertical scroll room */
+@media (max-width: 639.98px) and (max-height: 600px) {
+  [role="dialog"][aria-modal="true"]:has([id$="-panel-mcp"]),
+  .mobile-mcp-settings-dialog {
+    max-height: 94dvh;
+  }
+
+  .mobile-mcp-settings-dialog .mobile-mcp-settings-header {
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+
+  [id$="-panel-mcp"] form > div:last-child {
+    position: static;
+    margin-left: 0;
+    margin-right: 0;
+    padding: 12px 0 0;
+    background: transparent;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}

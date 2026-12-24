@@ -5,7 +5,7 @@ isolated = os.environ.get('MUSECENTER_IGNORE_LOCAL_CONFIG') == '1'
 
 
 class Config:
-    SECRET_KEY = (None if isolated else os.environ.get('SECRET_KEY')) or 'change-me-in-production'
+    SECRET_KEY = (None if isolated else os.environ.get('SECRET_KEY')) or os.urandom(32).hex()
     JSON_AS_ASCII = False
 
     SQLALCHEMY_DATABASE_URI = (None if isolated else os.environ.get('DATABASE_URL')) or \

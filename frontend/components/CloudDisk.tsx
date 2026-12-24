@@ -2,10 +2,11 @@ import { ScanBroadcastPanel, createScanPoller, nextScanBroadcast, type ScanBroad
 import { usePlayerContext } from '../contexts/PlayerContext';
 
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
-import { Song, BackendFile, UploadItem } from '../types';
+import { Song, UploadItem } from '../types';
 import { SortType, SortDirection } from '../hooks/useSongSort';
 import { getConfig } from '../utils/webdav';
 import { useBackend } from '../hooks/useBackend';
+import { filterCloudRows } from '../utils/cloudSearch';
 import { apiClient } from '../utils/apiClient';
 import { CloudSourceGrid } from './cloud/CloudSourceGrid';
 import { CloudFileBrowser } from './cloud/CloudFileBrowser';
@@ -93,13 +94,12 @@ export const CloudDisk: React.FC<CloudDiskProps> = ({
   const [isScanning, setIsScanning] = useState(false);
   const [scanProgress, setScanProgress] = useState({ count: 0, current: '', sourceId: '' });
   
-  // Local state for Backend Files (Unified Library view when backend active)
-  const [backendDisplayFiles, setBackendDisplayFiles] = useState<BackendFile[]>([]);
   const [isRefreshing, setIsRefreshing] = useState(false);
   
   const directConfig = getConfig();
   
-  const backend = useBackend();
+  const query = searchQuery || localSearchKeyword;
+  const backend = useBackend(activeSource === 'backend' ? query : '');
   // Ref for backend to keep polling effect dependency stable
   const backendRef = useRef(backend);
   backendRef.current = backend;
@@ -114,77 +114,36 @@ export const CloudDisk: React.FC<CloudDiskProps> = ({
       }
   }, [activeSource, onRefreshWebDav]); 
 
-  // Sync Backend Files -> Local Display (Append Only)
-  useEffect(() => {
-      const bFiles = backend.files;
-      if (bFiles.length === 0) {
-          setBackendDisplayFiles([]);
-          return;
-      }
-      if (bFiles.length < backendDisplayFiles.length && backendDisplayFiles.length > 0) {
-          setBackendDisplayFiles(bFiles);
-          return;
-      }
-      if (bFiles.length > backendDisplayFiles.length) {
-          const newItems = bFiles.slice(backendDisplayFiles.length);
-          setBackendDisplayFiles(prev => [...prev, ...newItems]);
-      } else if (bFiles.length === backendDisplayFiles.length && bFiles[0]?.id !== backendDisplayFiles[0]?.id) {
-          setBackendDisplayFiles(bFiles);
-      }
-  }, [backend.files]);
+  // Optimization: Map
+  const backendSongMap = useMemo(() => {
+      const map = new Map<string, Song>();
+      backend.songs.forEach(s => map.set(s.id, s));
+      return map;
+  }, [backend.songs]);
 
-  // Handle Sort for Backend Files Manually
-  useEffect(() => {
-      if (activeSource !== 'backend') return;
-
-      if (currentSort === 'default') {
-          setBackendDisplayFiles([...backend.files]);
-          return;
-      }
-
-      setBackendDisplayFiles(prev => {
-          const sorted = [...prev].sort((a: any, b: any) => {
-               const aIsDir = a.type === 'directory';
-               const bIsDir = b.type === 'directory';
-               
-               if (aIsDir && !bIsDir) return -1;
-               if (!aIsDir && bIsDir) return 1;
-               
-               const songA = backend.songs.find(s => s.id === String(a.id));
-               const songB = backend.songs.find(s => s.id === String(b.id));
-
-               let valA: any, valB: any;
-               const dir = sortDirection === 'asc' ? 1 : -1;
-
-               switch (currentSort) {
-                   case 'title':
-                       valA = songA?.title || a.name || '';
-                       valB = songB?.title || b.name || '';
-                       return valA.localeCompare(valB, undefined, { numeric: true }) * dir;
-                   case 'artist':
-                       valA = songA?.artist || '';
-                       valB = songB?.artist || '';
-                       return valA.localeCompare(valB, undefined, { numeric: true }) * dir;
-                   case 'duration':
-                        const durA = parseDuration(songA?.duration);
-                        const durB = parseDuration(songB?.duration);
-                        return (durA - durB) * dir;
-                   case 'size':
-                        const sizeA = a.size || 0;
-                        const sizeB = b.size || 0;
-                        return (sizeA - sizeB) * dir;
-                   case 'playCount':
-                       return 0;
-                   case 'random':
-                       return Math.random() - 0.5;
-                   default:
-                       return 0; 
-               }
-          });
-          return sorted;
+  const backendDisplayFiles = useMemo(() => {
+      if (activeSource !== 'backend' || currentSort === 'default') return backend.files;
+      const dir = sortDirection === 'asc' ? 1 : -1;
+      return [...backend.files].sort((a, b) => {
+          if (a.type !== b.type) return a.type === 'directory' ? -1 : 1;
+          const songA = backendSongMap.get(String(a.id));
+          const songB = backendSongMap.get(String(b.id));
+          switch (currentSort) {
+              case 'title':
+                  return (songA?.title || a.name || '').localeCompare(songB?.title || b.name || '', undefined, { numeric: true }) * dir;
+              case 'artist':
+                  return (songA?.artist || '').localeCompare(songB?.artist || '', undefined, { numeric: true }) * dir;
+              case 'duration':
+                  return (parseDuration(songA?.duration) - parseDuration(songB?.duration)) * dir;
+              case 'size':
+                  return ((a.size ?? 0) - (b.size ?? 0)) * dir;
+              case 'random':
+                  return Math.random() - 0.5;
+              default:
+                  return 0;
+          }
       });
-
-  }, [currentSort, sortDirection, activeSource]);
+  }, [activeSource, backend.files, backendSongMap, currentSort, sortDirection]);
 
   // Handle Local Delete Event from App Context Menu
   useEffect(() => {
@@ -197,44 +156,9 @@ export const CloudDisk: React.FC<CloudDiskProps> = ({
       return () => window.removeEventListener('delete-local-song', handleLocalDelete as EventListener);
   }, [activeSource, backend]);
 
-  // Optimization: Map
-  const backendSongMap = useMemo(() => {
-      const map = new Map<string, Song>();
-      backend.songs.forEach(s => map.set(s.id, s));
-      return map;
-  }, [backend.songs]);
-
-  // Compute Final Display
-  const displayFiles = useMemo(() => {
-      const query = searchQuery || localSearchKeyword;
-      const isSearching = !!query.trim();
-
-      let filesToList = activeSource === 'backend' 
-        ? backendDisplayFiles
-        : webDavSongs; 
-
-      // Filter
-      if (isSearching) {
-          const lower = query.toLowerCase();
-          if (activeSource === 'backend') {
-              filesToList = (filesToList as BackendFile[]).filter(f => {
-                  const song = backendSongMap.get(String(f.id));
-                  if (song) {
-                      return song.title.toLowerCase().includes(lower) || 
-                             song.artist.toLowerCase().includes(lower);
-                  }
-                  return f.name.toLowerCase().includes(lower);
-              });
-          } else {
-             filesToList = (filesToList as any[]).filter(s => 
-                 (s.title || s.name).toLowerCase().includes(lower) || 
-                 (s.artist || '').toLowerCase().includes(lower)
-             );
-          }
-      }
-
-      return filesToList;
-  }, [activeSource, backendDisplayFiles, webDavSongs, searchQuery, localSearchKeyword, backendSongMap]);
+  const displayFiles = useMemo(() => activeSource === 'backend'
+      ? backendDisplayFiles
+      : filterCloudRows(webDavSongs, query), [activeSource, backendDisplayFiles, webDavSongs, query]);
 
   const handleUploadClick = () => setShowUploadDestinationModal(true);
 
@@ -391,6 +315,7 @@ export const CloudDisk: React.FC<CloudDiskProps> = ({
   };
 
   const handleBack = () => {
+      setLocalSearchKeyword('');
       if (activeSource === 'backend') {
           if (backend.currentPath === '/') {
               onSourceChange(null);
@@ -399,7 +324,6 @@ export const CloudDisk: React.FC<CloudDiskProps> = ({
           }
       } else {
           onSourceChange(null);
-          setLocalSearchKeyword('');
       }
   };
 
@@ -425,6 +349,7 @@ export const CloudDisk: React.FC<CloudDiskProps> = ({
   };
 
   const handleNavigatePath = (path: string) => {
+      setLocalSearchKeyword('');
       if (activeSource === 'backend') {
           //backend.navigateToPath(path); 
           if (showToast) showToast(`导航至: ${path}`, 'info');
@@ -442,6 +367,7 @@ export const CloudDisk: React.FC<CloudDiskProps> = ({
         <CloudSourceGrid 
             storageSources={storageSources}
             onSelectSource={(id) => {
+                setLocalSearchKeyword('');
                 backend.enterSource(id);
                 onSourceChange('backend');
             }}
@@ -451,7 +377,10 @@ export const CloudDisk: React.FC<CloudDiskProps> = ({
             isScanning={isScanning}
             scanProgress={scanProgress}
             deletingId={deletingId}
-            onLegacyWebDavSelect={() => onSourceChange('webdav')}
+            onLegacyWebDavSelect={() => {
+                setLocalSearchKeyword('');
+                onSourceChange('webdav');
+            }}
             onLegacyWebDavConfig={() => setShowWebDavConfig(true)}
             legacyConfigUrl={directConfig.baseUrl}
             // Pass Backend Config Props
@@ -555,6 +484,7 @@ export const CloudDisk: React.FC<CloudDiskProps> = ({
             scanProgress={scanProgress}
             isRefreshing={isRefreshing}
             isLoading={isSourceLoading}
+            loadError={activeSource === 'backend' && !!backend.error}
             hasMore={activeSource === 'backend' && backend.hasMore}
             isLoadingMore={activeSource === 'backend' && backend.isLoadingMore}
             onLoadMore={backend.loadMore}

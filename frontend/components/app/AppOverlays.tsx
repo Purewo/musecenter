@@ -63,3 +63,4 @@ export function AppOverlays({ overlays, generation, isMobile, player, syncWithFa
       <ConfirmModal isOpen={deletePlaylistState.isOpen} onClose={closeModals} onConfirm={executeDeletePlaylist} title="确定删除歌单？" message="此操作无法撤销。" isDanger />
  </>;
 }
+import '../mobile/MobileMcpSettings.css';

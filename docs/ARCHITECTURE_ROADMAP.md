@@ -53,7 +53,7 @@
 
 ## 6. 验收标准
 - 本地验收：`http://localhost:5003`
-- 公网验收（更重要）：`https://pw.pioneer.fan:83`
+- 公网验收（更重要）：`https://music.example.com`
 - 两侧均通过才视为有效交付。
 
 ## 7. 当前确认的策略性取舍

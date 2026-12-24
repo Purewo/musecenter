@@ -11,7 +11,7 @@
   },
   "servers": [
     {
-      "url": "https://music.gameuniverse.top/api",
+      "url": "https://music.example.com/api",
       "description": "Production",
       "x-environment": "production"
     }

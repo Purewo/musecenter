@@ -27,6 +27,7 @@ bp = Blueprint('library', __name__, url_prefix='/api/library')
 
 from app.services.library_scan_state import _scan_row, _scan_state_dict, _update_scan_state, _append_scan_error, _bump_scan_counts, _claim_scan
 from app.services.library_scanner import scan_single_source, scanner_task, _normalize_webdav_media_paths
+from app.services.library_search import filter_and_page_library
 
 @bp.route('/actions/scan', methods=['POST'])
 @require_role('admin')
@@ -99,11 +100,12 @@ def get_scan_status():
 def list_library_songs():
     """
     获取歌曲列表
-    [Filter] sourceId: 可选，按源 ID 筛选
+    [Filter] sourceId: 可选，按源 ID 筛选；q: 可选，在当前源范围内匹配展示曲名、歌手及文件名
     """
     page = request.args.get('page', 1, type=int)
     page_size = request.args.get('pageSize', 20, type=int)
     source_id = request.args.get('sourceId')
+    search_term = (request.args.get('q') or '').strip()
 
     query = MediaFile.query.order_by(MediaFile.created_at.desc())
     
@@ -111,15 +113,21 @@ def list_library_songs():
     if source_id:
         query = query.filter_by(source_id=source_id)
 
-    pagination = query.paginate(page=page, per_page=page_size, error_out=False)
+    if search_term:
+        page = max(page, 1)
+        page_size = min(page_size, 100) if page_size > 0 else 20
+        items, total = filter_and_page_library(query, search_term, page, page_size)
+    else:
+        pagination = query.paginate(page=page, per_page=page_size, error_out=False)
+        items, total = pagination.items, pagination.total
 
     # [v3.5.2] Preload Source Info (Status + Type) for UI Icons
     all_sources = db.session.query(StorageSource.id, StorageSource.status, StorageSource.type).all()
     source_meta_map = {s.id: {'status': s.status, 'type': s.type} for s in all_sources}
 
-    items = [media.to_dict(source_meta_map) for media in pagination.items]
+    items = [media.to_dict(source_meta_map) for media in items]
 
-    total_pages = int(math.ceil(pagination.total / page_size)) if page_size > 0 else 0
+    total_pages = int(math.ceil(total / page_size)) if page_size > 0 else 0
     has_next_page = page < total_pages
 
     return api_response(data={
@@ -127,7 +135,7 @@ def list_library_songs():
         "pagination": {
             "page": page,
             "pageSize": page_size,
-            "total": pagination.total,
+            "total": total,
             "totalPages": total_pages,
             "hasNextPage": has_next_page
         }

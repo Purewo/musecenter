@@ -4,6 +4,7 @@ import { usePlayer as usePlayerHook } from '../hooks/usePlayer';
 import { createPlayerSubscriptions, type PlayerSubscriptions } from '../utils/playerSubscriptions';
 import { usePlayerShell, usePlayerProgress, usePlayerQueue, usePlayerReader } from '../hooks/usePlayerSubscriptions';
 
+// Sleep timer state/actions flow through the same subscription bridge as playback.
 // Define the shape of the context based on usePlayer return type
 type PlayerContextType = ReturnType<typeof usePlayerHook>;
 

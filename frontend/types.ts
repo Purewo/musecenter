@@ -244,6 +244,7 @@ export interface Song {
   title: string;
   artist: string;
   album?: string;
+  fileName?: string;
   coverUrl?: string;
   coverSource?: string;
   coverState?: SongCoverMode;
@@ -386,4 +387,43 @@ export type PublicShareLyrics = {
 export interface PlaybackCollectionDetail {
     info: Album & { name?: string; coverCandidates?: string[] };
     songs: Song[];
+}
+/** Shared desktop/mobile sleep timer. Never persisted across page sessions. */
+export type SleepTimerState =
+  | { mode: 'off' }
+  | { mode: 'countdown'; deadline: number; remainingSeconds: number }
+  | { mode: 'track-end' };
+
+// MCP management uses account JWT; remote /mcp uses an independent agent secret.
+export interface McpScope { source_id: string; path: string }
+export type McpScopeMode = 'account_library' | 'restricted' | 'legacy_empty';
+export interface McpToken {
+    id: string; name: string; permissions: string[]; scopes: McpScope[];
+    // Older servers omit this field. Account-library scope requires an explicit mode.
+    scope_mode?: McpScopeMode;
+    created_at: string; expires_at: string | null; revoked_at: string | null;
+    // Stored ciphertext exists; this does not guarantee the server key is available.
+    secret_available: boolean;
+}
+// Required: only an explicit null selects permanent validity; omission is invalid.
+export interface McpCreateToken { name: string; expires_at: string | null; permissions?: string[]; scopes?: McpScope[] }
+export interface McpCreatedToken { token: McpToken; secret: string }
+// Transient interaction values only: never persist, log, or put in a URL.
+export interface McpRevealToken { password: string }
+export interface McpBackfillToken extends McpRevealToken { secret: string }
+export interface McpRevealedToken { secret: string }
+export interface McpCapabilities {
+    endpoint: '/mcp'; transport: 'streamable-http'; protocol_version: string;
+    permissions: string[]; default_permissions: string[];
+    sources: { source_id: string; name: string }[];
+    scope_format: McpScope; scope_default: McpScope[];
+    scope_default_mode?: 'account_library';
+    tools: { name: string; permission: string; schema: Record<string, unknown> }[];
+}
+export interface McpAudit { id: number; token_id: string; operation: string; outcome: string; created_at: string }
+export interface McpAudits { items: McpAudit[]; next_before: number | null }
+export interface McpAuditQuery { limit?: number; before?: number; token_id?: string }
+export interface McpExamples {
+    endpoint: '/mcp'; authorization: string; headers: Record<string, string>;
+    initialize: Record<string, unknown>; call: Record<string, unknown>;
 }

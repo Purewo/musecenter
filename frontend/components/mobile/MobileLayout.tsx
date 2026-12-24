@@ -1,4 +1,11 @@
 import { MobileLyricsEditor } from './MobileLyricsEditor';
+import './MobileMcpSettings.css';
+import {
+    OFF_SLEEP_TIMER_STATE,
+    detectSleepTimerExpiration,
+    getSleepTimerToastMessage,
+    isSleepTimerPreset,
+} from './mobileSleepTimer';
 import type { PlaybackCollectionDetail } from '../../types';
 import { collectionIdentity, type AlbumNavigate } from '../../utils/albumCover';
 import type { useProfileCollections } from '../../hooks/useProfileCollections';
@@ -21,6 +28,7 @@ import { usePlayerShell, usePlayerReader } from '../../hooks/usePlayerSubscripti
 import { SubscribedMobilePlayer as MobilePlayer } from './MobilePlayer';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useBackend } from '../../hooks/useBackend';
+import { filterCloudRows } from '../../utils/cloudSearch';
 import { useStorageSources } from '../../hooks/useStorageSources';
 import { AddSourceModal } from '../cloud/AddSourceModal';
 import { LocalDownloads } from '../LocalDownloads'; 
@@ -98,6 +106,10 @@ export const MobileLayout: React.FC<MobileLayoutProps> = (props) => {
   const playerReader = usePlayerReader();
     const { showToast } = useToast();
     const [isPlayerOpen, setIsPlayerOpen] = useState(false);
+    const [activePresetMinutes, setActivePresetMinutes] = useState<number | null>(null);
+    const manualCancelSleepTimerRef = useRef(false);
+    const prevSleepTimerRef = useRef(player.sleepTimer ?? OFF_SLEEP_TIMER_STATE);
+    const prevIsPlayingRef = useRef(player.isPlaying);
     const [isSearchOpen, setIsSearchOpen] = useState(false);
     const [showAddSource, setShowAddSource] = useState(false);
     const [cloudSearchQuery, setCloudSearchQuery] = useState('');
@@ -112,7 +124,10 @@ export const MobileLayout: React.FC<MobileLayoutProps> = (props) => {
     const pollTimerRef = useRef<any>(null);
 
     // Cloud State
-    const backend = useBackend();
+    const filteredWebDavSongs = useMemo(() => props.activeCloudSource === 'webdav'
+        ? filterCloudRows(props.webDavLibrary.songs, cloudSearchQuery)
+        : props.webDavLibrary.songs, [props.activeCloudSource, props.webDavLibrary.songs, cloudSearchQuery]);
+    const backend = useBackend(props.activeCloudSource === 'backend' ? cloudSearchQuery : '');
     const { sources: storageSources, refresh: refreshSources, removeSource, loading: sourcesLoading } = useStorageSources();
     
     // Dynamic Greeting
@@ -123,6 +138,55 @@ export const MobileLayout: React.FC<MobileLayoutProps> = (props) => {
         if (hour < 18) return "下午好";
         return "晚上好";
     }, []);
+
+    // --- Sleep Timer Sync & Expiration Toast ---
+    useEffect(() => {
+        const nextTimer = player.sleepTimer ?? OFF_SLEEP_TIMER_STATE;
+        if (nextTimer.mode !== 'countdown') {
+            setActivePresetMinutes(null);
+        }
+        const expiredEvent = detectSleepTimerExpiration(prevSleepTimerRef.current, nextTimer, {
+            wasPlaying: prevIsPlayingRef.current,
+            manualCancel: manualCancelSleepTimerRef.current,
+            hasCurrentSong: Boolean(player.currentSong),
+        });
+        if (expiredEvent) {
+            showToast(getSleepTimerToastMessage(expiredEvent), 'info');
+        }
+        if (nextTimer.mode === 'off') {
+            manualCancelSleepTimerRef.current = false;
+        }
+        prevSleepTimerRef.current = nextTimer;
+        prevIsPlayingRef.current = player.isPlaying;
+    }, [player.sleepTimer, player.isPlaying, player.currentSong, showToast]);
+
+    const handleStartSleepTimer = (minutes: number): boolean => {
+        const currentTimer = player.sleepTimer ?? OFF_SLEEP_TIMER_STATE;
+        const wasActive = currentTimer.mode !== 'off';
+        const ok = player.startSleepTimer(minutes);
+        if (ok) {
+            manualCancelSleepTimerRef.current = false;
+            setActivePresetMinutes(isSleepTimerPreset(minutes) ? minutes : null);
+            showToast(getSleepTimerToastMessage(wasActive ? 'reset_minutes' : 'set_minutes', minutes), 'info');
+        }
+        return ok;
+    };
+
+    const handleStopAfterCurrentTrack = () => {
+        const currentTimer = player.sleepTimer ?? OFF_SLEEP_TIMER_STATE;
+        const wasActive = currentTimer.mode !== 'off';
+        manualCancelSleepTimerRef.current = false;
+        player.stopAfterCurrentTrack();
+        setActivePresetMinutes(null);
+        showToast(getSleepTimerToastMessage(wasActive ? 'reset_end_of_track' : 'set_end_of_track'), 'info');
+    };
+
+    const handleCancelSleepTimer = () => {
+        manualCancelSleepTimerRef.current = true;
+        player.cancelSleepTimer();
+        setActivePresetMinutes(null);
+        showToast(getSleepTimerToastMessage('cancelled'), 'info');
+    };
 
     // --- Scan Logic ---
     useEffect(() => {
@@ -230,6 +294,7 @@ export const MobileLayout: React.FC<MobileLayoutProps> = (props) => {
     const handleMobileNavigate = (view: View) => {
         if (view === View.CLOUD_DISK && props.currentView === View.CLOUD_DISK) {
             // Force reset to sources list if tapping Cloud tab while already on it
+            setCloudSearchQuery('');
             props.setActiveCloudSource(null);
         }
         props.onNavigate(view);
@@ -283,6 +348,7 @@ export const MobileLayout: React.FC<MobileLayoutProps> = (props) => {
                                         <div 
                                             key={source.id}
                                             onClick={() => {
+                                                setCloudSearchQuery('');
                                                 backend.enterSource(source.id);
                                                 props.setActiveCloudSource('backend');
                                             }}
@@ -334,7 +400,10 @@ export const MobileLayout: React.FC<MobileLayoutProps> = (props) => {
 
                                 {/* Legacy Direct Item */}
                                 <div 
-                                    onClick={() => props.setActiveCloudSource('webdav')}
+                                    onClick={() => {
+                                        setCloudSearchQuery('');
+                                        props.setActiveCloudSource('webdav');
+                                    }}
                                     className="bg-white p-4 rounded-[24px] shadow-sm border border-slate-100 flex items-center gap-4 active:scale-[0.98] transition-all mt-4"
                                 >
                                     <div className="w-12 h-12 bg-slate-100 rounded-2xl flex items-center justify-center text-slate-500 shrink-0">
@@ -366,7 +435,7 @@ export const MobileLayout: React.FC<MobileLayoutProps> = (props) => {
                         return songMeta ? { ...file, ...songMeta } : file; 
                     });
                 } else {
-                    filesToShow = props.webDavLibrary.songs;
+                    filesToShow = filteredWebDavSongs;
                 }
 
                 return (
@@ -388,10 +457,9 @@ export const MobileLayout: React.FC<MobileLayoutProps> = (props) => {
                         files={filesToShow}
                         songsMap={backendSongMap}
                         currentPath={props.activeCloudSource === 'backend' ? backend.currentPath : '/'}
-                        onNavigate={(path) => { 
-                             // Backend nav logic stub
-                        }}
+                        onNavigate={() => setCloudSearchQuery('')}
                         onBack={() => {
+                            setCloudSearchQuery('');
                             if (props.activeCloudSource === 'backend') {
                                 if (backend.currentPath === '/') props.setActiveCloudSource(null);
                                 else backend.navigateUp();
@@ -405,6 +473,7 @@ export const MobileLayout: React.FC<MobileLayoutProps> = (props) => {
                         }}
                         activeSource={props.activeCloudSource}
                         isLoading={props.activeCloudSource === 'backend' ? backend.isLoading : props.webDavLibrary.isLoading}
+                        loadError={props.activeCloudSource === 'backend' && !!backend.error}
                         onContextMenu={(e, s) => props.handleContextMenu(e, s, filesToShow.filter(f => f.type !== 'directory' && (f.url || f.id)))}
                         onScan={() => {
                             if (props.activeCloudSource === 'backend' && backend.currentSourceId) {
@@ -418,7 +487,10 @@ export const MobileLayout: React.FC<MobileLayoutProps> = (props) => {
                         onLoadMore={() => {
                             if (props.activeCloudSource === 'backend') backend.loadMore();
                         }}
-                        onExitSource={() => props.setActiveCloudSource(null)}
+                        onExitSource={() => {
+                            setCloudSearchQuery('');
+                            props.setActiveCloudSource(null);
+                        }}
                         onRefresh={() => {
                             if (props.activeCloudSource === 'backend') backend.refresh();
                             else props.webDavLibrary.loadData();
@@ -605,6 +677,7 @@ export const MobileLayout: React.FC<MobileLayoutProps> = (props) => {
                 onExpandPlayer={() => setIsPlayerOpen(true)}
                 onNext={player.handleNext}
                 onPrev={player.handlePrev}
+                sleepTimer={player.sleepTimer}
             />
 
             <MobileLyricsEditor />
@@ -643,6 +716,11 @@ export const MobileLayout: React.FC<MobileLayoutProps> = (props) => {
                     }} 
                     onRemoveFromQueue={player.handleRemoveFromQueue}
                     onClearQueue={player.handleClearQueue}
+                    sleepTimer={player.sleepTimer}
+                    activePresetMinutes={activePresetMinutes}
+                    onStartSleepTimer={handleStartSleepTimer}
+                    onStopAfterCurrentTrack={handleStopAfterCurrentTrack}
+                    onCancelSleepTimer={handleCancelSleepTimer}
                 />
             )}
             </AnimatePresence>

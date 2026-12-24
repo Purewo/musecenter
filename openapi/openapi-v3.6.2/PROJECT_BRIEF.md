@@ -23,5 +23,5 @@
 
 ## 5) 验收标准
 - 本地：`http://localhost:5003`
-- 公网（Lucky）：`https://pw.pioneer.fan:83`
+- 公网（Lucky）：`https://music.example.com`
 - 公网验收优先级更高

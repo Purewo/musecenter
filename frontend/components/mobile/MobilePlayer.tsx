@@ -23,9 +23,11 @@ import {
     ListPlus,
     Clock,
     HardDrive,
-    Music
+    Music,
+    Moon,
+    Check
 } from 'lucide-react';
-import { Song, PlayMode } from '../../types';
+import { Song, PlayMode, type SleepTimerState } from '../../types';
 import { DynamicBackground } from '../NowPlayingBackgrounds';
 import { LazyImage } from '../common/LazyImage';
 import { formatDuration } from '../../utils/formatters';
@@ -33,6 +35,16 @@ import { useSongLyrics } from '../../hooks/useSongLyrics';
 import { useManualLyrics } from '../../contexts/ManualLyricsContext';
 import { generateCoverStyle } from '../../utils/generativeArt';
 import { activeLyricIndex } from '../../utils/lyrics';
+import {
+    OFF_SLEEP_TIMER_STATE,
+    SLEEP_TIMER_PRESETS,
+    formatSleepTimerAriaLabel,
+    formatSleepTimerCompactLabel,
+    formatSleepTimerHeaderStatus,
+    isSleepTimerActive,
+    isSleepTimerFading,
+    validateCustomSleepMinutes,
+} from './mobileSleepTimer';
 
 // Workaround for framer-motion type mismatch
 const MotionDiv = motion.div as any;
@@ -58,6 +70,12 @@ interface MobilePlayerProps {
     onPlayNext?: (song: Song) => void; // Added for queue reordering
     onRemoveFromQueue: (e: React.MouseEvent, id: string) => void;
     onClearQueue: () => void;
+    // Sleep Timer Props
+    sleepTimer?: SleepTimerState;
+    activePresetMinutes?: number | null;
+    onStartSleepTimer?: (minutes: number) => boolean;
+    onStopAfterCurrentTrack?: () => void;
+    onCancelSleepTimer?: () => void;
 }
 
 export const MobilePlayer: React.FC<MobilePlayerProps> = ({
@@ -79,12 +97,20 @@ export const MobilePlayer: React.FC<MobilePlayerProps> = ({
     onPlay,
     onPlayNext,
     onRemoveFromQueue,
-    onClearQueue
+    onClearQueue,
+    sleepTimer = OFF_SLEEP_TIMER_STATE,
+    activePresetMinutes = null,
+    onStartSleepTimer,
+    onStopAfterCurrentTrack,
+    onCancelSleepTimer
 }) => {
     const controls = useAnimation();
     const dragControls = useDragControls(); // Manually control drag gestures
     const [isLyricsMode, setIsLyricsMode] = useState(false);
     const [isQueueOpen, setIsQueueOpen] = useState(false);
+    const [isSleepTimerOpen, setIsSleepTimerOpen] = useState(false);
+    const [customMinutesInput, setCustomMinutesInput] = useState('');
+    const [customMinutesError, setCustomMinutesError] = useState<string | null>(null);
     const reader = useSongLyrics(song);
     const { lines: lyrics, plainText, loading: isLoadingLyrics } = reader;
     const lyricsSource = reader.data?.source || '';
@@ -104,6 +130,67 @@ export const MobilePlayer: React.FC<MobilePlayerProps> = ({
     const scrollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const queueListRef = useRef<HTMLDivElement>(null);
     const searchInputRef = useRef<HTMLInputElement>(null);
+    const customMinutesInputRef = useRef<HTMLInputElement>(null);
+
+    const timerActive = isSleepTimerActive(sleepTimer);
+    const timerCompactLabel = formatSleepTimerCompactLabel(sleepTimer);
+    const timerHeaderStatus = formatSleepTimerHeaderStatus(sleepTimer);
+    const timerAriaLabel = formatSleepTimerAriaLabel(sleepTimer);
+    const remainingTrackSeconds = duration > 0 && Number.isFinite(duration) ? Math.max(0, duration - currentTime) : undefined;
+    const timerFading = isSleepTimerFading(sleepTimer, remainingTrackSeconds);
+
+    const closeSleepTimer = () => {
+        setIsSleepTimerOpen(false);
+        setCustomMinutesError(null);
+    };
+
+    const openSleepTimer = () => {
+        setIsQueueOpen(false);
+        setCustomMinutesError(null);
+        setIsSleepTimerOpen(true);
+    };
+
+    const handleSelectPresetMinutes = (minutes: number) => {
+        if (!onStartSleepTimer) return;
+        if (onStartSleepTimer(minutes)) {
+            setCustomMinutesError(null);
+            setIsSleepTimerOpen(false);
+        }
+    };
+
+    const handleSelectEndOfTrack = () => {
+        if (!onStopAfterCurrentTrack) return;
+        onStopAfterCurrentTrack();
+        setCustomMinutesError(null);
+        setIsSleepTimerOpen(false);
+    };
+
+    const handleCustomMinutesSubmit = (e: React.FormEvent) => {
+        e.preventDefault();
+        const result = validateCustomSleepMinutes(customMinutesInput);
+        if (result.valid === false) {
+            setCustomMinutesError(result.error);
+            customMinutesInputRef.current?.focus();
+            return;
+        }
+        if (!onStartSleepTimer) return;
+        const ok = onStartSleepTimer(result.minutes);
+        if (!ok) {
+            setCustomMinutesError('请输入 1–180 的整数分钟');
+            customMinutesInputRef.current?.focus();
+            return;
+        }
+        setCustomMinutesInput('');
+        setCustomMinutesError(null);
+        setIsSleepTimerOpen(false);
+    };
+
+    const handleCancelSleepTimer = () => {
+        if (!onCancelSleepTimer) return;
+        onCancelSleepTimer();
+        setCustomMinutesError(null);
+        setIsSleepTimerOpen(false);
+    };
 
     // Generative Style for missing cover
     const genStyle = useMemo(() => !song.coverUrl ? generateCoverStyle(song.id, song.title) : {}, [song.id, song.title]);
@@ -250,7 +337,7 @@ export const MobilePlayer: React.FC<MobilePlayerProps> = ({
             {/* Header (Pull Bar) */}
             <div 
                 className="relative z-10 flex items-center justify-between px-4 pt-12 pb-4 shrink-0 cursor-grab active:cursor-grabbing"
-                onPointerDown={(e) => dragControls.start(e)}
+                onPointerDown={(e) => { if (!isQueueOpen && !isSleepTimerOpen) dragControls.start(e); }}
             >
                 <button 
                     onClick={isLyricsMode ? () => setIsLyricsMode(false) : onClose} 
@@ -339,7 +426,7 @@ export const MobilePlayer: React.FC<MobilePlayerProps> = ({
                         <div 
                             className="w-full h-full rounded-[32px] shadow-[0_20px_50px_-12px_rgba(0,0,0,0.6)] overflow-hidden border border-white/10 relative cursor-pointer group"
                             onClick={() => setIsLyricsMode(true)}
-                            onPointerDown={(e) => dragControls.start(e)}
+                            onPointerDown={(e) => { if (!isQueueOpen && !isSleepTimerOpen) dragControls.start(e); }}
                             style={!song.coverUrl ? genStyle : undefined}
                         >
                             {song.coverUrl ? (
@@ -389,19 +476,47 @@ export const MobilePlayer: React.FC<MobilePlayerProps> = ({
                     </div>
                 )}
 
-                <div className="w-full flex items-center justify-between mb-6">
-                    <div className="flex-1 min-w-0 pr-4">
+                <div className="w-full flex items-center justify-between mb-6 gap-2">
+                    <div className="flex-1 min-w-0 pr-2">
                         <h2 className="text-2xl font-black text-white leading-tight truncate">{song.title}</h2>
                         <div className="flex items-center gap-2 mt-1">
                             <p className="text-lg font-medium text-white/60 truncate">{song.artist}</p>
                         </div>
                     </div>
-                    <button 
-                        onClick={(e) => { e.stopPropagation(); onToggleLike(song); }}
-                        className={`p-3 rounded-full bg-white/10 backdrop-blur-md transition-transform active:scale-90 ${song.isFavorite ? 'text-red-500' : 'text-white/40'}`}
-                    >
-                        <Heart size={24} className={song.isFavorite ? "fill-current" : ""} />
-                    </button>
+                    <div className="flex items-center gap-2 shrink-0">
+                        <button
+                            type="button"
+                            data-testid="mobile-sleep-timer-trigger"
+                            aria-label={timerAriaLabel}
+                            aria-expanded={isSleepTimerOpen}
+                            aria-haspopup="dialog"
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                openSleepTimer();
+                            }}
+                            className={
+                                timerActive
+                                    ? 'h-11 px-3 rounded-full bg-blue-500/25 border border-blue-400/40 backdrop-blur-md text-blue-200 active:scale-95 transition-all inline-flex items-center gap-1.5 shrink-0'
+                                    : 'w-11 h-11 rounded-full bg-white/10 backdrop-blur-md text-white/60 active:scale-90 transition-transform flex items-center justify-center shrink-0'
+                            }
+                        >
+                            {timerActive ? (
+                                <>
+                                    <Moon size={16} className={timerFading ? 'motion-safe:animate-pulse shrink-0' : 'shrink-0'} />
+                                    <span className="font-mono tabular-nums text-xs font-bold whitespace-nowrap">{timerCompactLabel}</span>
+                                </>
+                            ) : (
+                                <Moon size={20} />
+                            )}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); onToggleLike(song); }}
+                            className={`p-3 rounded-full bg-white/10 backdrop-blur-md transition-transform active:scale-90 ${song.isFavorite ? 'text-red-500' : 'text-white/40'}`}
+                        >
+                            <Heart size={24} className={song.isFavorite ? "fill-current" : ""} />
+                        </button>
+                    </div>
                 </div>
 
                 <div className="w-full mb-6 group">
@@ -443,7 +558,7 @@ export const MobilePlayer: React.FC<MobilePlayerProps> = ({
                         <SkipForward size={32} className="fill-current" />
                     </button>
                     <button 
-                        onClick={() => setIsQueueOpen(true)}
+                        onClick={() => { setIsSleepTimerOpen(false); setIsQueueOpen(true); }}
                         className="p-2 text-white/60 active:scale-90 transition-transform"
                     >
                         <ListMusic size={24} />
@@ -605,6 +720,152 @@ export const MobilePlayer: React.FC<MobilePlayerProps> = ({
                                     })
                                 )}
                             </div>
+                        </MotionDiv>
+                    </>
+                )}
+            </AnimatePresence>
+
+            {/* Sleep Timer Bottom Sheet */}
+            <AnimatePresence>
+                {isSleepTimerOpen && (
+                    <>
+                        <MotionDiv
+                            data-testid="mobile-sleep-timer-backdrop"
+                            className="fixed inset-0 z-[210] bg-black/60 backdrop-blur-sm"
+                            initial={{ opacity: 0 }}
+                            animate={{ opacity: 1 }}
+                            exit={{ opacity: 0 }}
+                            onPointerDown={(e: React.PointerEvent) => e.stopPropagation()}
+                            onClick={closeSleepTimer}
+                        />
+                        <MotionDiv
+                            role="dialog"
+                            aria-modal="true"
+                            aria-label="睡眠定时"
+                            data-testid="mobile-sleep-timer-sheet"
+                            className="fixed bottom-0 left-0 right-0 z-[220] bg-slate-900 rounded-t-[32px] max-h-[80vh] overflow-y-auto border-t border-white/10 shadow-2xl pb-[env(safe-area-inset-bottom)]"
+                            initial={{ y: "100%" }}
+                            animate={{ y: 0 }}
+                            exit={{ y: "100%" }}
+                            transition={{ type: "spring", damping: 30, stiffness: 300 }}
+                            onPointerDown={(e: React.PointerEvent) => e.stopPropagation()}
+                        >
+                            {/* Drag Handle */}
+                            <div
+                                data-testid="mobile-sleep-timer-handle"
+                                className="w-full flex justify-center pt-3 pb-2 cursor-pointer"
+                                onClick={closeSleepTimer}
+                            >
+                                <div className="w-12 h-1.5 bg-white/20 rounded-full"></div>
+                            </div>
+
+                            {/* Header */}
+                            <div className="px-5 pt-2 pb-4 flex items-center justify-between border-b border-white/5">
+                                <h2 className="text-xl font-bold text-white">睡眠定时</h2>
+                                {timerHeaderStatus && (
+                                    <span
+                                        data-testid="mobile-sleep-timer-header-status"
+                                        className="text-xs font-mono tabular-nums text-blue-300"
+                                    >
+                                        {timerHeaderStatus}
+                                    </span>
+                                )}
+                            </div>
+
+                            {/* Presets Grid */}
+                            <div className="grid grid-cols-2 gap-3 px-5 pt-4">
+                                {SLEEP_TIMER_PRESETS.map((minutes) => {
+                                    const isSelected = sleepTimer.mode === 'countdown' && activePresetMinutes === minutes;
+                                    return (
+                                        <button
+                                            key={minutes}
+                                            type="button"
+                                            data-testid={`sleep-timer-preset-${minutes}`}
+                                            aria-pressed={isSelected}
+                                            onClick={() => handleSelectPresetMinutes(minutes)}
+                                            className={`min-h-12 rounded-2xl text-sm font-bold transition-colors ${
+                                                isSelected
+                                                    ? 'bg-blue-500/20 border border-blue-400/50 text-blue-300'
+                                                    : 'bg-white/5 border border-transparent text-white/80 active:bg-white/10'
+                                            }`}
+                                        >
+                                            {minutes} 分钟
+                                        </button>
+                                    );
+                                })}
+                            </div>
+
+                            {/* End of Track Option */}
+                            <div className="px-5 mt-3">
+                                <button
+                                    type="button"
+                                    data-testid="sleep-timer-track-end"
+                                    aria-pressed={sleepTimer.mode === 'track-end'}
+                                    onClick={handleSelectEndOfTrack}
+                                    className={`w-full min-h-12 px-4 rounded-2xl flex items-center justify-between text-sm font-bold transition-colors ${
+                                        sleepTimer.mode === 'track-end'
+                                            ? 'bg-blue-500/20 border border-blue-400/50 text-blue-300'
+                                            : 'bg-white/5 border border-transparent text-white/80 active:bg-white/10'
+                                    }`}
+                                >
+                                    <span>播完当前曲目</span>
+                                    {sleepTimer.mode === 'track-end' && <Check size={18} className="text-blue-400 shrink-0" />}
+                                </button>
+                            </div>
+
+                            {/* Custom Minutes Form */}
+                            <form
+                                onSubmit={handleCustomMinutesSubmit}
+                                className={`px-5 mt-4 ${timerActive ? '' : 'pb-6'}`}
+                            >
+                                <div className="flex items-center gap-2.5">
+                                    <input
+                                        ref={customMinutesInputRef}
+                                        type="text"
+                                        inputMode="numeric"
+                                        pattern="[0-9]*"
+                                        aria-label="自定义定时分钟数"
+                                        aria-invalid={Boolean(customMinutesError)}
+                                        placeholder="自定义 1–180 分钟"
+                                        value={customMinutesInput}
+                                        onChange={(e) => {
+                                            setCustomMinutesInput(e.target.value);
+                                            if (customMinutesError) setCustomMinutesError(null);
+                                        }}
+                                        className={`flex-1 min-w-0 min-h-12 px-4 rounded-2xl bg-white/10 border text-sm text-white font-mono placeholder:text-white/40 focus:outline-none transition-colors ${
+                                            customMinutesError
+                                                ? 'border-rose-400 focus:border-rose-400'
+                                                : 'border-white/10 focus:border-blue-400/60'
+                                        }`}
+                                    />
+                                    <button
+                                        type="submit"
+                                        data-testid="sleep-timer-custom-submit"
+                                        className="min-h-12 px-5 rounded-2xl bg-blue-600 active:bg-blue-500 text-white text-sm font-bold shrink-0 transition-colors"
+                                    >
+                                        {timerActive ? '重设' : '开启'}
+                                    </button>
+                                </div>
+                                {customMinutesError && (
+                                    <p role="alert" className="mt-2 text-xs text-rose-400">
+                                        {customMinutesError}
+                                    </p>
+                                )}
+                            </form>
+
+                            {/* Cancel Footer */}
+                            {timerActive && (
+                                <div className="px-5 pt-4 pb-6">
+                                    <button
+                                        type="button"
+                                        data-testid="sleep-timer-cancel"
+                                        onClick={handleCancelSleepTimer}
+                                        className="w-full min-h-12 rounded-2xl bg-white/5 active:bg-rose-500/20 text-rose-300 text-sm font-bold transition-colors"
+                                    >
+                                        取消定时
+                                    </button>
+                                </div>
+                            )}
                         </MotionDiv>
                     </>
                 )}

@@ -43,6 +43,7 @@ interface CloudFileBrowserProps {
     isRefreshing: boolean;
     isLoading: boolean;
     hasMore: boolean;
+    loadError?: boolean;
     isLoadingMore: boolean;
     onLoadMore: () => void;
     onContextMenu?: (e: React.MouseEvent, song: Song, context?: Song[]) => void;
@@ -273,6 +274,7 @@ export const CloudFileBrowser: React.FC<CloudFileBrowserProps> = ({
     isRefreshing,
     isLoading,
     hasMore,
+    loadError,
     isLoadingMore,
     onLoadMore,
     onContextMenu,
@@ -294,14 +296,15 @@ export const CloudFileBrowser: React.FC<CloudFileBrowserProps> = ({
     // Virtualization
     const { virtualItems, totalHeight, translateY, isNearEnd } = useVirtualList(files, containerRef, {
         itemHeight: ITEM_SIZE,
-        overscan: 6
+        overscan: 6,
+        resetKey: searchQuery.trim()
     });
 
     useEffect(() => {
-        if (isNearEnd && hasMore && !isLoadingMore && !searchQuery) {
+        if ((isNearEnd || files.length === 0) && hasMore && !isLoadingMore) {
             onLoadMore();
         }
-    }, [isNearEnd, hasMore, isLoadingMore, searchQuery, onLoadMore]);
+    }, [isNearEnd, files.length, hasMore, isLoadingMore, onLoadMore]);
 
     const handlePlayWrapper = (song: Song, openPlayer = false) => {
         const context = activeSource === 'backend' 
@@ -400,7 +403,7 @@ export const CloudFileBrowser: React.FC<CloudFileBrowserProps> = ({
 
             {/* File List - Virtualized */}
             <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden custom-scrollbar pb-32">
-                <div ref={containerRef} className="w-full px-6 md:px-8 relative" style={{ height: files.length > 0 ? totalHeight + 56 + (hasMore && !searchQuery ? 80 : 0) : 320 }}>
+                <div ref={containerRef} className="w-full px-6 md:px-8 relative" style={{ height: files.length > 0 ? totalHeight + 56 + (hasMore || loadError ? 80 : 0) : 320 }}>
                     
                     {/* Header Row */}
                     <div className="grid gap-4 px-4 py-4 border border-transparent text-xs font-semibold text-slate-400 uppercase tracking-wider sticky top-0 bg-slate-50/95 backdrop-blur-sm z-30 mb-2"
@@ -430,7 +433,7 @@ export const CloudFileBrowser: React.FC<CloudFileBrowserProps> = ({
                             ) : (
                                 <>
                                     <FolderOpen size={48} className="mb-4 opacity-50" />
-                                    <p>{searchQuery ? "没有匹配结果" : "空文件夹"}</p>
+                                    <p>{loadError ? '加载失败' : searchQuery.trim() ? '没有匹配结果' : '空文件夹'}</p>
                                 </>
                             )}
                         </div>
@@ -460,7 +463,14 @@ export const CloudFileBrowser: React.FC<CloudFileBrowserProps> = ({
                         </div>
                     )}
                     
-                    {activeSource === 'backend' && hasMore && !searchQuery && (
+                    {loadError && (
+                        <button type="button" onClick={onRefresh}
+                            className="absolute left-1/2 -translate-x-1/2 rounded-full bg-white px-4 py-2 text-sm text-blue-600"
+                            style={{ top: files.length ? totalHeight + 56 : 240 }}>
+                            重新加载
+                        </button>
+                    )}
+                    {activeSource === 'backend' && hasMore && (
                         <div className="absolute inset-x-6 md:inset-x-8 h-20 flex items-center justify-center text-slate-400" style={{ top: totalHeight + 56 }}>
                             {isLoadingMore ? (
                                 <div className="flex items-center gap-2 px-4 py-2 bg-white rounded-full text-xs font-medium text-slate-500 border border-slate-100 shadow-sm">

@@ -4,6 +4,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 interface VirtualListOptions {
   itemHeight: number;
   overscan?: number; // How many items to render outside the viewport
+  resetKey?: string;
 }
 
 export const useVirtualList = <T>(
@@ -11,9 +12,17 @@ export const useVirtualList = <T>(
   containerRef: React.RefObject<HTMLElement>,
   options: VirtualListOptions
 ) => {
-  const { itemHeight, overscan = 5 } = options;
+  const { itemHeight, overscan = 5, resetKey } = options;
   const [scrollTop, setScrollTop] = useState(0);
   const [containerHeight, setContainerHeight] = useState(0);
+
+  useEffect(() => {
+    if (resetKey === undefined || !containerRef.current) return;
+    const parent = containerRef.current.closest<HTMLElement>('.overflow-y-auto') ?? window;
+    if (parent instanceof HTMLElement) parent.scrollTop = 0;
+    else parent.scrollTo(0, 0);
+    setScrollTop(0);
+  }, [containerRef, resetKey]);
 
   useEffect(() => {
     if (!containerRef.current) return;

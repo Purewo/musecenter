@@ -230,12 +230,16 @@ export const apiClient = {
 
     getScanStatus: () => apiFetch<{ isScanning: boolean; processedCount: number; currentFile: string; currentSourceId?: string }>('/library/status'),
 
-    getLibrarySongs: (page = 1, pageSize = 50, sourceId?: string) => {
+    getLibrarySongs: (page = 1, pageSize = 50, sourceId?: string, query?: string, signal?: AbortSignal) => {
         let url = `/library/songs?page=${page}&pageSize=${pageSize}`;
         if (sourceId) {
             url += `&sourceId=${encodeURIComponent(sourceId)}`;
         }
-        return apiFetch<{ list: ApiSong[]; pagination: PaginationData }>(url);
+        const keyword = query?.trim();
+        if (keyword) {
+            url += `&q=${encodeURIComponent(keyword)}`;
+        }
+        return apiFetch<{ list: ApiSong[]; pagination: PaginationData }>(url, { signal });
     },
 
     getLibrarySongDetail: (id: string) => apiFetch<ApiSong>(`/library/songs/${id}`),

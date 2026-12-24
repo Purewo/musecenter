@@ -219,6 +219,7 @@ export const fetchWebDavSongs = async (): Promise<Song[]> => {
         song_id: '0', // Placeholder for legacy WebDAV items (string type)
         title: title,
         artist: artist,
+        fileName: decodedHref.split('/').filter(Boolean).at(-1) || displayName,
         album: 'Cloud Disk',
         duration: '',
         coverUrl: '', // Removed picsum to prevent network spam

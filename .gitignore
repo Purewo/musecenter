@@ -12,6 +12,9 @@ source_code/backend.err.log
 source_code/backend.out.log
 *.log
 
+# Preview runtime data: databases, keys, caches and SQLite sidecars
+/source_code/cache/preview/
+
 # Runtime cache (cover art / lyrics)
 source_code/cache/
 

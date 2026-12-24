@@ -1,5 +1,4 @@
 import os
-import re
 import sys
 import traceback
 from flask import Flask
@@ -8,11 +7,6 @@ from app.extensions import db, migrate, limiter
 from app.services.database_bootstrap import initialize_defaults, initialize_legacy_database
 from flask_cors import CORS
 
-
-_PIONEER_ORIGIN_RE = re.compile(
-    r"^https?://(?:[A-Za-z0-9-]+\.)*pioneer\.fan(?::\d+)?$",
-    re.IGNORECASE,
-)
 
 
 # Windows GBK 控制台无法编码 emoji/CJK 之外的非 GBK 字符。
@@ -29,7 +23,7 @@ for _stream in (sys.stdout, sys.stderr):
 def create_app(config_class=Config):
     app = Flask(__name__)
     app.config.from_object(config_class)
-    cors_origins = [_PIONEER_ORIGIN_RE, *app.config.get('CORS_ORIGINS', [])]
+    cors_origins = app.config.get('CORS_ORIGINS', [])
 
     # [CORS Fix] 全局禁用严格斜杠检查
     app.url_map.strict_slashes = False
@@ -53,6 +47,8 @@ def create_app(config_class=Config):
 
     # 注册蓝图
     register_blueprints(app)
+    from app.mcp import init_app as init_mcp
+    init_mcp(app)
 
     with app.app_context():
         from app.models import user, playlist, media, storage, metadata_audit, upload_history, scan_state  # noqa: F401
@@ -92,7 +88,7 @@ def create_app(config_class=Config):
 
         from flask import request
         origin = request.headers.get('Origin')
-        if origin and (_PIONEER_ORIGIN_RE.fullmatch(origin) or origin in app.config.get('CORS_ORIGINS', [])):
+        if origin and origin in app.config.get('CORS_ORIGINS', []):
             response.headers.setdefault('Access-Control-Allow-Origin', origin)
             response.headers.setdefault('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS')
             response.headers.setdefault(

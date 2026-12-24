@@ -1,0 +1,15 @@
+{
+  "version": "1.0",
+  "path": "GET /api/library/songs",
+  "parameters": {
+    "page": "Optional positive page number; default 1.",
+    "pageSize": "Optional page size; default 20. For nonempty q, at most 100 rows per page.",
+    "sourceId": "Optional exact existing storage source filter. Applied before search.",
+    "q": "Optional trimmed substring query. Searches the displayed title, artist, and stored filename with case-insensitive OpenCC simplified/traditional normalization. Empty or whitespace-only q preserves the existing unfiltered listing."
+  },
+  "search_behavior": {
+    "scope": "Only media rows already within the requested sourceId scope are considered. No storage adapter is called and no path, source, metadata, size, id, or playback field is rewritten.",
+    "pagination": "Search filtering and normalized candidate matching happen before page slicing. pagination.total, totalPages, and hasNextPage describe all matching rows in scope.",
+    "response": "Existing data.list and data.pagination fields are unchanged. Each original song row keeps its original title, artist, id, size, and playback identity."
+  }
+}

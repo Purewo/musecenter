@@ -1,9 +1,10 @@
 
 import React, { useMemo } from 'react';
-import { Home, Compass, Library, User, Play, Pause, Disc, SkipBack, SkipForward } from 'lucide-react';
-import { Song, View } from '../../types';
+import { Home, Compass, Library, User, Play, Pause, Disc, SkipBack, SkipForward, Moon } from 'lucide-react';
+import { Song, View, type SleepTimerState } from '../../types';
 import { LazyImage } from '../common/LazyImage';
 import { generateCoverStyle } from '../../utils/generativeArt';
+import { formatSleepTimerAriaLabel, formatSleepTimerCompactLabel, isSleepTimerFading } from './mobileSleepTimer';
 
 interface MobileNavBarProps {
   currentView: View;
@@ -14,6 +15,7 @@ interface MobileNavBarProps {
   onExpandPlayer: () => void;
   onNext?: () => void;
   onPrev?: () => void;
+  sleepTimer?: SleepTimerState;
 }
 
 export const MobileNavBar: React.FC<MobileNavBarProps> = ({
@@ -24,8 +26,11 @@ export const MobileNavBar: React.FC<MobileNavBarProps> = ({
   onPlayPause,
   onExpandPlayer,
   onNext,
-  onPrev
+  onPrev,
+  sleepTimer
 }) => {
+  const sleepTimerLabel = formatSleepTimerCompactLabel(sleepTimer);
+  const sleepTimerFading = isSleepTimerFading(sleepTimer);
   
   // Generative Style for missing cover
   const genStyle = useMemo(() => 
@@ -74,7 +79,19 @@ export const MobileNavBar: React.FC<MobileNavBarProps> = ({
             {/* Info */}
             <div className="flex-1 min-w-0 relative z-10 mr-1">
                 <div className="text-white font-bold text-sm truncate drop-shadow-sm">{currentSong.title}</div>
-                <div className="text-white/60 text-xs truncate font-medium">{currentSong.artist}</div>
+                <div className="flex items-center gap-1.5 min-w-0">
+                    <div className="text-white/60 text-xs truncate font-medium min-w-0">{currentSong.artist}</div>
+                    {sleepTimerLabel && (
+                        <span
+                            data-testid="mobile-mini-sleep-timer"
+                            aria-label={formatSleepTimerAriaLabel(sleepTimer)}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-blue-500/30 text-blue-200 text-[10px] font-mono tabular-nums font-bold shrink-0"
+                        >
+                            <Moon size={10} className={sleepTimerFading ? 'motion-safe:animate-pulse shrink-0' : 'shrink-0'} />
+                            <span>{sleepTimerLabel}</span>
+                        </span>
+                    )}
+                </div>
             </div>
 
             {/* Controls */}

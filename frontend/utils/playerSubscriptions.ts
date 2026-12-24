@@ -1,10 +1,10 @@
 import type { usePlayer } from '../hooks/usePlayer';
 
 export type PlayerSnapshot = ReturnType<typeof usePlayer>;
-const actionKeys = ['setCurrentSong', 'setIsPlaying', 'setPlayQueue', 'handlePlaySong', 'handlePlayNext', 'handlePlayNextBatch', 'handleAddToQueue', 'handleNext', 'handlePrev', 'togglePlayMode', 'handleSeek', 'handleVolumeChange', 'handleRemoveFromQueue', 'handleClearQueue'] as const;
+const actionKeys = ['startSleepTimer', 'stopAfterCurrentTrack', 'cancelSleepTimer', 'setCurrentSong', 'setIsPlaying', 'setPlayQueue', 'handlePlaySong', 'handlePlayNext', 'handlePlayNextBatch', 'handleAddToQueue', 'handleNext', 'handlePrev', 'togglePlayMode', 'handleSeek', 'handleVolumeChange', 'handleRemoveFromQueue', 'handleClearQueue'] as const;
 export type PlayerActions = Pick<PlayerSnapshot, typeof actionKeys[number]>;
 const progressKeys = ['currentTime', 'duration'] as const;
-const stateKeys = ['currentSong', 'isPlaying', 'volume', 'playMode', 'isBuffering', 'bufferState', 'analyser'] as const;
+const stateKeys = ['sleepTimer', 'currentSong', 'isPlaying', 'volume', 'playMode', 'isBuffering', 'bufferState', 'analyser'] as const;
 type Channel = 'progress' | 'state' | 'queue';
 const pick = <K extends keyof PlayerSnapshot>(value: PlayerSnapshot, keys: readonly K[]): Pick<PlayerSnapshot, K> => Object.fromEntries(keys.map(key => [key, value[key]])) as Pick<PlayerSnapshot, K>;
 const same = (a: object, b: object) => Object.keys(a).every(key => Object.is((a as any)[key], (b as any)[key]));

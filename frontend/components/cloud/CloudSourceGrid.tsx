@@ -94,47 +94,67 @@ const SourceCard: React.FC<SourceCardProps> = ({
         return () => { isMounted = false; };
     }, [source.id, source.status]); // Remove 'previews' dependency to avoid loops
 
-    return (
-        <div 
+    const isActionActive = isScanningThis || deletingId === source.id;
 
+    return (
+        <div
+            data-source-card={source.id}
             // OPTIMIZATION: Removed transition-all to prevent grid resize lag
-            className={`group relative cursor-pointer overflow-hidden text-slate-800`}
+            className="group relative flex w-full max-w-[288px] min-w-0 flex-col cursor-pointer overflow-hidden rounded-[24px] bg-white/65 text-slate-800 backdrop-blur-sm ring-1 ring-slate-200/55 shadow-[0_10px_28px_-18px_rgba(15,23,42,0.16)] hover:bg-white/85 hover:ring-blue-200/75 hover:shadow-[0_18px_36px_-20px_rgba(37,99,235,0.22)] motion-safe:transition-[background-color,box-shadow,transform] motion-safe:duration-300 motion-safe:hover:-translate-y-0.5"
         >
-            <button type="button" onClick={() => onSelect(source.id)} aria-label={`打开存储节点 ${source.name}`} className="absolute inset-0 z-20 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500" />
-            {/* Action Buttons - High Z-Index */}
-            <div 
-                className="absolute top-2 right-2 flex gap-2 z-[60]"
-                onClick={(e) => e.stopPropagation()} 
+            <button
+                type="button"
+                onClick={() => onSelect(source.id)}
+                aria-label={`打开存储节点 ${source.name}`}
+                className="absolute inset-0 z-20 rounded-[24px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500/80"
+            />
+            {/* Action Capsule - Low-profile top-right pill, reveals on hover/focus and remains usable on no-hover devices */}
+            <div
+                data-source-actions-capsule="true"
+                className={`absolute top-3 right-3 z-[60] inline-flex items-center gap-0.5 rounded-full bg-white/80 p-1 backdrop-blur-md ring-1 ring-slate-200/70 shadow-[0_8px_18px_-10px_rgba(15,23,42,0.24)] motion-safe:transition-[opacity,transform] motion-safe:duration-200 ${
+                    isActionActive
+                        ? 'opacity-100 translate-y-0 pointer-events-auto'
+                        : 'opacity-100 translate-y-0 pointer-events-auto [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:translate-y-0.5 [@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-hover:translate-y-0 [@media(hover:hover)]:group-hover:pointer-events-auto [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:group-focus-within:translate-y-0 [@media(hover:hover)]:group-focus-within:pointer-events-auto'
+                }`}
+                onClick={(e) => e.stopPropagation()}
             >
-                <button 
+                <button
                     type="button"
-                    onClick={(e) => { e.stopPropagation(); onScan(source.id); }} 
-                    className="p-3 bg-white/80 border border-slate-200 hover:bg-blue-50 hover:text-blue-600 text-slate-500 rounded-full transition-colors focus-visible:outline-blue-500 cursor-pointer"
+                    onClick={(e) => { e.stopPropagation(); onScan(source.id); }}
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-full text-slate-500 hover:bg-blue-50/90 hover:text-blue-600 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 cursor-pointer"
+                    aria-label="扫描数据源"
                     title="扫描数据源"
                 >
-                    <ScanSearch size={16} className={isScanningThis ? "animate-pulse" : ""}/>
+                    <ScanSearch size={14} className={isScanningThis ? "animate-pulse text-blue-600" : ""} />
                 </button>
-                <button 
+                <span aria-hidden="true" className="h-3.5 w-px bg-slate-200/80" />
+                <button
                     type="button"
-                    onClick={(e) => onDelete(source.id, e)} 
-                    className="p-3 bg-white/80 border border-slate-200 hover:bg-rose-50 hover:text-rose-600 text-slate-500 rounded-full transition-colors focus-visible:outline-blue-500 disabled:opacity-40 cursor-pointer"
+                    onClick={(e) => onDelete(source.id, e)}
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-full text-slate-500 hover:bg-rose-50/90 hover:text-rose-600 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                    aria-label="移除数据源"
                     title="移除数据源"
                     disabled={deletingId === source.id}
                 >
-                    {deletingId === source.id ? <Loader2 size={16} className="animate-spin" /> : <Trash2 size={16}/>}
+                    {deletingId === source.id ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
                 </button>
             </div>
-            
-            <div className="flex flex-col px-3 pb-3 pt-14 relative z-10 pointer-events-none">
-                <SourcePosterGallery songs={previews} />
-                <h3 className="text-center text-lg font-bold leading-snug line-clamp-2 break-words" title={source.name}>{source.name}</h3>
+
+            <div className="relative z-10 flex flex-col px-4 pt-6 pb-5 pointer-events-none">
+                <SourcePosterGallery songs={previews} sourceKey={source.id || source.name} />
+                <h3
+                    className="mx-auto max-w-full px-1 text-center text-base font-bold leading-snug tracking-tight text-slate-800 line-clamp-2 break-words group-hover:text-slate-950 transition-colors"
+                    title={source.name}
+                >
+                    {source.name}
+                </h3>
                 {isScanningThis ? (
-                    <div className="mt-2 flex items-center justify-center gap-2 text-xs text-slate-600 min-w-0">
-                        <span className="font-bold shrink-0">{scanProgress.count}</span>
+                    <div className="mt-2 inline-flex max-w-full items-center justify-center gap-1.5 self-center rounded-full bg-blue-50/90 px-2.5 py-0.5 text-xs text-blue-700 ring-1 ring-blue-200/70 min-w-0">
+                        <span className="font-bold shrink-0 tabular-nums">{scanProgress.count}</span>
                         <span className="truncate" title={scanProgress.current}>{scanProgress.current || '处理中...'}</span>
                     </div>
                 ) : source.status === 'error' && source.last_error ? (
-                    <p className="mt-2 text-center text-xs text-rose-600 truncate" title={source.last_error}>{source.last_error}</p>
+                    <p className="mt-2 px-1 text-center text-xs text-rose-600 truncate" title={source.last_error}>{source.last_error}</p>
                 ) : null}
             </div>
         </div>
@@ -179,7 +199,7 @@ export const CloudSourceGrid: React.FC<CloudSourceGridProps> = ({
     isRefreshingSources
 }) => {
     const [showBackendConfig, setShowBackendConfig] = useState(false);
-    const [tempUrl, setTempUrl] = useState(currentApiUrl || 'https://pw.pioneer.fan:83');
+    const [tempUrl, setTempUrl] = useState(currentApiUrl || '/api');
 
     useEffect(() => {
         if (currentApiUrl) setTempUrl(currentApiUrl);
@@ -193,7 +213,6 @@ export const CloudSourceGrid: React.FC<CloudSourceGridProps> = ({
         // Actually, apiClient expects base including /api or not? 
         // Checking existing utils/apiClient.ts: let BACKEND_BASE_URL = '.../api';
         // So we should probably let user enter domain and we ensure format.
-        // Let's assume user enters 'https://pw.pioneer.fan:83', we append /api.
         // Or if user enters '.../api', we keep it.
         
         let finalUrl = cleanUrl;
@@ -255,7 +274,7 @@ export const CloudSourceGrid: React.FC<CloudSourceGridProps> = ({
                     </button>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+                <div data-source-grid="true" className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,260px),288px))] gap-5">
                     {/* Dynamic Source Cards */}
                     {storageSources.length === 0 && (
                         <div className="col-span-full py-12 text-center text-slate-400 bg-slate-50/50 rounded-[32px] border border-dashed border-slate-200">
@@ -332,10 +351,10 @@ export const CloudSourceGrid: React.FC<CloudSourceGridProps> = ({
                                     value={tempUrl} 
                                     onChange={e => setTempUrl(e.target.value)} 
                                     className="w-full bg-slate-50 border border-slate-200 rounded-xl py-3 px-4 text-sm focus:border-blue-500 outline-none font-mono text-slate-700"
-                                    placeholder="https://sonicmusic.ma1.gameuniverse.top"
+                                    placeholder="/api"
                                  />
                                  <p className="text-[10px] text-slate-400 mt-2 ml-1 leading-relaxed">
-                                     默认值: <span className="font-mono bg-slate-100 px-1 rounded">https://sonicmusic.ma1.gameuniverse.top</span><br/>
+                                     默认值: <span className="font-mono bg-slate-100 px-1 rounded">/api</span><br/>
                                      指向您自托管的音乐后端实例。
                                  </p>
                              </div>

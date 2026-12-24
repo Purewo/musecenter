@@ -102,8 +102,7 @@ musecenter/
 │   └── utils/             # apiClient / audioPlayer / generativeArt
 │
 ├── openapi/               # OpenAPI 接口契约（按版本归档）
-├── docs/                  # 项目进度 · 踩坑记录
-└── image/                 # 项目截图
+└── docs/                  # 架构与接口说明
 ```
 
 ---
@@ -118,9 +117,7 @@ python -m venv venv
 source venv/bin/activate     # Windows: venv\Scripts\activate
 pip install -r requirements.txt
 
-# 创建本地配置（复制示例并填写真实凭据）
-# config_local.py 已被 .gitignore 排除，不会被提交
-cp config_local.example.py config_local.py
+# 可选的本地覆盖文件 config_local.py 已加入 .gitignore。
 
 # 数据库迁移
 flask --app run.py db upgrade
@@ -128,6 +125,8 @@ flask --app run.py db upgrade
 python run.py
 # → http://127.0.0.1:5003
 ```
+
+持久部署应通过环境变量 `SECRET_KEY` 提供固定随机密钥。跨域前端通过 `MUSECENTER_CORS_ORIGINS` 配置。
 
 ### 前端
 

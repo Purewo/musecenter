@@ -1,6 +1,8 @@
 import { getPlaybackTransportMode, subscribePlaybackTransportMode } from '../utils/playbackTransportPreference';
 
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import { createSleepTimer } from './sleepTimer';
+import type { SleepTimerState } from '../types';
 import { Song, PlayMode } from '../types';
 import { resolveAudioUrl, cleanupAudio } from '../utils/audioPlayer';
 import { apiClient } from '../utils/apiClient';
@@ -21,6 +23,7 @@ export const usePlayer = () => {
   const buffer = useRef<ReturnType<typeof libraryPlaybackBuffer>|null>(null);
   const bufferUnsubscribe = useRef<(()=>void)|undefined>(undefined);
   const playIntent = useRef(false);
+  const sleepStopped = useRef(false);
   const [bufferState,setBufferState] = useState<BufferState>({phase:'idle',cache:'none',bytes:0,attempt:0,message:'',autoplayBlocked:false});
   const audible = useRef(false);
   const effective = useMemo(()=>createEffectivePlay(apiClient.recordPlayEvent, ()=>{
@@ -36,6 +39,7 @@ export const usePlayer = () => {
   const [isPlaying, setRawIsPlaying] = useState<boolean>(false);
   const setIsPlaying = useCallback((update:React.SetStateAction<boolean>)=>{
       const next=typeof update==='function'?update(playIntent.current):update;
+      if (next) sleepStopped.current = false;
       playIntent.current=next;setRawIsPlaying(next);buffer.current?.intent(next);
   },[]);
   const [playQueue, setRawPlayQueue] = useState<Song[]>([]);
@@ -44,14 +48,48 @@ export const usePlayer = () => {
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState(1);
+  const volumeRef = useRef(volume);
+  volumeRef.current = volume;
+  const sleepGain = useRef(1);
+  const [sleepTimer, setSleepTimer] = useState<SleepTimerState>({ mode: 'off' });
+  const timer = useMemo(() => createSleepTimer({
+      now: () => Date.now(), publish: setSleepTimer,
+      gain: factor => {
+          sleepGain.current = factor;
+          for (const media of [audioRefA.current, audioRefB.current])
+              if (media) media.volume = volumeRef.current * factor;
+      },
+      pause: () => {
+          sleepStopped.current = true;
+          setIsPlaying(false);
+          for (const media of [audioRefA.current, audioRefB.current]) media?.pause();
+          audible.current = false; effective.stop();
+      },
+  }), []);
+  const startSleepTimer = useCallback((minutes: number) => timer.startMinutes(minutes), [timer]);
+  const stopAfterCurrentTrack = useCallback(() => { nextSongUrlRef.current = null; nextSelection.clear(); timer.stopAfterCurrentTrack(); }, [timer]);
+  const cancelSleepTimer = useCallback(() => timer.cancel(), [timer]);
+  useEffect(() => {
+      const tick = () => {
+          const media = activePlayerIdRef.current === 'A' ? audioRefA.current : audioRefB.current;
+          timer.tick(media ? (media.duration - media.currentTime) * 1000 : undefined);
+      };
+      const interval = setInterval(tick, 100);
+      window.addEventListener('focus', tick);
+      document.addEventListener('visibilitychange', tick);
+      return () => {
+          clearInterval(interval); window.removeEventListener('focus', tick);
+          document.removeEventListener('visibilitychange', tick); timer.dispose();
+      };
+  }, [timer]);
   const [playMode, setPlayMode] = useState<PlayMode>(PlayMode.SEQUENCE);
   const [isBuffering, setIsBuffering] = useState(false);
   useEffect(()=>{
       let scope=playbackScope();
-      const reset=()=>{const next=playbackScope();if(next!==scope){scope=next;buffer.current?.clear();for(const media of [audioRefA.current,audioRefB.current])if(media)cleanupAudio(media);audible.current=false;effective.stop();setCurrentSong(null);setCurrentTime(0);setDuration(0);setIsPlaying(false);}};
-      const timer=setInterval(()=>{reset();buffer.current?.tick();},1000);
+      const reset=()=>{const next=playbackScope();if(next!==scope){scope=next;timer.cancel();buffer.current?.clear();for(const media of [audioRefA.current,audioRefB.current])if(media)cleanupAudio(media);audible.current=false;effective.stop();setCurrentSong(null);setCurrentTime(0);setDuration(0);setIsPlaying(false);}};
+      const scopeInterval=setInterval(()=>{reset();buffer.current?.tick();},1000);
       window.addEventListener('profile:session-context-changed',reset);window.addEventListener('auth:expired',reset);window.addEventListener('storage',reset);
-      return ()=>{clearInterval(timer);window.removeEventListener('profile:session-context-changed',reset);window.removeEventListener('auth:expired',reset);window.removeEventListener('storage',reset);bufferUnsubscribe.current?.();buffer.current?.dispose();buffer.current=null;};
+      return ()=>{clearInterval(scopeInterval);window.removeEventListener('profile:session-context-changed',reset);window.removeEventListener('auth:expired',reset);window.removeEventListener('storage',reset);bufferUnsubscribe.current?.();buffer.current?.dispose();buffer.current=null;};
   },[]);
 
   const audioRefA = useRef<HTMLAudioElement>(null);
@@ -127,6 +165,7 @@ export const usePlayer = () => {
       onMetadataUpdate?: (updatedSong: Song) => void,
       fromNext = false
   ) => {
+    if (timer.tick()) return;
     // Ensure AudioContext is ready on user interaction (Play)
     initAudioContext();
 
@@ -145,6 +184,7 @@ export const usePlayer = () => {
 
     if (!fromNext) playNextIdsRef.current = [];
     nextSelection.clear();
+    timer.trackChanged();
     beginEffective(activeSong);
     bufferUnsubscribe.current?.();buffer.current?.dispose();buffer.current=null;
 
@@ -163,7 +203,7 @@ export const usePlayer = () => {
 
     if (activeAudio) {
         const backend = activeSong.source==='backend' && /^[1-9][0-9]*$/.test(String(activeSong.song_id||activeSong.id));
-        activeAudio.volume=volume;activeAudio.muted=false;
+        activeAudio.volume=volumeRef.current * sleepGain.current;activeAudio.muted=false;
         const controller=libraryPlaybackBuffer(activeAudio, backend ? undefined : resolveAudioUrl(activeSong.url || activeSong.proxyUrl, activeSong.song_id));
         buffer.current=controller;
         bufferUnsubscribe.current=controller.subscribe(()=>{
@@ -196,8 +236,8 @@ export const usePlayer = () => {
 
   // Volume Effect
   useEffect(() => {
-      if (audioRefA.current) audioRefA.current.volume = volume;
-      if (audioRefB.current) audioRefB.current.volume = volume;
+      if (audioRefA.current) audioRefA.current.volume = volume * sleepGain.current;
+      if (audioRefB.current) audioRefB.current.volume = volume * sleepGain.current;
   }, [volume]);
 
   // --- Queue Logic ---
@@ -274,6 +314,7 @@ export const usePlayer = () => {
   // --- Preloading & History ---
 
   const checkPreload = useCallback((time: number, totalDuration: number) => {
+      if (timer.blocksPreload()) return;
       if (totalDuration > 0 && totalDuration - time <= 10) {
           if (!currentSongRef.current) return;
           const nextSong = getNextSong(currentSongRef.current.id, true);
@@ -293,6 +334,7 @@ export const usePlayer = () => {
   }, [activePlayerId, getNextSong]);
 
   const handleAudioEnded = useCallback(() => {
+      if (sleepStopped.current || timer.ended()) return;
       if (!currentSongRef.current) return;
       const nextSong = getNextSong(currentSongRef.current.id, true);
       
@@ -310,7 +352,7 @@ export const usePlayer = () => {
       const isSelfActive = () => playerId === activePlayerIdRef.current && (!buffer.current?.owns() || buffer.current.acceptsEvents());
       return {
         onTimeUpdate: (e: React.SyntheticEvent<HTMLAudioElement>) => {
-            if (!isSelfActive()) return;
+            if (!isSelfActive() || timer.tick((e.currentTarget.duration - e.currentTarget.currentTime) * 1000)) return;
             const { currentTime: t, duration: d } = readAudioProgress(e.currentTarget, duration);
             setCurrentTime(t);
             if (isFinite(d) && d !== duration) setDuration(d);
@@ -324,7 +366,7 @@ export const usePlayer = () => {
         },
         onCanPlay: (e: React.SyntheticEvent<HTMLAudioElement>) => { if (isSelfActive() && e.currentTarget.readyState>=3) setIsBuffering(false); },
         onWaiting: (e: React.SyntheticEvent<HTMLAudioElement>) => { if (isSelfActive() && playIntent.current && e.currentTarget.readyState<3) { audible.current=false;effective.stop();setIsBuffering(true); } },
-        onPlaying: (e: React.SyntheticEvent<HTMLAudioElement>) => { if (isSelfActive() && playIntent.current && !e.currentTarget.paused && e.currentTarget.readyState>=2) { audible.current=true;effective.sample(e.currentTarget,true);setIsBuffering(false); } },
+        onPlaying: (e: React.SyntheticEvent<HTMLAudioElement>) => { if (timer.tick()) return; if (isSelfActive() && playIntent.current && !e.currentTarget.paused && e.currentTarget.readyState>=2) { audible.current=true;effective.sample(e.currentTarget,true);setIsBuffering(false); } },
         onPause: () => { if (isSelfActive()) { audible.current=false;effective.stop();if(!playIntent.current)setIsBuffering(false); } },
         onSeeking: () => { if(isSelfActive()) effective.stop(); },
         onSeeked: () => { if(isSelfActive()) effective.stop(); },
@@ -390,6 +432,7 @@ export const usePlayer = () => {
   }, [activePlayerId]);
 
   return {
+      sleepTimer, startSleepTimer, stopAfterCurrentTrack, cancelSleepTimer,
       bufferState,
       currentSong, setCurrentSong, isPlaying, setIsPlaying, playQueue, setPlayQueue, currentTime, duration, volume, playMode, isBuffering,
       audioRefA, audioRefB, audioEventsA, audioEventsB,

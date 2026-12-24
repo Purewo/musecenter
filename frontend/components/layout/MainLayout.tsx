@@ -3,7 +3,7 @@ import type { AlbumNavigate } from '../../utils/albumCover';
 import type { useProfileCollections } from '../../hooks/useProfileCollections';
 import type { CollectionKey } from '../../types';
 
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { DesktopLyricsDialog } from '../DesktopLyricsDialog';
 import { Sidebar } from '../Sidebar';
 import { Header } from '../Header';
@@ -76,6 +76,51 @@ interface MainLayoutProps {
 export const MainLayout: React.FC<MainLayoutProps> = (props) => {
   const player = usePlayerShell();
   const { showToast } = useToast();
+  const [isSleepTimerOpen, setIsSleepTimerOpen] = useState(false);
+  const prevSleepModeRef = useRef(player.sleepTimer.mode);
+  const wasPlayingRef = useRef(player.isPlaying);
+  const userCancelledTimerRef = useRef(false);
+
+  useEffect(() => {
+      if (props.isQueueOpen) setIsSleepTimerOpen(false);
+  }, [props.isQueueOpen]);
+
+  useEffect(() => {
+      if (!player.currentSong) setIsSleepTimerOpen(false);
+  }, [player.currentSong]);
+
+  useEffect(() => {
+      const prevMode = prevSleepModeRef.current;
+      const nextMode = player.sleepTimer.mode;
+      if (prevMode !== 'off' && nextMode === 'off') {
+          if (userCancelledTimerRef.current) {
+              userCancelledTimerRef.current = false;
+          } else if (player.currentSong) {
+              showToast(
+                  wasPlayingRef.current ? '睡眠定时已到期，播放已暂停' : '睡眠定时已到期',
+                  'info',
+              );
+          }
+      } else if (nextMode !== 'off') {
+          userCancelledTimerRef.current = false;
+      }
+      prevSleepModeRef.current = nextMode;
+      wasPlayingRef.current = player.isPlaying;
+  }, [player.sleepTimer.mode, player.isPlaying, player.currentSong, showToast]);
+
+  const handleToggleSleepTimer = (e: React.MouseEvent) => {
+      e.stopPropagation();
+      setIsSleepTimerOpen(open => {
+          const next = !open;
+          if (next) props.setIsQueueOpen(false);
+          return next;
+      });
+  };
+
+  const handleCancelSleepTimer = () => {
+      userCancelledTimerRef.current = true;
+      player.cancelSleepTimer();
+  };
 
   // Match the normal player's showBar condition; fullscreen/immersive own their layout.
   const reserveSearchPlayerSpace = props.currentView === View.SEARCH_RESULT
@@ -150,10 +195,23 @@ export const MainLayout: React.FC<MainLayoutProps> = (props) => {
                     onNext={player.handleNext}
                     onPrev={player.handlePrev}
                     isBuffering={player.isBuffering}
-                    onToggleQueue={(e) => { e.stopPropagation(); props.setIsQueueOpen(!props.isQueueOpen); }}
+                    onToggleQueue={(e) => {
+                        e.stopPropagation();
+                        const next = !props.isQueueOpen;
+                        if (next) setIsSleepTimerOpen(false);
+                        props.setIsQueueOpen(next);
+                    }}
                     onToggleLike={props.handleToggleLike}
                     onDownload={(s) => startDesktopDownloadWithFeedback(s, props.downloads, showToast)}
                     onMoreOptions={(e, song) => props.handleContextMenu(e, song, undefined, 'dark')}
+                    sleepTimer={player.sleepTimer}
+                    isSleepTimerOpen={isSleepTimerOpen}
+                    onToggleSleepTimer={handleToggleSleepTimer}
+                    onCloseSleepTimer={() => setIsSleepTimerOpen(false)}
+                    onStartSleepTimer={player.startSleepTimer}
+                    onStopAfterCurrentTrack={player.stopAfterCurrentTrack}
+                    onCancelSleepTimer={handleCancelSleepTimer}
+                    onSleepTimerToast={showToast}
                 />
 
                 {props.isFullScreen && player.currentSong && (

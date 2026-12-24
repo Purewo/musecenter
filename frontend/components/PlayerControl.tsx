@@ -2,6 +2,8 @@ import { usePlayerProgress } from '../hooks/usePlayerSubscriptions';
 
 import React, { useRef, useState, useEffect, useMemo } from 'react';
 import { Song, PlayMode } from '../types';
+import type { SleepTimerState } from '../types';
+import { SleepTimer } from './SleepTimer';
 import { 
   Play, 
   Pause, 
@@ -48,6 +50,14 @@ interface PlayerControlProps {
   onToggleLike: (song: Song) => void;
   onDownload?: (song: Song) => void;
   onMoreOptions?: (e: React.MouseEvent, song: Song) => void;
+  sleepTimer?: SleepTimerState;
+  isSleepTimerOpen?: boolean;
+  onToggleSleepTimer?: (e: React.MouseEvent) => void;
+  onCloseSleepTimer?: () => void;
+  onStartSleepTimer?: (minutes: number) => boolean;
+  onStopAfterCurrentTrack?: () => void;
+  onCancelSleepTimer?: () => void;
+  onSleepTimerToast?: (message: string, type?: 'info' | 'success' | 'warning' | 'error') => void;
 }
 
 export const PlayerControl: React.FC<PlayerControlProps> = ({
@@ -70,7 +80,15 @@ export const PlayerControl: React.FC<PlayerControlProps> = ({
   onToggleQueue,
   onToggleLike,
   onDownload,
-  onMoreOptions
+  onMoreOptions,
+  sleepTimer = { mode: 'off' },
+  isSleepTimerOpen = false,
+  onToggleSleepTimer,
+  onCloseSleepTimer,
+  onStartSleepTimer,
+  onStopAfterCurrentTrack,
+  onCancelSleepTimer,
+  onSleepTimerToast
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const progressBarRef = useRef<HTMLDivElement>(null);
@@ -97,7 +115,7 @@ export const PlayerControl: React.FC<PlayerControlProps> = ({
   };
 
   useEffect(() => {
-      if (!isAutoHideActive) {
+      if (!isAutoHideActive || isSleepTimerOpen) {
           setIsVisible(true);
           if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
       } else {
@@ -107,7 +125,7 @@ export const PlayerControl: React.FC<PlayerControlProps> = ({
       return () => {
           if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
       };
-  }, [isAutoHideActive]);
+  }, [isAutoHideActive, isSleepTimerOpen]);
 
   const handleMouseEnter = () => {
       if (!isAutoHideActive) return;
@@ -116,7 +134,7 @@ export const PlayerControl: React.FC<PlayerControlProps> = ({
   };
 
   const handleMouseLeave = () => {
-      if (!isAutoHideActive || isDraggingProgress || isDraggingVolume) return;
+      if (!isAutoHideActive || isDraggingProgress || isDraggingVolume || isSleepTimerOpen) return;
       startHideTimer();
   };
 
@@ -384,6 +402,21 @@ export const PlayerControl: React.FC<PlayerControlProps> = ({
                </div>
                
                <div className={`w-[1px] h-4 ${isDark ? 'bg-white/10' : 'bg-slate-300'}`}></div>
+               {onToggleSleepTimer && onCloseSleepTimer && onStartSleepTimer && onStopAfterCurrentTrack && onCancelSleepTimer && (
+                   <SleepTimer
+                       sleepTimer={sleepTimer}
+                       isOpen={isSleepTimerOpen}
+                       onToggle={onToggleSleepTimer}
+                       onClose={onCloseSleepTimer}
+                       onStartMinutes={onStartSleepTimer}
+                       onStopAfterCurrentTrack={onStopAfterCurrentTrack}
+                       onCancel={onCancelSleepTimer}
+                       onToast={onSleepTimerToast}
+                       isDark={isDark}
+                       isImmersive={isImmersive}
+                       triggerClassName={btnBase}
+                   />
+               )}
                <button onClick={onToggleQueue} className={`${btnBase} relative queue-toggle-btn`} title="播放列表"><ListMusic size={20} /></button>
           </div>
 

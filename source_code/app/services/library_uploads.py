@@ -1,5 +1,6 @@
 """Song upload orchestration, preserving per-file commits and failure history."""
 
+import hashlib
 import os
 from flask import request
 from app.extensions import db
@@ -16,7 +17,32 @@ from app.utils.common import api_response, api_error, BizCode
 ALLOWED_AUDIO_EXTENSIONS = {'.mp3', '.flac', '.m4a', '.wav'}
 WRITABLE_SOURCE_TYPES = {'local', 'webdav'}
 
-def _process_one_upload(file_storage, source, target_path_raw, actor):
+
+def _same_existing_upload(adapter, source, storage_path, target_path, filename, file_data):
+    """Return True for identical bytes, False for a different file, None when absent."""
+    if source.type == 'webdav':
+        items = adapter.list_files(target_path)
+        existing = next((item for item in items
+                         if isinstance(item.get('name'), str)
+                         and item['name'].casefold() == filename.casefold()
+                         and item.get('type') != 'dir'), None)
+        if existing is None:
+            return None
+        if existing.get('size') != len(file_data):
+            return False
+        for offset in range(0, len(file_data), 64 * 1024):
+            expected = file_data[offset:offset + 64 * 1024]
+            chunk = adapter.read_bytes(storage_path, start=offset, length=len(expected))
+            if chunk is None or bytes(chunk)[:len(expected)] != expected:
+                raise OSError('existing file verification failed')
+        return True
+    existing_data = adapter.read_bytes(storage_path)
+    if existing_data is None:
+        return None
+    return hashlib.sha256(existing_data).hexdigest() == hashlib.sha256(file_data).hexdigest()
+
+def _process_one_upload(file_storage, source, target_path_raw, actor, *,
+                        idempotent=False, expected_sha256=None, before_commit=None):
     """处理单个文件的上传：写存储 + 入库 + 落历史。
 
     返回 (ok_payload | None, failed_payload | None)。两者必有其一。
@@ -57,13 +83,36 @@ def _process_one_upload(file_storage, source, target_path_raw, actor):
     file_data = file_storage.read()
     file_size = len(file_data)
     dest_path = target_path_raw.rstrip('/') + '/' + filename
+    file_sha256 = hashlib.sha256(file_data).hexdigest()
+    if expected_sha256 and file_sha256 != expected_sha256:
+        msg = 'checksum mismatch'
+        _record('failed', error=msg)
+        return None, {'filename': filename, 'error': msg}
 
     try:
         adapter = StorageEngine.get_adapter(source.type, source.config)
         storage_path = dest_path
         if source.type == 'webdav' and hasattr(adapter, 'canonical_path'):
             storage_path = adapter.canonical_path(dest_path)
-        success, msg = adapter.write_file(dest_path, file_data)
+        if idempotent:
+            try:
+                matches = _same_existing_upload(
+                    adapter, source, storage_path, target_path_raw, filename, file_data,
+                )
+            except Exception:
+                err = 'duplicate destination check failed'
+                _record('failed', error=err, dest=storage_path)
+                return None, {'filename': filename, 'error': err}
+            if matches is not None:
+                if not matches:
+                    err = 'duplicate destination'
+                    _record('failed', error=err, dest=storage_path)
+                    return None, {'filename': filename, 'error': err}
+                success, msg = True, 'already contains identical bytes'
+            else:
+                success, msg = adapter.write_file(dest_path, file_data)
+        else:
+            success, msg = adapter.write_file(dest_path, file_data)
         if not success:
             err = f'write failed: {msg}'
             _record('failed', error=err, dest=storage_path)
@@ -112,6 +161,18 @@ def _process_one_upload(file_storage, source, target_path_raw, actor):
             media.cover_source = 'embedded'
 
     db.session.add(media)
+    if before_commit:
+        db.session.flush()
+        before_commit({
+            'id': media.id,
+            'title': media.title,
+            'artist': media.artist,
+            'album': media.album,
+            'duration': media.duration,
+            'filePath': media.file_path,
+            'sourceId': media.source_id,
+            'filename': filename,
+        }, media)
     db.session.commit()
 
     _record('success', song_id=media.id, dest=storage_path)
@@ -126,6 +187,15 @@ def _process_one_upload(file_storage, source, target_path_raw, actor):
         'sourceId': media.source_id,
         'filename': filename,
     }, None
+
+
+def process_mcp_upload(file_storage, source, target_path_raw, actor,
+                       expected_sha256, before_commit=None):
+    """Use the existing library ingestion path with bounded, replay-safe semantics."""
+    return _process_one_upload(
+        file_storage, source, target_path_raw, actor, idempotent=True,
+        expected_sha256=expected_sha256, before_commit=before_commit,
+    )
 
 
 def handle_song_upload(files_multi, is_batch, source_id, target_path_raw, actor):

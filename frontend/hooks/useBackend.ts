@@ -1,208 +1,173 @@
-
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { apiClient, getBackendBaseUrl, setBackendBaseUrl, mapApiSongToSong } from '../utils/apiClient';
-import { BackendFile, Song } from '../types';
+import type { BackendFile, Song } from '../types';
 import { songMetadataUpdates } from '../utils/songMetadataUpdates';
 import { useSongMetadataUpdates } from './useSongMetadataUpdates';
 
-const libraryCache: { [sourceId: string]: { files: BackendFile[], songs: Song[], page: number, hasMore: boolean } } = {};
-let libraryCacheContext: string | null = null;
-const syncCache = () => {
+interface LibraryPage {
+    songs: Song[];
+    page: number;
+    hasMore: boolean;
+}
+
+const emptyPage: LibraryPage = { songs: [], page: 0, hasMore: false };
+const libraryCache = new Map<string, LibraryPage>();
+let cacheContext: string | null = null;
+
+function syncCache() {
     const context = songMetadataUpdates.getContext();
-    if (context !== libraryCacheContext) { Object.keys(libraryCache).forEach(key => delete libraryCache[key]); libraryCacheContext = context; }
+    if (context !== cacheContext) {
+        libraryCache.clear();
+        cacheContext = context;
+    }
     return context;
-};
+}
 
-export const useBackend = () => {
-    const [configUrl, setConfigUrl] = useState(getBackendBaseUrl());
+export const useBackend = (searchQuery = '') => {
+    const [configUrl, setConfigUrl] = useState(getBackendBaseUrl);
+    const [currentSourceId, setCurrentSourceId] = useState('all');
+    const query = searchQuery.trim();
+    const scope = JSON.stringify([currentSourceId, query]);
+    const [result, setResult] = useState({ scope, data: emptyPage });
     const [isLoading, setIsLoading] = useState(true);
-    const [error, setError] = useState<string | null>(null);
-    const [sources, setSources] = useState<any[]>([]); 
-    const [currentView, setCurrentView] = useState<'sources' | 'library'>('library');
-    const [currentSourceId, setCurrentSourceId] = useState<string | null>('all');
-    const [currentPath, setCurrentPath] = useState<string>('/');
-
-    // Library state
-    const [files, setFiles] = useState<BackendFile[]>([]);
-    const [songs, setSongs] = useState<Song[]>([]);
-    const [page, setPage] = useState(1);
-    const [hasMore, setHasMore] = useState(true);
     const [isLoadingMore, setIsLoadingMore] = useState(false);
-    const request = useRef(0);
+    const [error, setError] = useState<string | null>(null);
+    const request = useRef<AbortController | null>(null);
+    const data = result.scope === scope ? result.data : emptyPage;
+
+    const cancelRequest = useCallback(() => {
+        request.current?.abort();
+        request.current = null;
+    }, []);
+
+    const loadPage = useCallback(async (previous: LibraryPage) => {
+        const append = previous.page > 0;
+        cancelRequest();
+        const controller = new AbortController();
+        request.current = controller;
+        const context = syncCache();
+        const isCurrent = () => request.current === controller && context === syncCache();
+        setIsLoading(!append);
+        setIsLoadingMore(append);
+        setError(null);
+        if (!append) setResult({ scope, data: emptyPage });
+
+        try {
+            const source = currentSourceId === 'all' ? undefined : currentSourceId;
+            const response = await apiClient.getLibrarySongs(previous.page + 1, 50, source, query, controller.signal);
+            if (!isCurrent()) return;
+
+            const pendingSongs = response.list.map(mapApiSongToSong);
+            setResult(current => {
+                const songs = new Map((append ? current.data.songs : []).map(song => [song.id, song]));
+                pendingSongs.forEach(song => songs.set(song.id, songMetadataUpdates.reconcile(song)));
+                return { scope, data: {
+                    songs: [...songs.values()],
+                    page: response.pagination.page,
+                    hasMore: response.pagination.hasNextPage
+                }};
+            });
+        } catch (e) {
+            if (isCurrent()) setError(e instanceof Error ? e.message : 'Failed to load library');
+        } finally {
+            if (request.current === controller) {
+                request.current = null;
+                setIsLoading(false);
+                setIsLoadingMore(false);
+            }
+        }
+    }, [cancelRequest, currentSourceId, query, scope]);
+
+    useEffect(() => {
+        syncCache();
+        const cached = query || currentSourceId !== 'all' ? undefined : libraryCache.get(currentSourceId);
+        if (cached) {
+            setResult({ scope, data: { ...cached, songs: cached.songs.map(songMetadataUpdates.reconcile) } });
+            setIsLoading(false);
+            setIsLoadingMore(false);
+            setError(null);
+        } else {
+            void loadPage(emptyPage);
+        }
+        return cancelRequest;
+    }, [cancelRequest, currentSourceId, loadPage, query, scope]);
+
+    useEffect(() => {
+        // Only the initial all-sources browse view shares a cache. Clearing a keyword always starts on page one.
+        if (!query && currentSourceId === 'all' && data.page === 1 && songMetadataUpdates.getContext() === cacheContext) {
+            libraryCache.set(currentSourceId, data);
+        }
+    }, [currentSourceId, data, query]);
+
+    const replaceSongs = (change: (songs: Song[]) => Song[]) => {
+        setResult(current => ({ ...current, data: { ...current.data, songs: change(current.data.songs) } }));
+    };
+
     useSongMetadataUpdates(event => {
         syncCache();
         if (event.kind === 'reset') {
-            request.current++; setSongs([]); setFiles([]); setHasMore(false); setIsLoading(false); setIsLoadingMore(false);
+            cancelRequest();
+            setResult({ scope, data: emptyPage });
+            setIsLoading(false);
+            setIsLoadingMore(false);
+            setError(null);
             return;
         }
-        Object.values(libraryCache).forEach(cache => {
-            cache.songs = cache.songs.map(songMetadataUpdates.reconcile);
-            cache.files = cache.files.map(file => ({ ...file, name: cache.songs.find(song => song.id === String(file.id))?.title ?? file.name }));
+        libraryCache.forEach((cached, source) => {
+            libraryCache.set(source, { ...cached, songs: cached.songs.map(songMetadataUpdates.reconcile) });
         });
-        setSongs(previous => previous.map(songMetadataUpdates.reconcile));
-        setFiles(previous => previous.map(file => {
-            const song = songs.find(item => item.id === String(file.id));
-            return song ? { ...file, name: songMetadataUpdates.reconcile(song).title } : file;
-        }));
+        replaceSongs(songs => songs.map(songMetadataUpdates.reconcile));
     });
-    
-    useEffect(() => {
-        loadLibrary('all');
-    }, []);
 
     const saveConfig = (url: string) => {
         setBackendBaseUrl(url);
         setConfigUrl(url);
-        delete libraryCache['all']; 
-        loadLibrary('all', true); 
-        setCurrentView('library');
-        setSongs([]);
-        setFiles([]);
-    };
-
-    const loadLibrary = async (sourceId: string, force = false) => {
-        const context = syncCache(), version = ++request.current;
-        if (libraryCache[sourceId] && !force) {
-            const cache = libraryCache[sourceId];
-            cache.songs = cache.songs.map(songMetadataUpdates.reconcile);
-            setFiles(cache.files);
-            setSongs(cache.songs);
-            setPage(cache.page);
-            setHasMore(cache.hasMore);
-            setIsLoading(false); setIsLoadingMore(false);
-            return;
-        }
-
-        setIsLoading(true);
-        setError(null);
-        try {
-            const querySourceId = sourceId === 'all' ? undefined : sourceId;
-            const data = await apiClient.getLibrarySongs(1, 50, querySourceId); 
-            if (context !== syncCache() || version !== request.current) return;
-            
-            const loadedSongs = data.list.map(mapApiSongToSong);
-
-            // Generate virtual files from songs for the CloudDisk UI to render
-            const loadedFiles: BackendFile[] = loadedSongs.map(s => ({
-                id: s.id,
-                name: s.title,
-                type: 'file',
-                size: undefined, 
-                path: s.path
-            }));
-
-            setFiles(loadedFiles); 
-            setSongs(loadedSongs);
-            setPage(data.pagination.page);
-            setHasMore(data.pagination.hasNextPage);
-
-            libraryCache[sourceId] = {
-                files: loadedFiles,
-                songs: loadedSongs,
-                page: data.pagination.page,
-                hasMore: data.pagination.hasNextPage
-            };
-
-        } catch (e: any) {
-            if (context === syncCache() && version === request.current) setError(e.message || "Failed to load library");
-        } finally {
-            if (version === request.current) setIsLoading(false);
-        }
-    };
-    
-    const loadMore = async () => {
-        if (isLoadingMore || !hasMore || !currentSourceId) return;
-        
-        setIsLoadingMore(true);
-        const context = syncCache(), version = ++request.current;
-        const nextPage = page + 1;
-
-        try {
-            const querySourceId = currentSourceId === 'all' ? undefined : currentSourceId;
-            const data = await apiClient.getLibrarySongs(nextPage, 50, querySourceId);
-            if (context !== syncCache() || version !== request.current) return;
-            const newSongs = data.list.map(mapApiSongToSong);
-            
-            const newFiles: BackendFile[] = newSongs.map(s => ({
-                id: s.id,
-                name: s.title,
-                type: 'file',
-                path: s.path
-            }));
-
-            setSongs(prev => [...prev, ...newSongs]);
-            setFiles(prev => [...prev, ...newFiles]);
-            
-            setPage(data.pagination.page);
-            setHasMore(data.pagination.hasNextPage);
-            
-            if (libraryCache[currentSourceId]) {
-                libraryCache[currentSourceId].songs.push(...newSongs);
-                libraryCache[currentSourceId].files.push(...newFiles);
-                libraryCache[currentSourceId].page = data.pagination.page;
-                libraryCache[currentSourceId].hasMore = data.pagination.hasNextPage;
-            }
-
-        } catch (e: any) {
-            console.error("Load more failed:", e);
-        } finally {
-            if (version === request.current) setIsLoadingMore(false);
-        }
+        if (currentSourceId === 'all') void loadPage(emptyPage);
+        else setCurrentSourceId('all');
     };
 
     const enterSource = (sourceId: string) => {
-        setCurrentSourceId(sourceId);
-        setCurrentView('library');
-        loadLibrary(sourceId, true);
+        if (sourceId === currentSourceId && !query) void loadPage(emptyPage);
+        else setCurrentSourceId(sourceId);
     };
 
-    const navigateUp = () => {};
-    const navigateToFolder = (folderName: string) => {};
+    const loadMore = useCallback(() => {
+        if (!request.current && data.hasMore && !error && !isLoading && !isLoadingMore) return loadPage(data);
+    }, [data, error, isLoading, isLoadingMore, loadPage]);
 
     const updateSong = (updatedSong: Song) => {
-        updatedSong = songMetadataUpdates.reconcile(updatedSong);
-        setSongs(prevSongs => prevSongs.map(s => s.id === updatedSong.id ? updatedSong : s));
-        const cache = libraryCache[currentSourceId || 'all'];
-        if (cache) {
-             cache.songs = cache.songs.map(s => s.id === updatedSong.id ? updatedSong : s);
-        }
+        const song = songMetadataUpdates.reconcile(updatedSong);
+        replaceSongs(songs => songs.map(previous => previous.id === song.id ? song : previous));
     };
 
     const removeFile = (id: string) => {
-        setFiles(prev => prev.filter(f => String(f.id) !== id));
-        setSongs(prev => prev.filter(s => s.id !== id));
-        
-        // Update cache
-        if (currentSourceId && libraryCache[currentSourceId]) {
-            libraryCache[currentSourceId].files = libraryCache[currentSourceId].files.filter(f => String(f.id) !== id);
-            libraryCache[currentSourceId].songs = libraryCache[currentSourceId].songs.filter(s => s.id !== id);
-        }
+        const withoutSong = (songs: Song[]) => songs.filter(song => song.id !== id);
+        const cached = libraryCache.get(currentSourceId);
+        if (cached) libraryCache.set(currentSourceId, { ...cached, songs: withoutSong(cached.songs) });
+        replaceSongs(withoutSong);
     };
-    
-    const refresh = () => {
-        return loadLibrary(currentSourceId || 'all', true);
-    };
+
+    const songs = data.songs;
+    const files = useMemo<BackendFile[]>(() => songs.map(song => ({
+        id: song.id, name: song.title, type: 'file', path: song.path
+    })), [songs]);
 
     return {
         configUrl,
-        isLoading,
+        isLoading: isLoading || result.scope !== scope,
         isLoadingMore,
         error,
-        sources,
-        currentView,
         currentSourceId,
-        currentPath,
+        currentPath: '/',
         files,
         songs,
-        page,
-        hasMore,
+        hasMore: data.hasMore && !error,
         saveConfig,
         enterSource,
         loadMore,
-        navigateUp,
-        navigateToFolder,
+        navigateUp: () => {},
         updateSong,
         removeFile,
-        refresh
+        refresh: () => loadPage(emptyPage)
     };
 };

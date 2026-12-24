@@ -11,12 +11,12 @@
   },
   "servers": [
     {
-      "url": "https://music.gameuniverse.top/api",
+      "url": "https://music.example.com/api",
       "description": "Production",
       "x-environment": "production"
     },
     {
-      "url": "https://dev.music.supersystem.com/v1",
+      "url": "https://dev.music.example.com/v1",
       "description": "Mock / Dev",
       "x-environment": "development"
     }

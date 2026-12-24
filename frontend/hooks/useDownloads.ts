@@ -6,6 +6,7 @@ import { formatSize } from '../utils/formatters';
 import { getBackendBaseUrl, TOKEN_KEY } from '../utils/apiClient';
 import { accountSession, SessionSnapshot } from '../utils/accountSession';
 import { saveConfirmedDownload, supportsConfirmedSave, SaveHandle, DownloadLedgerError } from '../utils/downloadLedger';
+import { downloadFilename } from '../utils/downloadFilename';
 import { useAccountSession } from './useAccountSession';
 import { useConfirmedDownloads } from './useConfirmedDownloads';
 
@@ -38,7 +39,9 @@ export const useDownloads = () => {
   }, [session.generation]);
 
   // Helper for browser fallback
-  const downloadViaBrowser = (url: string, filename: string) => {
+  const downloadViaBrowser = (url: string) => {
+      // An iframe cannot carry a suggested filename. The server response/URL and
+      // browser decide the name; cross-origin download attributes cannot force it.
       // V3.1.5 Optimization: Use hidden Iframe instead of _blank window
       // This triggers the browser's native download manager without disrupting the UI.
       const iframe = document.createElement('iframe');
@@ -91,7 +94,7 @@ export const useDownloads = () => {
           // --- Case 2: Backend / Direct Cloud Link ---
           // If it's a relative path from backend (e.g. /api/player/stream), prepend base
           if (fetchUrl.startsWith('/')) {
-              const backendBase = getBackendBaseUrl(); // e.g. https://pw.pioneer.fan:83/api
+              const backendBase = getBackendBaseUrl();
               
               if (rawUrl.startsWith('/api/') && backendBase.endsWith('/api')) {
                   fetchUrl = backendBase.replace('/api', '') + rawUrl;
@@ -248,19 +251,14 @@ export const useDownloads = () => {
           const finalBuffer = downloadBufferRef.current.get(item.id)!;
           if (!isCurrent()) return;
           if (finalBuffer.totalLength && finalBuffer.receivedLength !== finalBuffer.totalLength) throw new Error('Incomplete download body');
-          const blob = new Blob(finalBuffer.chunks, { type: finalBuffer.contentType || 'audio/mpeg' });
+          const blob = new Blob(finalBuffer.chunks, { type: finalBuffer.contentType || 'application/octet-stream' });
           
-          // Determine filename
-          let filename = `${item.song.title} - ${item.song.artist}.mp3`;
-          // Infer extension from URL if possible, otherwise default to mp3
-          const extMatch = fetchUrl.match(/\.(flac|wav|m4a|ogg|mp3)(\?|$)/i);
-          if (extMatch) {
-              filename = `${item.song.title} - ${item.song.artist}.${extMatch[1]}`;
-          } else if (rawUrl.match(/\.(flac|wav|m4a|ogg|mp3)(\?|$)/i)) {
-               const ext = rawUrl.match(/\.(flac|wav|m4a|ogg|mp3)(\?|$)/i)![1];
-               filename = `${item.song.title} - ${item.song.artist}.${ext}`;
-          }
-          
+          const filename = downloadFilename(item.song, {
+              contentDisposition: response.headers.get('Content-Disposition'),
+              contentType: finalBuffer.contentType,
+              url: response.url
+          });
+
           const handle = saveHandles.current.get(item.id);
           if (handle) {
               setDownloadQueue(prev => prev.map(d => d.id === item.id ? { ...d, phase: 'saving', currentSpeed: '正在保存' } : d));
@@ -315,14 +313,7 @@ export const useDownloads = () => {
               
               console.log("[Download] Falling back to browser native download (Iframe)...");
               
-              // Determine filename for fallback
-              let filename = `${item.song.title} - ${item.song.artist}.mp3`;
-              const extMatch = fetchUrl.match(/\.(flac|wav|m4a|ogg|mp3)(\?|$)/i);
-              if (extMatch) {
-                  filename = `${item.song.title} - ${item.song.artist}.${extMatch[1]}`;
-              }
-
-              downloadViaBrowser(fetchUrl, filename);
+              downloadViaBrowser(fetchUrl);
 
               // Native browser handoff has no observable save confirmation.
               setDownloadQueue(prev => prev.map(d => {
@@ -377,8 +368,7 @@ export const useDownloads = () => {
       setDownloadQueue(prev => [newItem, ...prev.filter(task => task.id !== song.id)]);
       if (supportsConfirmedSave()) {
           // Invoke the picker synchronously inside the user action, before fetching.
-          const extension = song.url?.match(/\.(flac|wav|m4a|ogg|mp3)(\?|$)/i)?.[1] || 'mp3';
-          const filename = (song.title + ' - ' + song.artist + '.' + extension).replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_');
+          const filename = downloadFilename(song);
           let choice: Promise<SaveHandle>;
           try { choice = (window as any).showSaveFilePicker({ suggestedName: filename }); }
           catch (error) {
