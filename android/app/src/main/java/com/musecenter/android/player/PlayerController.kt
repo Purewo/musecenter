@@ -645,6 +645,31 @@ class PlayerController(
         }
     }
 
+    fun previewLyrics(songId: String, result: LyricsResult) {
+        val preview = result.copy(trackId = songId, source = "Preview")
+        if (_state.value.currentSong?.id == songId) {
+            _state.update { it.copy(lyrics = preview, isLyricsLoading = false) }
+        }
+    }
+
+    fun markLyricsSaved(songId: String, lrcContent: String) {
+        val parsed = parseLrc(lrcContent)
+        val plain = if (parsed.isEmpty()) lrcContent.lines().map { it.trim() }.filter { it.isNotEmpty() } else emptyList()
+        val saved = LyricsResult(
+            status = "found",
+            trackId = songId,
+            lrcContent = lrcContent,
+            source = "Manual",
+            format = if (parsed.isNotEmpty()) "lrc" else "text",
+            lines = parsed,
+            plainLines = plain
+        )
+        lyricsCache[songId] = saved
+        if (_state.value.currentSong?.id == songId) {
+            _state.update { it.copy(lyrics = saved, isLyricsLoading = false) }
+        }
+    }
+
     fun updateCurrentSongMetadata(updated: Song) {
         _state.update { st ->
             st.copy(

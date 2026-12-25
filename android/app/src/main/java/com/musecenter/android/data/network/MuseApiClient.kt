@@ -657,14 +657,21 @@ class MuseApiClient(
         return LyricsResult("not_found", trackId, null, null, "none")
     }
 
-    suspend fun searchLyricsByName(trackName: String, artist: String? = null): LyricsResult {
+    suspend fun searchLyricsByName(
+        trackName: String,
+        artist: String? = null,
+        hash: String? = null,
+        duration: Int = 0
+    ): LyricsResult {
         return try {
             val res = executeJson(
                 "GET",
                 "/api/lyrics/search",
                 query = buildMap {
-                    put("trackName", trackName.trim())
+                    if (trackName.isNotBlank()) put("trackName", trackName.trim())
                     if (!artist.isNullOrBlank()) put("artist", artist.trim())
+                    if (!hash.isNullOrBlank()) put("hash", hash.trim())
+                    if (duration > 0) put("duration", duration.toString())
                 },
                 includeAuth = false
             )

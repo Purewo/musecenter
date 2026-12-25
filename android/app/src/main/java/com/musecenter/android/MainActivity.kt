@@ -458,6 +458,7 @@ private fun MuseCenterRoot(
                     val cur = playback.currentSong
                     if (cur != null) {
                         NowPlayingFullScreen(
+                            repo = repo,
                             playback = playback,
                             coverResolver = { repo.api.resolveUrl(it) },
                             isFavorite = cur.id in favIds,
@@ -477,8 +478,9 @@ private fun MuseCenterRoot(
                             },
                             onSelectBackgroundMode = { player.setBackgroundMode(it) },
                             onOpenSongActions = { song -> actionSheetTarget = song to null },
-                            onOpenLyricsEditor = { song -> actionSheetTarget = song to null },
                             onRetryLyrics = { id -> player.loadLyricsForSong(id, forceRefresh = true) },
+                            onPreviewLyrics = { id, res -> player.previewLyrics(id, res) },
+                            onLyricsSaved = { id, lrc -> player.markLyricsSaved(id, lrc) },
                             onPlayFromQueue = { s -> player.playSong(s) },
                             onRemoveFromQueue = { id -> player.removeFromQueue(id) },
                             onClearQueue = { player.clearQueueKeepCurrent() },

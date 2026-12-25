@@ -12,9 +12,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -48,160 +48,145 @@ import kotlin.math.abs
  * - 0.25s anticipation & click-to-seek on any timed lyric line
  * - Gentle "纯音乐，请欣赏" instrumental empty state
  */
+private fun isMatchedInstrumental(lyrics: LyricsResult?): Boolean {
+    if (lyrics == null || lyrics.status != "found") return false
+    val texts = if (lyrics.lines.isNotEmpty()) lyrics.lines.map { it.text } else lyrics.plainLines
+    if (texts.isEmpty() || texts.size > 3) return false
+    val combined = texts.joinToString(" ").lowercase()
+    return listOf("纯音乐", "没有填词", "无歌词", "instrumental").any { it in combined }
+}
+
+/**
+ * MuseCenter signature Lyrics view:
+ * - Distraction-free (no source badge or floating edit button; edit lives inside the song action sheet)
+ * - Distinguishes matched instrumental ("纯音乐，请欣赏") from match failure (shows "点击搜索歌词" CTA)
+ * - 38% viewport focal alignment, 3-second manual scroll pause, click-to-seek
+ */
 @Composable
 fun FullLyricsView(
     lyrics: LyricsResult?,
     isLoading: Boolean,
     positionMs: Long,
-    canEditLyrics: Boolean,
     onSeekToMs: (Long) -> Unit,
     onRetry: () -> Unit,
-    onEditLyrics: () -> Unit,
+    onOpenLyricSearch: () -> Unit,
     onTapBackground: () -> Unit,
     compact: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    Column(
+    val instrumental = remember(lyrics) { isMatchedInstrumental(lyrics) }
+    val hasPlayableLines = (lyrics?.lines?.isNotEmpty() == true) || (lyrics?.plainLines?.isNotEmpty() == true)
+
+    Box(
         modifier = modifier.fillMaxSize(),
-        horizontalAlignment = Alignment.CenterHorizontally
+        contentAlignment = Alignment.Center
     ) {
-        // Subtle source badge & optional admin lyrics editor button
-        if (!compact) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val sourceLabel = when (lyrics?.source?.lowercase()) {
-                    "manual" -> "USER LYRICS"
-                    "kugou" -> "KUGOU LYRICS"
-                    "aggregated" -> "AUTO LYRICS"
-                    else -> "LYRICS"
-                }
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.1f))
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = sourceLabel,
-                        color = Color.White.copy(alpha = 0.65f),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.2.sp
-                    )
-                }
-                if (canEditLyrics) {
-                    Row(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.12f))
-                            .clickable(onClick = onEditLyrics)
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(Icons.Rounded.EditNote, contentDescription = null, tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(14.dp))
-                        Text("编辑歌词", color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                    }
+        when {
+            isLoading -> {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    CircularProgressIndicator(color = Color.White.copy(alpha = 0.8f), strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
+                    Spacer(Modifier.height(12.dp))
+                    Text("正在寻找歌词...", color = Color.White.copy(alpha = 0.6f), style = MaterialTheme.typography.bodyMedium)
                 }
             }
-        }
-
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            contentAlignment = Alignment.Center
-        ) {
-            when {
-                isLoading -> {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator(color = Color.White.copy(alpha = 0.8f), strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
-                        Spacer(Modifier.height(12.dp))
-                        Text("正在寻找歌词...", color = Color.White.copy(alpha = 0.6f), style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
-                lyrics == null || lyrics.status == "error" -> {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = onTapBackground
-                            )
-                            .padding(32.dp)
-                    ) {
-                        Text(
-                            text = lyrics?.errorMessage ?: "暂时未能加载歌词",
-                            color = Color.White.copy(alpha = 0.7f),
-                            style = MaterialTheme.typography.bodyMedium,
-                            textAlign = TextAlign.Center
+            instrumental -> {
+                // Matched genuine instrumental track (NOT a failure)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onTapBackground
                         )
-                        Spacer(Modifier.height(14.dp))
+                        .padding(32.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.MusicNote,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.5f),
+                        modifier = Modifier.size(36.dp)
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = "纯音乐，请欣赏",
+                        color = Color.White.copy(alpha = 0.88f),
+                        style = MaterialTheme.typography.titleMedium,
+                        letterSpacing = 1.sp
+                    )
+                }
+            }
+            lyrics == null || lyrics.status == "error" || lyrics.status == "not_found" || !hasPlayableLines -> {
+                // Automatic matching failed or found nothing -> invite user to open right-side lyric search sidebar
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onTapBackground
+                        )
+                        .padding(28.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.MusicNote,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.36f),
+                        modifier = Modifier.size(34.dp)
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = lyrics?.errorMessage ?: "暂未自动匹配到歌词",
+                        color = Color.White.copy(alpha = 0.72f),
+                        style = MaterialTheme.typography.bodyMedium,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Button(
+                            onClick = onOpenLyricSearch,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF3B82F6),
+                                contentColor = Color.White
+                            ),
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp)
+                        ) {
+                            Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("点击搜索歌词", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                        }
                         OutlinedButton(
                             onClick = onRetry,
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.3f))
+                            shape = CircleShape,
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White.copy(alpha = 0.85f)),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
                         ) {
                             Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("重新获取")
+                            Spacer(Modifier.width(4.dp))
+                            Text("重试", fontSize = 13.sp)
                         }
                     }
                 }
-                lyrics.lines.isNotEmpty() -> {
-                    SyncedLyricsList(
-                        lyrics = lyrics,
-                        positionMs = positionMs,
-                        compact = compact,
-                        onSeekToMs = onSeekToMs,
-                        onTapEmpty = onTapBackground
-                    )
-                }
-                lyrics.plainLines.isNotEmpty() -> {
-                    PlainLyricsList(
-                        lines = lyrics.plainLines,
-                        onTapEmpty = onTapBackground
-                    )
-                }
-                else -> {
-                    // MuseCenter signature gentle instrumental copy
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = onTapBackground
-                            )
-                            .padding(32.dp)
-                    ) {
-                        Icon(
-                            Icons.Rounded.MusicNote,
-                            contentDescription = null,
-                            tint = Color.White.copy(alpha = 0.45f),
-                            modifier = Modifier.size(36.dp)
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        Text(
-                            text = "纯音乐，请欣赏",
-                            color = Color.White.copy(alpha = 0.85f),
-                            style = MaterialTheme.typography.titleMedium,
-                            letterSpacing = 1.sp
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = "轻触返回封面舞台",
-                            color = Color.White.copy(alpha = 0.42f),
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                }
+            }
+            lyrics.lines.isNotEmpty() -> {
+                SyncedLyricsList(
+                    lyrics = lyrics,
+                    positionMs = positionMs,
+                    compact = compact,
+                    onSeekToMs = onSeekToMs,
+                    onTapEmpty = onTapBackground
+                )
+            }
+            else -> {
+                PlainLyricsList(
+                    lines = lyrics.plainLines,
+                    onTapEmpty = onTapBackground
+                )
             }
         }
     }
