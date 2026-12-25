@@ -272,15 +272,34 @@ fun PlaybackModeStage(
         label = "mode_stage",
         modifier = modifier
     ) { target ->
-        when (target) {
-            BackgroundMode.SQUARE -> SquareModeStage(song, coverFullUrl, isPlaying, dominantColor)
-            BackgroundMode.PORTRAIT -> PortraitModeStage(song, coverFullUrl, isPlaying, isAiArt = false)
-            BackgroundMode.RHYTHM -> RhythmModeStage(song, coverFullUrl, isPlaying)
-            BackgroundMode.STARRY -> StarryPlanetModeStage(song, coverFullUrl, isPlaying)
-            BackgroundMode.AI_ART -> PortraitModeStage(song, coverFullUrl, isPlaying, isAiArt = true)
-            BackgroundMode.LYRICS -> WindLetterModeStage(song, coverFullUrl, isPlaying, isAudiblyReady, envelopeTheme)
-            BackgroundMode.LIGHT_DISC -> LightDiscModeStage(song, coverFullUrl, isPlaying)
-            BackgroundMode.VINYL -> VinylSleeveModeStage(song, coverFullUrl, isPlaying, isAudiblyReady)
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            val minDim = minOf(maxWidth, maxHeight)
+            val stageScale = when {
+                minDim < 320.dp -> (minDim / 320.dp).coerceIn(0.56f, 1f)
+                minDim > 420.dp -> (minDim / 390.dp).coerceAtMost(1.14f)
+                else -> 1f
+            }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.graphicsLayer {
+                    scaleX = stageScale
+                    scaleY = stageScale
+                }
+            ) {
+                when (target) {
+                    BackgroundMode.SQUARE -> SquareModeStage(song, coverFullUrl, isPlaying, dominantColor)
+                    BackgroundMode.PORTRAIT -> PortraitModeStage(song, coverFullUrl, isPlaying, isAiArt = false)
+                    BackgroundMode.RHYTHM -> RhythmModeStage(song, coverFullUrl, isPlaying)
+                    BackgroundMode.STARRY -> StarryPlanetModeStage(song, coverFullUrl, isPlaying)
+                    BackgroundMode.AI_ART -> PortraitModeStage(song, coverFullUrl, isPlaying, isAiArt = true)
+                    BackgroundMode.LYRICS -> WindLetterModeStage(song, coverFullUrl, isPlaying, isAudiblyReady, envelopeTheme)
+                    BackgroundMode.LIGHT_DISC -> LightDiscModeStage(song, coverFullUrl, isPlaying)
+                    BackgroundMode.VINYL -> VinylSleeveModeStage(song, coverFullUrl, isPlaying, isAudiblyReady)
+                }
+            }
         }
     }
 }

@@ -34,6 +34,7 @@ import com.musecenter.android.player.PlaybackUiState
 import com.musecenter.android.ui.components.MuseArtwork
 import com.musecenter.android.ui.components.SongListRow
 import com.musecenter.android.ui.components.bouncyClickable
+import com.musecenter.android.ui.theme.LocalAdaptiveLayout
 import com.musecenter.android.ui.theme.LocalMuseColors
 import com.musecenter.android.ui.theme.MuseGradients
 import kotlinx.coroutines.launch
@@ -58,6 +59,7 @@ fun LibraryScreen(
     onOpenSongActions: (Song) -> Unit
 ) {
     val colors = LocalMuseColors.current
+    val layout = LocalAdaptiveLayout.current
     val scope = rememberCoroutineScope()
     var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
 
@@ -123,27 +125,29 @@ fun LibraryScreen(
             }
         }
 
-        // Real Working Search Pill (Fixes dead non-clickable search div in web mobile!)
-        Surface(
-            onClick = onOpenSearch,
-            shape = RoundedCornerShape(18.dp),
-            color = colors.surface,
-            border = BorderStroke(1.dp, colors.borderSubtle),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+        // Real Working Search Pill (hidden when expanded tablet sidebar already provides Search pill)
+        if (!layout.useExpandedSidebar) {
+            Surface(
+                onClick = onOpenSearch,
+                shape = RoundedCornerShape(18.dp),
+                color = colors.surface,
+                border = BorderStroke(1.dp, colors.borderSubtle),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = layout.horizontalPadding)
             ) {
-                Icon(Icons.Rounded.Search, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(20.dp))
-                Text("搜索歌曲、歌手、专辑或歌单...", color = colors.textMuted, style = MaterialTheme.typography.bodyMedium)
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(Icons.Rounded.Search, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(20.dp))
+                    Text("搜索歌曲、歌手、专辑或歌单...", color = colors.textMuted, style = MaterialTheme.typography.bodyMedium)
+                }
             }
-        }
 
-        Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(14.dp))
+        }
 
         // 4 Gradient Jelly Pill Tabs
         Row(
@@ -198,8 +202,8 @@ fun LibraryScreen(
                         )
                     } else {
                         LazyVerticalGrid(
-                            columns = GridCells.Fixed(2),
-                            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 180.dp),
+                            columns = GridCells.Fixed(layout.gridColumns),
+                            contentPadding = PaddingValues(start = layout.horizontalPadding, end = layout.horizontalPadding, bottom = layout.bottomContentPadding),
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                             verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
@@ -221,8 +225,8 @@ fun LibraryScreen(
                         EmptyLibraryPlaceholder("暂无专辑", "扫描媒体库后专辑会自动归集于此")
                     } else {
                         LazyVerticalGrid(
-                            columns = GridCells.Fixed(2),
-                            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 180.dp),
+                            columns = GridCells.Fixed(layout.gridColumns),
+                            contentPadding = PaddingValues(start = layout.horizontalPadding, end = layout.horizontalPadding, bottom = layout.bottomContentPadding),
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                             verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
@@ -244,8 +248,8 @@ fun LibraryScreen(
                         EmptyLibraryPlaceholder("暂无歌手档案", "曲库导入后将按歌手自动分类")
                     } else {
                         LazyVerticalGrid(
-                            columns = GridCells.Fixed(2),
-                            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 180.dp),
+                            columns = GridCells.Fixed(layout.gridColumns),
+                            contentPadding = PaddingValues(start = layout.horizontalPadding, end = layout.horizontalPadding, bottom = layout.bottomContentPadding),
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                             verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
@@ -263,7 +267,7 @@ fun LibraryScreen(
                     }
                 }
                 LibraryTab.SONGS -> {
-                    LazyColumn(contentPadding = PaddingValues(bottom = 180.dp)) {
+                    LazyColumn(contentPadding = PaddingValues(bottom = layout.bottomContentPadding)) {
                         items(songs, key = { it.id }) { song ->
                             SongListRow(
                                 song = song,

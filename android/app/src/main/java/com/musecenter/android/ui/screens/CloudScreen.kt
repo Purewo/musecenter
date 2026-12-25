@@ -26,6 +26,7 @@ import com.musecenter.android.data.model.*
 import com.musecenter.android.data.repository.MuseRepository
 import com.musecenter.android.player.PlaybackUiState
 import com.musecenter.android.ui.components.SongListRow
+import com.musecenter.android.ui.theme.LocalAdaptiveLayout
 import com.musecenter.android.ui.theme.LocalMuseColors
 import com.musecenter.android.ui.theme.MonoNumberStyle
 import com.musecenter.android.ui.theme.MuseGradients
@@ -48,6 +49,7 @@ fun CloudScreen(
     onOpenSongActions: (Song) -> Unit
 ) {
     val colors = LocalMuseColors.current
+    val layout = LocalAdaptiveLayout.current
     val scope = rememberCoroutineScope()
     val user by repo.currentUser.collectAsStateWithLifecycle()
     val isAdmin = user?.isAdmin == true
@@ -175,7 +177,7 @@ fun CloudScreen(
 
         if (section == CloudSection.SOURCES) {
             LazyColumn(
-                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 180.dp),
+                contentPadding = PaddingValues(start = layout.horizontalPadding, end = layout.horizontalPadding, bottom = layout.bottomContentPadding),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 // Live Scan Broadcast Banner
@@ -801,6 +803,7 @@ private fun DirectoryScrapeDialog(
     onStarted: (ScrapeStateInfo) -> Unit
 ) {
     val colors = LocalMuseColors.current
+    val layout = LocalAdaptiveLayout.current
     val scope = rememberCoroutineScope()
     var dirs by remember { mutableStateOf<List<ScrapeDirectoryItem>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }

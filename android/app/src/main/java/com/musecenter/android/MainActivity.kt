@@ -29,8 +29,10 @@ import com.musecenter.android.player.PlayerController
 import com.musecenter.android.ui.components.*
 import com.musecenter.android.ui.player.NowPlayingFullScreen
 import com.musecenter.android.ui.screens.*
+import com.musecenter.android.ui.theme.LocalAdaptiveLayout
 import com.musecenter.android.ui.theme.LocalMuseColors
 import com.musecenter.android.ui.theme.MuseCenterTheme
+import com.musecenter.android.ui.theme.ProvideAdaptiveLayout
 import kotlinx.coroutines.launch
 
 private sealed class AppOverlayRoute {
@@ -76,12 +78,14 @@ class MainActivity : ComponentActivity() {
             }
 
             MuseCenterTheme(themeMode = themeMode) {
-                MuseCenterRoot(
-                    app = app,
-                    themeMode = themeMode,
-                    isPlayerExpanded = isPlayerExpanded,
-                    onSetPlayerExpanded = { isPlayerExpanded = it }
-                )
+                ProvideAdaptiveLayout {
+                    MuseCenterRoot(
+                        app = app,
+                        themeMode = themeMode,
+                        isPlayerExpanded = isPlayerExpanded,
+                        onSetPlayerExpanded = { isPlayerExpanded = it }
+                    )
+                }
             }
         }
     }
@@ -105,6 +109,8 @@ private fun MuseCenterRoot(
     val playback by player.state.collectAsStateWithLifecycle()
     val favIds by repo.favoriteIds.collectAsStateWithLifecycle()
     val downloads by repo.downloads.tasks.collectAsStateWithLifecycle()
+    val playlists by repo.playlists.collectAsStateWithLifecycle()
+    val layout = LocalAdaptiveLayout.current
 
     var currentToast by remember { mutableStateOf<ToastMessage?>(null) }
     LaunchedEffect(Unit) {
@@ -155,162 +161,280 @@ private fun MuseCenterRoot(
             }
             else -> {
                 SanctuaryCanvas {
-                    // Primary screen content or pushed overlay route
-                    AnimatedContent(
-                        targetState = topOverlay,
-                        transitionSpec = { fadeIn() togetherWith fadeOut() },
-                        label = "route_content"
-                    ) { route ->
-                        when (route) {
-                            AppOverlayRoute.None -> {
-                                when (currentTab) {
-                                    MainTab.HOME -> HomeScreen(
+                    val contentBody: @Composable (Modifier) -> Unit = { contentModifier ->
+                        Box(modifier = contentModifier) {
+                            // Primary screen content or pushed overlay route
+                            AnimatedContent(
+                                targetState = topOverlay,
+                                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                                label = "route_content"
+                            ) { route ->
+                                when (route) {
+                                    AppOverlayRoute.None -> {
+                                        when (currentTab) {
+                                            MainTab.HOME -> HomeScreen(
+                                                repo = repo,
+                                                playback = playback,
+                                                onOpenSearch = { backStack.add(AppOverlayRoute.Search) },
+                                                onOpenProfile = { currentTab = MainTab.PROFILE },
+                                                onOpenFavorites = { backStack.add(AppOverlayRoute.Collection(CollectionRequest.Favorites)) },
+                                                onOpenPlaylists = {
+                                                    libraryInitialTab = LibraryTab.PLAYLISTS
+                                                    currentTab = MainTab.LIBRARY
+                                                },
+                                                onOpenAlbums = {
+                                                    libraryInitialTab = LibraryTab.ALBUMS
+                                                    currentTab = MainTab.LIBRARY
+                                                },
+                                                onOpenFreshArrivals = { backStack.add(AppOverlayRoute.Collection(CollectionRequest.FreshArrivals)) },
+                                                onOpenAllSongs = { backStack.add(AppOverlayRoute.Collection(CollectionRequest.AllSongs)) },
+                                                onPlaySong = { song, list -> player.playSong(song, list) },
+                                                onToggleFavorite = { song -> scope.launch { repo.toggleFavorite(song) } },
+                                                onOpenSongActions = { song -> actionSheetTarget = song to null }
+                                            )
+                                            MainTab.LIBRARY -> LibraryScreen(
+                                                repo = repo,
+                                                playback = playback,
+                                                initialTab = libraryInitialTab,
+                                                onOpenSearch = { backStack.add(AppOverlayRoute.Search) },
+                                                onOpenPlaylist = { pl ->
+                                                    backStack.add(AppOverlayRoute.Collection(CollectionRequest.PlaylistReq(pl.id, pl.name)))
+                                                },
+                                                onOpenCollection = { col ->
+                                                    backStack.add(AppOverlayRoute.Collection(CollectionRequest.AlbumOrArtist(col.collectionId, col.title, col.collectionType)))
+                                                },
+                                                onPlaySong = { song, list -> player.playSong(song, list) },
+                                                onToggleFavorite = { song -> scope.launch { repo.toggleFavorite(song) } },
+                                                onOpenSongActions = { song -> actionSheetTarget = song to null }
+                                            )
+                                            MainTab.CLOUD -> CloudScreen(
+                                                repo = repo,
+                                                playback = playback,
+                                                onOpenSource = { src ->
+                                                    backStack.add(AppOverlayRoute.Collection(CollectionRequest.CloudSource(src.id, src.name)))
+                                                },
+                                                onPlaySong = { song, list -> player.playSong(song, list) },
+                                                onToggleFavorite = { song -> scope.launch { repo.toggleFavorite(song) } },
+                                                onOpenSongActions = { song -> actionSheetTarget = song to null }
+                                            )
+                                            MainTab.PROFILE -> ProfileScreen(
+                                                repo = repo,
+                                                playback = playback,
+                                                themeMode = themeMode,
+                                                onOpenSettings = { backStack.add(AppOverlayRoute.Settings) },
+                                                onOpenFavorites = { backStack.add(AppOverlayRoute.Collection(CollectionRequest.Favorites)) },
+                                                onOpenPlaylists = {
+                                                    libraryInitialTab = LibraryTab.PLAYLISTS
+                                                    currentTab = MainTab.LIBRARY
+                                                },
+                                                onOpenHistory = { backStack.add(AppOverlayRoute.Collection(CollectionRequest.History)) },
+                                                onOpenOffline = { backStack.add(AppOverlayRoute.Collection(CollectionRequest.OfflineDownloads)) },
+                                                onOpenCloud = { currentTab = MainTab.CLOUD },
+                                                onToggleTransport = { player.setTransportMode(it) },
+                                                onSelectTheme = { mode -> scope.launch { app.preferences.setThemeMode(mode) } },
+                                                onRequireLogin = { forceShowAuth = true }
+                                            )
+                                        }
+                                    }
+                                    AppOverlayRoute.Search -> SearchScreen(
                                         repo = repo,
                                         playback = playback,
-                                        onOpenSearch = { backStack.add(AppOverlayRoute.Search) },
-                                        onOpenProfile = { currentTab = MainTab.PROFILE },
-                                        onOpenFavorites = { backStack.add(AppOverlayRoute.Collection(CollectionRequest.Favorites)) },
-                                        onOpenPlaylists = {
-                                            libraryInitialTab = LibraryTab.PLAYLISTS
-                                            currentTab = MainTab.LIBRARY
-                                        },
-                                        onOpenAlbums = {
-                                            libraryInitialTab = LibraryTab.ALBUMS
-                                            currentTab = MainTab.LIBRARY
-                                        },
-                                        onOpenFreshArrivals = { backStack.add(AppOverlayRoute.Collection(CollectionRequest.FreshArrivals)) },
-                                        onOpenAllSongs = { backStack.add(AppOverlayRoute.Collection(CollectionRequest.AllSongs)) },
+                                        onBack = { if (backStack.isNotEmpty()) backStack.removeAt(backStack.lastIndex) },
                                         onPlaySong = { song, list -> player.playSong(song, list) },
                                         onToggleFavorite = { song -> scope.launch { repo.toggleFavorite(song) } },
-                                        onOpenSongActions = { song -> actionSheetTarget = song to null }
+                                        onOpenSongActions = { song -> actionSheetTarget = song to null },
+                                        onOpenPlaylist = { id, name ->
+                                            backStack.add(AppOverlayRoute.Collection(CollectionRequest.PlaylistReq(id, name)))
+                                        }
                                     )
-                                    MainTab.LIBRARY -> LibraryScreen(
-                                        repo = repo,
-                                        playback = playback,
-                                        initialTab = libraryInitialTab,
-                                        onOpenSearch = { backStack.add(AppOverlayRoute.Search) },
-                                        onOpenPlaylist = { pl ->
-                                            backStack.add(AppOverlayRoute.Collection(CollectionRequest.PlaylistReq(pl.id, pl.name)))
-                                        },
-                                        onOpenCollection = { col ->
-                                            backStack.add(AppOverlayRoute.Collection(CollectionRequest.AlbumOrArtist(col.collectionId, col.title, col.collectionType)))
-                                        },
-                                        onPlaySong = { song, list -> player.playSong(song, list) },
-                                        onToggleFavorite = { song -> scope.launch { repo.toggleFavorite(song) } },
-                                        onOpenSongActions = { song -> actionSheetTarget = song to null }
-                                    )
-                                    MainTab.CLOUD -> CloudScreen(
-                                        repo = repo,
-                                        playback = playback,
-                                        onOpenSource = { src ->
-                                            backStack.add(AppOverlayRoute.Collection(CollectionRequest.CloudSource(src.id, src.name)))
-                                        },
-                                        onPlaySong = { song, list -> player.playSong(song, list) },
-                                        onToggleFavorite = { song -> scope.launch { repo.toggleFavorite(song) } },
-                                        onOpenSongActions = { song -> actionSheetTarget = song to null }
-                                    )
-                                    MainTab.PROFILE -> ProfileScreen(
+                                    AppOverlayRoute.Settings -> SettingsScreen(
                                         repo = repo,
                                         playback = playback,
                                         themeMode = themeMode,
-                                        onOpenSettings = { backStack.add(AppOverlayRoute.Settings) },
-                                        onOpenFavorites = { backStack.add(AppOverlayRoute.Collection(CollectionRequest.Favorites)) },
-                                        onOpenPlaylists = {
-                                            libraryInitialTab = LibraryTab.PLAYLISTS
-                                            currentTab = MainTab.LIBRARY
-                                        },
-                                        onOpenHistory = { backStack.add(AppOverlayRoute.Collection(CollectionRequest.History)) },
-                                        onOpenOffline = { backStack.add(AppOverlayRoute.Collection(CollectionRequest.OfflineDownloads)) },
-                                        onOpenCloud = { currentTab = MainTab.CLOUD },
-                                        onToggleTransport = { player.setTransportMode(it) },
+                                        onBack = { if (backStack.isNotEmpty()) backStack.removeAt(backStack.lastIndex) },
+                                        onSelectTransport = { player.setTransportMode(it) },
                                         onSelectTheme = { mode -> scope.launch { app.preferences.setThemeMode(mode) } },
-                                        onRequireLogin = { forceShowAuth = true }
+                                        onLoggedOut = {
+                                            backStack.clear()
+                                            forceShowAuth = true
+                                        }
+                                    )
+                                    is AppOverlayRoute.Collection -> CollectionDetailScreen(
+                                        request = route.req,
+                                        repo = repo,
+                                        playback = playback,
+                                        onBack = { if (backStack.isNotEmpty()) backStack.removeAt(backStack.lastIndex) },
+                                        onPlaySong = { song, list -> player.playSong(song, list) },
+                                        onPlayAll = { list -> player.playAll(list) },
+                                        onEnqueueNextAll = { list -> player.enqueueSongsNext(list) },
+                                        onAddAllToQueue = { list -> player.addToQueue(list) },
+                                        onToggleFavorite = { song -> scope.launch { repo.toggleFavorite(song) } },
+                                        onOpenSongActions = { song, plId -> actionSheetTarget = song to plId }
                                     )
                                 }
                             }
-                            AppOverlayRoute.Search -> SearchScreen(
-                                repo = repo,
-                                playback = playback,
-                                onBack = { if (backStack.isNotEmpty()) backStack.removeAt(backStack.lastIndex) },
-                                onPlaySong = { song, list -> player.playSong(song, list) },
-                                onToggleFavorite = { song -> scope.launch { repo.toggleFavorite(song) } },
-                                onOpenSongActions = { song -> actionSheetTarget = song to null },
-                                onOpenPlaylist = { id, name ->
-                                    backStack.add(AppOverlayRoute.Collection(CollectionRequest.PlaylistReq(id, name)))
+
+                            // Bottom Player Chrome: Desktop Player Bar on wide screens; Mini Island + Floating Dock on portrait phones
+                            if (layout.useSideNavigation) {
+                                val activeSong = playback.currentSong
+                                AnimatedVisibility(
+                                    visible = activeSong != null && !isPlayerExpanded,
+                                    enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                                    exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        .navigationBarsPadding()
+                                        .padding(bottom = if (layout.isCompactLandscape) 8.dp else 14.dp)
+                                ) {
+                                    activeSong?.let { song ->
+                                        DesktopPlayerBar(
+                                            song = song,
+                                            coverFullUrl = repo.api.resolveUrl(song.coverUrl),
+                                            isPlaying = playback.isPlaying,
+                                            isBuffering = playback.isBuffering,
+                                            positionMs = playback.positionMs,
+                                            durationMs = playback.durationMs,
+                                            playMode = playback.playMode,
+                                            isFavorite = song.id in favIds,
+                                            sleepTimer = playback.sleepTimer,
+                                            onOpenPlayer = { onSetPlayerExpanded(true) },
+                                            onTogglePlay = { player.togglePlayPause() },
+                                            onSeekTo = { player.seekTo(it) },
+                                            onNext = { player.playNextTrack(manual = true) },
+                                            onPrev = { player.playPreviousTrack() },
+                                            onCyclePlayMode = { player.cyclePlayMode() },
+                                            onToggleFavorite = {
+                                                if (song.isKugouOnline) {
+                                                    repo.emitToast("请先转存到云盘后再收藏", ToastStyle.INFO)
+                                                } else {
+                                                    scope.launch { repo.toggleFavorite(song) }
+                                                }
+                                            }
+                                        )
+                                    }
                                 }
-                            )
-                            AppOverlayRoute.Settings -> SettingsScreen(
-                                repo = repo,
-                                playback = playback,
-                                themeMode = themeMode,
-                                onBack = { if (backStack.isNotEmpty()) backStack.removeAt(backStack.lastIndex) },
-                                onSelectTransport = { player.setTransportMode(it) },
-                                onSelectTheme = { mode -> scope.launch { app.preferences.setThemeMode(mode) } },
-                                onLoggedOut = {
-                                    backStack.clear()
-                                    forceShowAuth = true
+                            } else {
+                                Column(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        .navigationBarsPadding()
+                                        .padding(bottom = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    val activeSong = playback.currentSong
+                                    AnimatedVisibility(
+                                        visible = activeSong != null && !isPlayerExpanded,
+                                        enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                                        exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
+                                    ) {
+                                        activeSong?.let { song ->
+                                            val prog = if (playback.durationMs > 0L) {
+                                                playback.positionMs.toFloat() / playback.durationMs.toFloat()
+                                            } else 0f
+                                            MiniPlayerIsland(
+                                                song = song,
+                                                coverFullUrl = repo.api.resolveUrl(song.coverUrl),
+                                                isPlaying = playback.isPlaying,
+                                                isBuffering = playback.isBuffering,
+                                                progress = prog,
+                                                sleepTimer = playback.sleepTimer,
+                                                onOpenPlayer = { onSetPlayerExpanded(true) },
+                                                onTogglePlay = { player.togglePlayPause() },
+                                                onNext = { player.playNextTrack(manual = true) },
+                                                onPrev = { player.playPreviousTrack() }
+                                            )
+                                        }
+                                    }
+
+                                    // Hide Nav Dock cleanly on full-screen sub-routes (Fixes legacy web bug #12!)
+                                    AnimatedVisibility(
+                                        visible = topOverlay == AppOverlayRoute.None && !isPlayerExpanded,
+                                        enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                                        exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
+                                    ) {
+                                        FloatingNavDock(
+                                            currentTab = currentTab,
+                                            onSelectTab = { tab -> currentTab = tab }
+                                        )
+                                    }
                                 }
-                            )
-                            is AppOverlayRoute.Collection -> CollectionDetailScreen(
-                                request = route.req,
-                                repo = repo,
-                                playback = playback,
-                                onBack = { if (backStack.isNotEmpty()) backStack.removeAt(backStack.lastIndex) },
-                                onPlaySong = { song, list -> player.playSong(song, list) },
-                                onPlayAll = { list -> player.playAll(list) },
-                                onEnqueueNextAll = { list -> player.enqueueSongsNext(list) },
-                                onAddAllToQueue = { list -> player.addToQueue(list) },
-                                onToggleFavorite = { song -> scope.launch { repo.toggleFavorite(song) } },
-                                onOpenSongActions = { song, plId -> actionSheetTarget = song to plId }
-                            )
+                            }
                         }
                     }
 
-                    // Bottom Floating Stack: Mini Player Island + Floating Nav Dock
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(bottom = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        val activeSong = playback.currentSong
-                        AnimatedVisibility(
-                            visible = activeSong != null && !isPlayerExpanded,
-                            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-                            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
-                        ) {
-                            activeSong?.let { song ->
-                                val prog = if (playback.durationMs > 0L) {
-                                    playback.positionMs.toFloat() / playback.durationMs.toFloat()
-                                } else 0f
-                                MiniPlayerIsland(
-                                    song = song,
-                                    coverFullUrl = repo.api.resolveUrl(song.coverUrl),
-                                    isPlaying = playback.isPlaying,
-                                    isBuffering = playback.isBuffering,
-                                    progress = prog,
-                                    sleepTimer = playback.sleepTimer,
-                                    onOpenPlayer = { onSetPlayerExpanded(true) },
-                                    onTogglePlay = { player.togglePlayPause() },
-                                    onNext = { player.playNextTrack(manual = true) },
-                                    onPrev = { player.playPreviousTrack() }
+                    if (layout.useSideNavigation) {
+                        Row(modifier = Modifier.fillMaxSize()) {
+                            if (layout.useExpandedSidebar) {
+                                MuseExpandedSidebar(
+                                    currentTab = currentTab,
+                                    isSearchActive = topOverlay == AppOverlayRoute.Search,
+                                    isSettingsActive = topOverlay == AppOverlayRoute.Settings,
+                                    playlists = playlists,
+                                    coverResolver = { repo.api.resolveUrl(it) },
+                                    onSelectTab = { tab ->
+                                        backStack.clear()
+                                        currentTab = tab
+                                    },
+                                    onOpenSearch = {
+                                        if (topOverlay != AppOverlayRoute.Search) {
+                                            backStack.clear()
+                                            backStack.add(AppOverlayRoute.Search)
+                                        }
+                                    },
+                                    onOpenFavorites = {
+                                        backStack.clear()
+                                        backStack.add(AppOverlayRoute.Collection(CollectionRequest.Favorites))
+                                    },
+                                    onOpenHistory = {
+                                        backStack.clear()
+                                        backStack.add(AppOverlayRoute.Collection(CollectionRequest.History))
+                                    },
+                                    onOpenOffline = {
+                                        backStack.clear()
+                                        backStack.add(AppOverlayRoute.Collection(CollectionRequest.OfflineDownloads))
+                                    },
+                                    onOpenPlaylist = { pl ->
+                                        backStack.clear()
+                                        backStack.add(AppOverlayRoute.Collection(CollectionRequest.PlaylistReq(pl.id, pl.name)))
+                                    },
+                                    onOpenSettings = {
+                                        if (topOverlay != AppOverlayRoute.Settings) {
+                                            backStack.clear()
+                                            backStack.add(AppOverlayRoute.Settings)
+                                        }
+                                    }
+                                )
+                            } else {
+                                MuseNavigationRail(
+                                    currentTab = currentTab,
+                                    isSearchActive = topOverlay == AppOverlayRoute.Search,
+                                    isSettingsActive = topOverlay == AppOverlayRoute.Settings,
+                                    compactHeight = layout.isCompactLandscape,
+                                    onSelectTab = { tab ->
+                                        backStack.clear()
+                                        currentTab = tab
+                                    },
+                                    onOpenSearch = {
+                                        if (topOverlay != AppOverlayRoute.Search) {
+                                            backStack.clear()
+                                            backStack.add(AppOverlayRoute.Search)
+                                        }
+                                    },
+                                    onOpenSettings = {
+                                        if (topOverlay != AppOverlayRoute.Settings) {
+                                            backStack.clear()
+                                            backStack.add(AppOverlayRoute.Settings)
+                                        }
+                                    }
                                 )
                             }
-                        }
 
-                        // Hide Nav Dock cleanly on full-screen sub-routes (Fixes legacy web bug #12!)
-                        AnimatedVisibility(
-                            visible = topOverlay == AppOverlayRoute.None && !isPlayerExpanded,
-                            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-                            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
-                        ) {
-                            FloatingNavDock(
-                                currentTab = currentTab,
-                                onSelectTab = { tab -> currentTab = tab }
-                            )
+                            contentBody(Modifier.weight(1f).fillMaxHeight())
                         }
+                    } else {
+                        contentBody(Modifier.fillMaxSize())
                     }
                 }
 

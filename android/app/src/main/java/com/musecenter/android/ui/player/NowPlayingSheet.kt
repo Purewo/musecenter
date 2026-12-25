@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.sp
 import com.musecenter.android.data.model.*
 import com.musecenter.android.player.PlaybackUiState
 import com.musecenter.android.ui.components.*
+import com.musecenter.android.ui.theme.LocalAdaptiveLayout
 import com.musecenter.android.ui.theme.MonoNumberStyle
 import kotlin.math.roundToInt
 
@@ -71,8 +72,10 @@ fun NowPlayingFullScreen(
 ) {
     val song = playback.currentSong ?: return
     val coverUrl = remember(song.coverUrl) { coverResolver(song.coverUrl) }
+    val layout = LocalAdaptiveLayout.current
 
     var showLyrics by remember(song.id) { mutableStateOf(false) }
+    var theaterRightTab by remember { mutableStateOf(0) } // 0 = Lyrics, 1 = Queue
     var showModeSheet by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
     var showSleepSheet by remember { mutableStateOf(false) }
@@ -126,13 +129,54 @@ fun NowPlayingFullScreen(
             onBitmapLoaded = { coverBitmap = it }
         )
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(bottom = 14.dp)
-        ) {
+        if (layout.useTheaterPlayer) {
+            TheaterNowPlayingLayout(
+                song = song,
+                coverUrl = coverUrl,
+                playback = playback,
+                envelopeTheme = envelopeTheme,
+                dominantColor = dominantColor,
+                isFavorite = isFavorite,
+                isAdmin = isAdmin,
+                compact = layout.isCompactLandscape,
+                rightTab = theaterRightTab,
+                onSelectRightTab = { theaterRightTab = it },
+                currentFraction = currentFraction,
+                displayPositionMs = displayPositionMs,
+                durationMs = durationMs,
+                fadePulseAlpha = fadePulse.value,
+                onCollapse = onCollapse,
+                onOpenModeSheet = { showModeSheet = true },
+                onOpenSleepSheet = { showSleepSheet = true },
+                onOpenSongActions = { onOpenSongActions(song) },
+                onSeekFractionChange = {
+                    isSeeking = true
+                    seekFraction = it
+                },
+                onSeekFinished = {
+                    onSeekTo((seekFraction * durationMs).toLong())
+                    isSeeking = false
+                },
+                onSeekToMs = onSeekTo,
+                onTogglePlay = onTogglePlay,
+                onNext = onNext,
+                onPrevious = onPrevious,
+                onCyclePlayMode = onCyclePlayMode,
+                onToggleFavorite = onToggleFavorite,
+                onOpenLyricsEditor = { onOpenLyricsEditor(song) },
+                onRetryLyrics = { onRetryLyrics(song.id) },
+                onPlayFromQueue = onPlayFromQueue,
+                onRemoveFromQueue = onRemoveFromQueue,
+                onClearQueue = onClearQueue
+            )
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(bottom = 14.dp)
+            ) {
             // Draggable Header Bar
             Column(
                 modifier = Modifier
@@ -529,6 +573,7 @@ fun NowPlayingFullScreen(
                 }
             }
         }
+        }
     }
 
     // --- 8-Mode Visual Stage Picker Bottom Sheet ---
@@ -866,24 +911,592 @@ private fun SculptedGlassIconButton(
         else -> Color.White.copy(alpha = 0.28f)
     }
 
-    Box(
+        Box(
+            modifier = Modifier
+                .size(size)
+                .shadow(
+                    elevation = if (elevated) 14.dp else 8.dp,
+                    shape = CircleShape,
+                    ambientColor = Color(0x99000000),
+                    spotColor = if (highlighted) highlightColor else Color(0xAA000000)
+                )
+                .clip(CircleShape)
+                .background(Brush.verticalGradient(listOf(topFill, bottomFill)))
+                .border(
+                    width = 1.dp,
+                    brush = Brush.verticalGradient(listOf(topBorder, Color.White.copy(alpha = 0.06f), Color.Black.copy(alpha = 0.22f))),
+                    shape = CircleShape
+                )
+                .bouncyClickable(pressedScale = 0.90f, haptic = true, onClick = onClick),
+            contentAlignment = Alignment.Center,
+            content = content
+        )
+}
+
+/**
+ * Dual-pane Theater Now Playing layout for Tablet & Phone Landscape:
+ * - Left pane: Vinyl / Halo / WindLetter visual stage (auto-scaled) + transport controls (on tablet)
+ * - Right pane: Always-visible live scrolling lyrics / inline queue switcher (+ compact controls on short phone landscape)
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TheaterNowPlayingLayout(
+    song: Song,
+    coverUrl: String?,
+    playback: PlaybackUiState,
+    envelopeTheme: EnvelopeTheme,
+    dominantColor: Color,
+    isFavorite: Boolean,
+    isAdmin: Boolean,
+    compact: Boolean,
+    rightTab: Int,
+    onSelectRightTab: (Int) -> Unit,
+    currentFraction: Float,
+    displayPositionMs: Long,
+    durationMs: Long,
+    fadePulseAlpha: Float,
+    onCollapse: () -> Unit,
+    onOpenModeSheet: () -> Unit,
+    onOpenSleepSheet: () -> Unit,
+    onOpenSongActions: () -> Unit,
+    onSeekFractionChange: (Float) -> Unit,
+    onSeekFinished: () -> Unit,
+    onSeekToMs: (Long) -> Unit,
+    onTogglePlay: () -> Unit,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
+    onCyclePlayMode: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onOpenLyricsEditor: () -> Unit,
+    onRetryLyrics: () -> Unit,
+    onPlayFromQueue: (Song) -> Unit,
+    onRemoveFromQueue: (String) -> Unit,
+    onClearQueue: () -> Unit
+) {
+    Column(
         modifier = Modifier
-            .size(size)
-            .shadow(
-                elevation = if (elevated) 14.dp else 8.dp,
-                shape = CircleShape,
-                ambientColor = Color(0x99000000),
-                spotColor = if (highlighted) highlightColor else Color(0xAA000000)
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .displayCutoutPadding()
+            .padding(horizontal = if (compact) 14.dp else 26.dp, vertical = if (compact) 6.dp else 12.dp)
+    ) {
+        // Top Header Row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            IconButton(
+                onClick = onCollapse,
+                modifier = Modifier
+                    .size(if (compact) 34.dp else 40.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.1f))
+            ) {
+                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "收起", tint = Color.White, modifier = Modifier.size(if (compact) 22.dp else 26.dp))
+            }
+
+            // 8-Mode Visual Stage Picker Pill
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.12f))
+                    .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+                    .clickable(onClick = onOpenModeSheet)
+                    .padding(horizontal = if (compact) 12.dp else 16.dp, vertical = if (compact) 5.dp else 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color(0xFF93C5FD), modifier = Modifier.size(14.dp))
+                Text(playback.backgroundMode.label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Icon(Icons.Rounded.ExpandMore, contentDescription = null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(14.dp))
+            }
+
+            // Right utility actions (Sleep Timer + Song Menu)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (playback.sleepTimer.isActive) {
+                    Row(
+                        modifier = Modifier
+                            .alpha(if (playback.sleepTimer.isFadingOut) fadePulseAlpha else 1f)
+                            .clip(CircleShape)
+                            .background(Color(0xFF2563EB))
+                            .clickable(onClick = onOpenSleepSheet)
+                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(Icons.Rounded.Bedtime, contentDescription = "睡眠定时", tint = Color.White, modifier = Modifier.size(13.dp))
+                        Text(playback.sleepTimer.compactLabel(), style = MonoNumberStyle.copy(fontSize = 10.sp, color = Color.White))
+                    }
+                } else {
+                    SculptedGlassIconButton(onClick = onOpenSleepSheet, size = if (compact) 34.dp else 38.dp) {
+                        Icon(Icons.Rounded.Bedtime, contentDescription = "睡眠定时", tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(17.dp))
+                    }
+                }
+                SculptedGlassIconButton(onClick = onOpenSongActions, size = if (compact) 34.dp else 38.dp) {
+                    Icon(Icons.Rounded.MoreHoriz, contentDescription = "歌曲菜单", tint = Color.White, modifier = Modifier.size(19.dp))
+                }
+            }
+        }
+
+        Spacer(Modifier.height(if (compact) 4.dp else 10.dp))
+
+        // Main Dual-Pane Theater Body
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 16.dp else 28.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // LEFT PANE: Hero Visual Stage (+ Controls on Tablet)
+            Column(
+                modifier = Modifier
+                    .weight(if (compact) 0.42f else 0.47f)
+                    .fillMaxHeight(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    PlaybackModeStage(
+                        mode = playback.backgroundMode,
+                        song = song,
+                        coverFullUrl = coverUrl,
+                        isPlaying = playback.isPlaying,
+                        isAudiblyReady = playback.isAudiblyReady,
+                        envelopeTheme = envelopeTheme,
+                        dominantColor = dominantColor,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                if (!compact) {
+                    // Full Tablet Metadata + Sculpted 3D Controls directly below Artwork
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = song.displayTitle,
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                QualityPillBadge(song.qualityBadge, isLossless = song.isLossless, darkSurface = true)
+                            }
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "${song.displayArtist} · ${song.displayAlbum}",
+                                color = Color.White.copy(alpha = 0.68f),
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        SculptedGlassIconButton(
+                            onClick = onToggleFavorite,
+                            size = 40.dp,
+                            highlighted = isFavorite,
+                            highlightColor = Color(0xFFF43F5E)
+                        ) {
+                            Icon(
+                                if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                contentDescription = "喜欢",
+                                tint = if (isFavorite) Color(0xFFFB7185) else Color.White.copy(alpha = 0.88f),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(6.dp))
+                    TheaterProgressSlider(
+                        fraction = currentFraction,
+                        displayPositionMs = displayPositionMs,
+                        durationMs = durationMs,
+                        compact = false,
+                        onValueChange = onSeekFractionChange,
+                        onValueChangeFinished = onSeekFinished
+                    )
+
+                    Spacer(Modifier.height(6.dp))
+                    TheaterTransportControls(
+                        playMode = playback.playMode,
+                        isPlaying = playback.isPlaying,
+                        isBuffering = playback.isBuffering,
+                        compact = false,
+                        onCyclePlayMode = onCyclePlayMode,
+                        onPrevious = onPrevious,
+                        onTogglePlay = onTogglePlay,
+                        onNext = onNext,
+                        onToggleQueue = { onSelectRightTab(if (rightTab == 1) 0 else 1) }
+                    )
+                }
+            }
+
+            // RIGHT PANE: Synced Lyrics / Inline Queue (+ Compact Controls on Phone Landscape)
+            Column(
+                modifier = Modifier
+                    .weight(if (compact) 0.58f else 0.53f)
+                    .fillMaxHeight()
+            ) {
+                // Sleek Lyrics / Queue Segmented Switcher
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.10f))
+                            .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf("歌词", "队列 (${playback.queue.size})").forEachIndexed { idx, label ->
+                            val sel = rightTab == idx
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (sel) Color.White.copy(alpha = 0.22f) else Color.Transparent)
+                                    .clickable { onSelectRightTab(idx) }
+                                    .padding(horizontal = if (compact) 12.dp else 16.dp, vertical = if (compact) 4.dp else 6.dp)
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (sel) Color.White else Color.White.copy(alpha = 0.65f),
+                                    fontSize = if (compact) 11.sp else 12.sp,
+                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+
+                    if (rightTab == 1) {
+                        TextButton(
+                            onClick = onClearQueue,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                        ) {
+                            Text("清空队列", color = Color(0xFFFB7185), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    } else if (compact && isAdmin) {
+                        TextButton(
+                            onClick = onOpenLyricsEditor,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                        ) {
+                            Text("编辑歌词", color = Color.White.copy(alpha = 0.78f), fontSize = 11.sp)
+                        }
+                    }
+                }
+
+                // Live Lyrics OR Inline Queue Panel
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) {
+                    if (rightTab == 0) {
+                        FullLyricsView(
+                            lyrics = playback.lyrics,
+                            isLoading = playback.isLyricsLoading,
+                            positionMs = playback.positionMs,
+                            canEditLyrics = isAdmin,
+                            compact = compact,
+                            onSeekToMs = onSeekToMs,
+                            onRetry = onRetryLyrics,
+                            onEditLyrics = onOpenLyricsEditor,
+                            onTapBackground = {}
+                        )
+                    } else {
+                        TheaterInlineQueue(
+                            currentSong = song,
+                            queue = playback.queue,
+                            playNextIds = playback.playNextIds,
+                            isPlaying = playback.isPlaying,
+                            onPlay = onPlayFromQueue,
+                            onRemove = onRemoveFromQueue
+                        )
+                    }
+                }
+
+                // Compact Phone Landscape Metadata + Seek + Controls anchored neatly at bottom of Right Pane
+                if (compact) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = song.displayTitle,
+                                    color = Color.White,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                QualityPillBadge(song.qualityBadge, isLossless = song.isLossless, darkSurface = true)
+                            }
+                            Text(
+                                text = song.displayArtist,
+                                color = Color.White.copy(alpha = 0.65f),
+                                fontSize = 11.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        SculptedGlassIconButton(
+                            onClick = onToggleFavorite,
+                            size = 34.dp,
+                            highlighted = isFavorite,
+                            highlightColor = Color(0xFFF43F5E)
+                        ) {
+                            Icon(
+                                if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                contentDescription = "喜欢",
+                                tint = if (isFavorite) Color(0xFFFB7185) else Color.White.copy(alpha = 0.85f),
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
+
+                    TheaterProgressSlider(
+                        fraction = currentFraction,
+                        displayPositionMs = displayPositionMs,
+                        durationMs = durationMs,
+                        compact = true,
+                        onValueChange = onSeekFractionChange,
+                        onValueChangeFinished = onSeekFinished
+                    )
+
+                    TheaterTransportControls(
+                        playMode = playback.playMode,
+                        isPlaying = playback.isPlaying,
+                        isBuffering = playback.isBuffering,
+                        compact = true,
+                        onCyclePlayMode = onCyclePlayMode,
+                        onPrevious = onPrevious,
+                        onTogglePlay = onTogglePlay,
+                        onNext = onNext,
+                        onToggleQueue = { onSelectRightTab(if (rightTab == 1) 0 else 1) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TheaterProgressSlider(
+    fraction: Float,
+    displayPositionMs: Long,
+    durationMs: Long,
+    compact: Boolean,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = if (compact) 0.dp else 6.dp)) {
+        Slider(
+            value = fraction,
+            onValueChange = onValueChange,
+            onValueChangeFinished = onValueChangeFinished,
+            thumb = {
+                Box(
+                    modifier = Modifier
+                        .size(if (compact) 13.dp else 15.dp)
+                        .shadow(6.dp, CircleShape, spotColor = Color(0xFF60A5FA))
+                        .clip(CircleShape)
+                        .background(Brush.radialGradient(listOf(Color.White, Color(0xFFDBEAFE), Color(0xFF93C5FD))))
+                        .border(1.dp, Color.White.copy(alpha = 0.9f), CircleShape)
+                )
+            },
+            track = { sliderState ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(if (compact) 4.5.dp else 6.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.14f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(sliderState.value.coerceIn(0f, 1f))
+                            .clip(CircleShape)
+                            .background(Brush.horizontalGradient(listOf(Color(0xFF3B82F6), Color(0xFF60A5FA), Color(0xFF93C5FD))))
+                    )
+                }
+            },
+            modifier = Modifier.fillMaxWidth().height(if (compact) 24.dp else 32.dp)
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth().offset(y = if (compact) (-4).dp else (-6).dp),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(formatDurationMs(displayPositionMs), style = MonoNumberStyle.copy(fontSize = 10.5.sp), color = Color.White.copy(alpha = 0.65f))
+            Text(formatDurationMs(durationMs), style = MonoNumberStyle.copy(fontSize = 10.5.sp), color = Color.White.copy(alpha = 0.65f))
+        }
+    }
+}
+
+@Composable
+private fun TheaterTransportControls(
+    playMode: PlayMode,
+    isPlaying: Boolean,
+    isBuffering: Boolean,
+    compact: Boolean,
+    onCyclePlayMode: () -> Unit,
+    onPrevious: () -> Unit,
+    onTogglePlay: () -> Unit,
+    onNext: () -> Unit,
+    onToggleQueue: () -> Unit
+) {
+    val playModeIcon = when (playMode) {
+        PlayMode.SEQUENCE -> Icons.Rounded.Repeat
+        PlayMode.SHUFFLE -> Icons.Rounded.Shuffle
+        PlayMode.SINGLE_LOOP -> Icons.Rounded.RepeatOne
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = if (compact) 4.dp else 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        SculptedGlassIconButton(onClick = onCyclePlayMode, size = if (compact) 36.dp else 42.dp) {
+            Icon(playModeIcon, contentDescription = playMode.label, tint = Color.White.copy(alpha = 0.88f), modifier = Modifier.size(if (compact) 18.dp else 20.dp))
+        }
+        SculptedGlassIconButton(onClick = onPrevious, size = if (compact) 42.dp else 50.dp, elevated = true) {
+            Icon(Icons.Rounded.SkipPrevious, contentDescription = "上一首", tint = Color.White, modifier = Modifier.size(if (compact) 24.dp else 28.dp))
+        }
+        Box(
+            modifier = Modifier
+                .size(if (compact) 52.dp else 68.dp)
+                .shadow(18.dp, CircleShape, spotColor = Color(0xFF2563EB))
+                .clip(CircleShape)
+                .background(Brush.verticalGradient(listOf(Color(0xFF60A5FA), Color(0xFF3B82F6), Color(0xFF1D4ED8))))
+                .border(
+                    width = 1.4.dp,
+                    brush = Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.6f), Color.White.copy(alpha = 0.14f), Color.Black.copy(alpha = 0.25f))),
+                    shape = CircleShape
+                )
+                .bouncyClickable(pressedScale = 0.91f, haptic = true, onClick = onTogglePlay),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 3.dp)
+                    .fillMaxWidth(0.66f)
+                    .height(if (compact) 15.dp else 20.dp)
+                    .clip(CircleShape)
+                    .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.35f), Color.Transparent)))
             )
-            .clip(CircleShape)
-            .background(Brush.verticalGradient(listOf(topFill, bottomFill)))
-            .border(
-                width = 1.dp,
-                brush = Brush.verticalGradient(listOf(topBorder, Color.White.copy(alpha = 0.06f), Color.Black.copy(alpha = 0.22f))),
-                shape = CircleShape
-            )
-            .bouncyClickable(pressedScale = 0.90f, haptic = true, onClick = onClick),
-        contentAlignment = Alignment.Center,
-        content = content
-    )
+            if (isBuffering) {
+                CircularProgressIndicator(color = Color.White, strokeWidth = 2.4.dp, modifier = Modifier.size(if (compact) 22.dp else 28.dp))
+            } else {
+                Icon(
+                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = "播放/暂停",
+                    tint = Color.White,
+                    modifier = Modifier.size(if (compact) 28.dp else 34.dp)
+                )
+            }
+        }
+        SculptedGlassIconButton(onClick = onNext, size = if (compact) 42.dp else 50.dp, elevated = true) {
+            Icon(Icons.Rounded.SkipNext, contentDescription = "下一首", tint = Color.White, modifier = Modifier.size(if (compact) 24.dp else 28.dp))
+        }
+        SculptedGlassIconButton(onClick = onToggleQueue, size = if (compact) 36.dp else 42.dp) {
+            Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "播放队列", tint = Color.White.copy(alpha = 0.88f), modifier = Modifier.size(if (compact) 18.dp else 20.dp))
+        }
+    }
+}
+
+@Composable
+private fun TheaterInlineQueue(
+    currentSong: Song,
+    queue: List<Song>,
+    playNextIds: List<String>,
+    isPlaying: Boolean,
+    onPlay: (Song) -> Unit,
+    onRemove: (String) -> Unit
+) {
+    LazyColumn(
+        contentPadding = PaddingValues(vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        items(queue, key = { "tq_${it.id}" }) { item ->
+            val isCur = item.id == currentSong.id
+            val isUpNext = item.id in playNextIds
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (isCur) Color(0x362563EB) else Color.White.copy(alpha = 0.04f))
+                    .clickable { onPlay(item) }
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (isCur) {
+                    MiniEqualizerBars(isPlaying = isPlaying, color = Color(0xFF60A5FA))
+                    Spacer(Modifier.width(10.dp))
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = item.displayTitle,
+                            color = if (isCur) Color(0xFF93C5FD) else Color.White,
+                            fontSize = 13.5.sp,
+                            fontWeight = if (isCur) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (isUpNext) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color(0x383B82F6))
+                                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                            ) {
+                                Text("下一首", color = Color(0xFF93C5FD), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    Text(
+                        text = item.displayArtist,
+                        color = Color.White.copy(alpha = 0.58f),
+                        fontSize = 11.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(onClick = { onRemove(item.id) }, modifier = Modifier.size(30.dp)) {
+                    Icon(Icons.Rounded.Close, contentDescription = "移除", tint = Color.White.copy(alpha = 0.45f), modifier = Modifier.size(16.dp))
+                }
+            }
+        }
+    }
 }

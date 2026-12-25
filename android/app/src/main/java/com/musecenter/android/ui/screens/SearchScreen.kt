@@ -31,6 +31,7 @@ import com.musecenter.android.data.repository.MuseRepository
 import com.musecenter.android.player.PlaybackUiState
 import com.musecenter.android.ui.components.MuseArtwork
 import com.musecenter.android.ui.components.SongListRow
+import com.musecenter.android.ui.theme.LocalAdaptiveLayout
 import com.musecenter.android.ui.theme.LocalMuseColors
 import com.musecenter.android.ui.theme.MuseGradients
 import kotlinx.coroutines.delay
@@ -62,6 +63,7 @@ fun SearchScreen(
     onOpenPlaylist: (String, String) -> Unit
 ) {
     val colors = LocalMuseColors.current
+    val layout = LocalAdaptiveLayout.current
     val scope = rememberCoroutineScope()
     val user by repo.currentUser.collectAsStateWithLifecycle()
     val favIds by repo.favoriteIds.collectAsStateWithLifecycle()
@@ -319,7 +321,7 @@ fun SearchScreen(
                 }
 
                 LazyColumn(
-                    contentPadding = PaddingValues(top = 6.dp, bottom = 180.dp),
+                    contentPadding = PaddingValues(top = 6.dp, bottom = layout.bottomContentPadding),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (activeTab == SearchTab.ALL) {
@@ -569,7 +571,12 @@ fun SearchScreen(
             else -> {
                 // Default Discovery State: Account Search History + Hot Searches
                 LazyColumn(
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                    contentPadding = PaddingValues(
+                        start = layout.horizontalPadding,
+                        end = layout.horizontalPadding,
+                        top = 12.dp,
+                        bottom = layout.bottomContentPadding
+                    ),
                     verticalArrangement = Arrangement.spacedBy(20.dp)
                 ) {
                     if (history.isNotEmpty()) {

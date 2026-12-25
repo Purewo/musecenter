@@ -33,6 +33,7 @@ import com.musecenter.android.data.model.Song
 import com.musecenter.android.data.repository.MuseRepository
 import com.musecenter.android.player.PlaybackUiState
 import com.musecenter.android.ui.components.*
+import com.musecenter.android.ui.theme.LocalAdaptiveLayout
 import com.musecenter.android.ui.theme.LocalMuseColors
 import com.musecenter.android.ui.theme.MuseGradients
 import kotlinx.coroutines.launch
@@ -55,6 +56,7 @@ fun HomeScreen(
     onOpenSongActions: (Song) -> Unit
 ) {
     val colors = LocalMuseColors.current
+    val layout = LocalAdaptiveLayout.current
     val scope = rememberCoroutineScope()
     val home by repo.homeState.collectAsStateWithLifecycle()
     val user by repo.currentUser.collectAsStateWithLifecycle()
@@ -79,55 +81,72 @@ fun HomeScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 180.dp),
-        verticalArrangement = Arrangement.spacedBy(22.dp)
+        contentPadding = PaddingValues(top = 12.dp, bottom = layout.bottomContentPadding),
+        verticalArrangement = Arrangement.spacedBy(if (layout.isCompactLandscape) 16.dp else 22.dp)
     ) {
-        // Header Bar
+        // Header Bar (clean editorial greeting when expanded tablet sidebar already shows Brand + Search)
         item {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 20.dp),
+                    .padding(horizontal = layout.horizontalPadding),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .shadow(12.dp, RoundedCornerShape(15.dp), spotColor = Color(0xFF2563EB))
-                            .clip(RoundedCornerShape(15.dp))
-                            .background(MuseGradients.BrandBlue),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
-                    }
+                if (layout.useExpandedSidebar) {
                     Column {
                         Text(
-                            text = "MuseCenter",
-                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Black),
+                            text = greeting,
+                            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Black),
                             color = colors.textPrimary
                         )
                         Text(
-                            text = greeting,
+                            text = "探索你的专属无损云盘与在线音乐库",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.textSecondary
                         )
                     }
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .shadow(12.dp, RoundedCornerShape(15.dp), spotColor = Color(0xFF2563EB))
+                                .clip(RoundedCornerShape(15.dp))
+                                .background(MuseGradients.BrandBlue),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+                        }
+                        Column {
+                            Text(
+                                text = "MuseCenter",
+                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Black),
+                                color = colors.textPrimary
+                            )
+                            Text(
+                                text = greeting,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textSecondary
+                            )
+                        }
+                    }
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Surface(
-                        onClick = onOpenSearch,
-                        shape = CircleShape,
-                        color = colors.surfaceGlass,
-                        border = BorderStroke(1.dp, colors.borderSubtle),
-                        shadowElevation = 4.dp,
-                        modifier = Modifier.size(42.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.Search, contentDescription = "搜索", tint = colors.textPrimary, modifier = Modifier.size(20.dp))
+                    if (!layout.useExpandedSidebar) {
+                        Surface(
+                            onClick = onOpenSearch,
+                            shape = CircleShape,
+                            color = colors.surfaceGlass,
+                            border = BorderStroke(1.dp, colors.borderSubtle),
+                            shadowElevation = 4.dp,
+                            modifier = Modifier.size(42.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.Search, contentDescription = "搜索", tint = colors.textPrimary, modifier = Modifier.size(20.dp))
+                            }
                         }
                     }
 
@@ -157,73 +176,120 @@ fun HomeScreen(
             }
         }
 
-        // Signature Asymmetric Jelly Bento Grid
+        // Signature Jelly Bento Grid (4-column horizontal row on Tablet/Landscape; asymmetric bento on Phone Portrait)
         item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .height(216.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                // Left Full-Height Card: Favorites
-                JellyBentoCard(
-                    title = "收藏",
-                    subtitle = if (favIds.isNotEmpty()) "${favIds.size} 首喜爱" else "我喜欢的音乐",
-                    icon = Icons.Rounded.Favorite,
-                    brush = MuseGradients.Favorites,
-                    onClick = onOpenFavorites,
+            if (layout.isWide) {
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                )
-
-                // Right Column: Playlists + Split (Albums / Fresh Arrivals)
-                Column(
-                    modifier = Modifier
-                        .weight(1.15f)
-                        .fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .fillMaxWidth()
+                        .padding(horizontal = layout.horizontalPadding)
+                        .height(if (layout.isCompactLandscape) 108.dp else 138.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
+                    JellyBentoCard(
+                        title = "收藏",
+                        subtitle = if (favIds.isNotEmpty()) "${favIds.size} 首喜爱" else "我喜欢的音乐",
+                        icon = Icons.Rounded.Favorite,
+                        brush = MuseGradients.Favorites,
+                        onClick = onOpenFavorites,
+                        compact = layout.isCompactLandscape,
+                        modifier = Modifier.weight(1f).fillMaxHeight()
+                    )
                     JellyBentoCard(
                         title = "歌单",
                         subtitle = "${playlists.size} 个精选歌单",
                         icon = Icons.AutoMirrored.Rounded.QueueMusic,
                         brush = MuseGradients.Playlists,
                         onClick = onOpenPlaylists,
-                        compact = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
+                        compact = layout.isCompactLandscape,
+                        modifier = Modifier.weight(1f).fillMaxHeight()
                     )
-                    Row(
+                    JellyBentoCard(
+                        title = "专辑",
+                        subtitle = "唱片集",
+                        icon = Icons.Rounded.Album,
+                        brush = MuseGradients.Albums,
+                        onClick = onOpenAlbums,
+                        compact = layout.isCompactLandscape,
+                        modifier = Modifier.weight(1f).fillMaxHeight()
+                    )
+                    JellyBentoCard(
+                        title = "最新上架",
+                        subtitle = "${home.newArrivals.size} 首新歌",
+                        icon = Icons.Rounded.AutoAwesome,
+                        brush = MuseGradients.Fresh,
+                        onClick = onOpenFreshArrivals,
+                        compact = layout.isCompactLandscape,
+                        modifier = Modifier.weight(1f).fillMaxHeight()
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .height(216.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // Left Full-Height Card: Favorites
+                    JellyBentoCard(
+                        title = "收藏",
+                        subtitle = if (favIds.isNotEmpty()) "${favIds.size} 首喜爱" else "我喜欢的音乐",
+                        icon = Icons.Rounded.Favorite,
+                        brush = MuseGradients.Favorites,
+                        onClick = onOpenFavorites,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            .weight(1f)
+                            .fillMaxHeight()
+                    )
+
+                    // Right Column: Playlists + Split (Albums / Fresh Arrivals)
+                    Column(
+                        modifier = Modifier
+                            .weight(1.15f)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         JellyBentoCard(
-                            title = "专辑",
-                            subtitle = "唱片集",
-                            icon = Icons.Rounded.Album,
-                            brush = MuseGradients.Albums,
-                            onClick = onOpenAlbums,
+                            title = "歌单",
+                            subtitle = "${playlists.size} 个精选歌单",
+                            icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                            brush = MuseGradients.Playlists,
+                            onClick = onOpenPlaylists,
                             compact = true,
                             modifier = Modifier
+                                .fillMaxWidth()
                                 .weight(1f)
-                                .fillMaxHeight()
                         )
-                        JellyBentoCard(
-                            title = "最新上架",
-                            subtitle = "${home.newArrivals.size} 首",
-                            icon = Icons.Rounded.AutoAwesome,
-                            brush = MuseGradients.Fresh,
-                            onClick = onOpenFreshArrivals,
-                            compact = true,
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                        )
+                                .fillMaxWidth()
+                                .weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            JellyBentoCard(
+                                title = "专辑",
+                                subtitle = "唱片集",
+                                icon = Icons.Rounded.Album,
+                                brush = MuseGradients.Albums,
+                                onClick = onOpenAlbums,
+                                compact = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                            )
+                            JellyBentoCard(
+                                title = "最新上架",
+                                subtitle = "${home.newArrivals.size} 首",
+                                icon = Icons.Rounded.AutoAwesome,
+                                brush = MuseGradients.Fresh,
+                                onClick = onOpenFreshArrivals,
+                                compact = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                            )
+                        }
                     }
                 }
             }

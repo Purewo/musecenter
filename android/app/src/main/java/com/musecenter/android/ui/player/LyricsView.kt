@@ -58,6 +58,7 @@ fun FullLyricsView(
     onRetry: () -> Unit,
     onEditLyrics: () -> Unit,
     onTapBackground: () -> Unit,
+    compact: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -65,44 +66,47 @@ fun FullLyricsView(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         // Subtle source badge & optional admin lyrics editor button
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val sourceLabel = when (lyrics?.source?.lowercase()) {
-                "manual" -> "USER LYRICS"
-                "aggregated" -> "AUTO LYRICS"
-                else -> "LYRICS"
-            }
-            Box(
+        if (!compact) {
+            Row(
                 modifier = Modifier
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.1f))
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = sourceLabel,
-                    color = Color.White.copy(alpha = 0.65f),
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.2.sp
-                )
-            }
-            if (canEditLyrics) {
-                Row(
+                val sourceLabel = when (lyrics?.source?.lowercase()) {
+                    "manual" -> "USER LYRICS"
+                    "kugou" -> "KUGOU LYRICS"
+                    "aggregated" -> "AUTO LYRICS"
+                    else -> "LYRICS"
+                }
+                Box(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.12f))
-                        .clickable(onClick = onEditLyrics)
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        .background(Color.White.copy(alpha = 0.1f))
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
-                    Icon(Icons.Rounded.EditNote, contentDescription = null, tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(14.dp))
-                    Text("编辑歌词", color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = sourceLabel,
+                        color = Color.White.copy(alpha = 0.65f),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.2.sp
+                    )
+                }
+                if (canEditLyrics) {
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.12f))
+                            .clickable(onClick = onEditLyrics)
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(Icons.Rounded.EditNote, contentDescription = null, tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(14.dp))
+                        Text("编辑歌词", color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }
@@ -154,6 +158,7 @@ fun FullLyricsView(
                     SyncedLyricsList(
                         lyrics = lyrics,
                         positionMs = positionMs,
+                        compact = compact,
                         onSeekToMs = onSeekToMs,
                         onTapEmpty = onTapBackground
                     )
@@ -206,6 +211,7 @@ fun FullLyricsView(
 private fun SyncedLyricsList(
     lyrics: LyricsResult,
     positionMs: Long,
+    compact: Boolean = false,
     onSeekToMs: (Long) -> Unit,
     onTapEmpty: () -> Unit
 ) {
@@ -248,8 +254,13 @@ private fun SyncedLyricsList(
 
     LazyColumn(
         state = listState,
-        contentPadding = PaddingValues(top = 120.dp, bottom = 180.dp, start = 24.dp, end = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
+        contentPadding = PaddingValues(
+            top = if (compact) 48.dp else 120.dp,
+            bottom = if (compact) 64.dp else 180.dp,
+            start = if (compact) 14.dp else 24.dp,
+            end = if (compact) 14.dp else 24.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 11.dp else 18.dp),
         modifier = Modifier
             .fillMaxSize()
             .onSizeChanged { viewportHeightPx = it.height }
@@ -283,13 +294,13 @@ private fun SyncedLyricsList(
                 else -> 0.24f
             }
             val animatedAlpha by animateFloatAsState(targetAlpha, tween(260), label = "l_alpha")
-            val animatedScale by animateFloatAsState(if (isActive) 1.06f else 0.96f, tween(260), label = "l_scale")
+            val animatedScale by animateFloatAsState(if (isActive) 1.05f else 0.96f, tween(260), label = "l_scale")
 
             Text(
                 text = line.text,
                 color = Color.White,
-                fontSize = if (isActive) 21.sp else 17.sp,
-                lineHeight = if (isActive) 30.sp else 25.sp,
+                fontSize = if (compact) (if (isActive) 17.sp else 14.sp) else (if (isActive) 21.sp else 17.sp),
+                lineHeight = if (compact) (if (isActive) 24.sp else 20.sp) else (if (isActive) 30.sp else 25.sp),
                 fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
                 textAlign = TextAlign.Center,
                 modifier = Modifier
@@ -301,7 +312,7 @@ private fun SyncedLyricsList(
                         userScrollUntilMs = 0L
                         onSeekToMs((line.timeSec * 1000.0).toLong())
                     }
-                    .padding(vertical = 4.dp, horizontal = 8.dp)
+                    .padding(vertical = if (compact) 2.dp else 4.dp, horizontal = 8.dp)
             )
         }
     }

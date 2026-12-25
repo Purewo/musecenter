@@ -46,6 +46,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.musecenter.android.data.preferences.AppPreferences
 import com.musecenter.android.data.repository.MuseRepository
 import com.musecenter.android.ui.components.bouncyClickable
+import com.musecenter.android.ui.theme.LocalAdaptiveLayout
 import com.musecenter.android.ui.theme.LocalMuseColors
 import kotlinx.coroutines.launch
 import kotlin.math.PI
@@ -58,6 +59,7 @@ fun AuthScreen(
     onAuthenticated: () -> Unit
 ) {
     val colors = LocalMuseColors.current
+    val layout = LocalAdaptiveLayout.current
     val isDark = colors.isDark
     val scope = rememberCoroutineScope()
     val savedUrl by repo.serverUrl.collectAsStateWithLifecycle()
@@ -191,18 +193,24 @@ fun AuthScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
+                .displayCutoutPadding()
                 .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 28.dp),
+                .padding(horizontal = 24.dp, vertical = if (layout.isCompactLandscape) 12.dp else 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Spacer(Modifier.height(44.dp))
+            if (!layout.isWide) {
+                Spacer(Modifier.height(44.dp))
+            }
 
-            // Plump Claymorphism Card (inspired by web clay-card, elevated for mobile)
+            // Plump Claymorphism Card (2-column showcase on Tablet/Landscape; centered single card on Phone Portrait)
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .then(
+                        if (layout.isWide) Modifier.widthIn(max = if (layout.isCompactLandscape) 660.dp else 780.dp).fillMaxWidth()
+                        else Modifier.fillMaxWidth()
+                    )
                     .shadow(
                         elevation = 24.dp,
                         shape = RoundedCornerShape(36.dp),
@@ -216,278 +224,337 @@ fun AuthScreen(
                         brush = Brush.linearGradient(listOf(cardBorderTop, cardBorderBot)),
                         shape = RoundedCornerShape(36.dp)
                     )
-                    .padding(horizontal = 24.dp, vertical = 30.dp)
+                    .padding(
+                        horizontal = if (layout.isWide) 32.dp else 24.dp,
+                        vertical = if (layout.isCompactLandscape) 20.dp else 30.dp
+                    )
             ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    // Playful tilted candy jelly music badge with cute corner sparkle
-                    Box(contentAlignment = Alignment.Center) {
+                val brandColumn: @Composable (Modifier) -> Unit = { colMod ->
+                    Column(
+                        modifier = colMod,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        // Playful tilted candy jelly music badge with cute corner sparkle
+                        Box(contentAlignment = Alignment.Center) {
+                            Box(
+                                modifier = Modifier
+                                    .size(if (layout.isCompactLandscape) 64.dp else 74.dp)
+                                    .rotate(logoTilt)
+                                    .shadow(18.dp, RoundedCornerShape(24.dp), spotColor = Color(0xFFF472B6))
+                                    .clip(RoundedCornerShape(24.dp))
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(Color(0xFFF472B6), Color(0xFFA78BFA), Color(0xFF3B82F6))
+                                        )
+                                    )
+                                    .border(1.5.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(24.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .fillMaxWidth(0.75f)
+                                        .height(22.dp)
+                                        .padding(top = 4.dp)
+                                        .clip(CircleShape)
+                                        .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.42f), Color.Transparent)))
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.MusicNote,
+                                    contentDescription = "MuseCenter",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(if (layout.isCompactLandscape) 32.dp else 38.dp)
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .offset(x = 8.dp, y = (-6).dp)
+                                    .scale(sparkScale)
+                                    .size(24.dp)
+                                    .shadow(6.dp, CircleShape, spotColor = Color(0xFFFBBF24))
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFFDE047))
+                                    .border(2.dp, Color.White, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color(0xFFD97706), modifier = Modifier.size(13.dp))
+                            }
+                        }
+
+                        Spacer(Modifier.height(if (layout.isCompactLandscape) 12.dp else 16.dp))
+
+                        Text(
+                            text = buildAnnotatedString {
+                                withStyle(SpanStyle(color = titlePrimary, fontWeight = FontWeight.Black)) {
+                                    append("Muse")
+                                }
+                                withStyle(SpanStyle(color = candyPink, fontWeight = FontWeight.Black)) {
+                                    append("Center")
+                                }
+                            },
+                            fontSize = if (layout.isCompactLandscape) 26.sp else 30.sp,
+                            letterSpacing = (-0.5).sp
+                        )
+
+                        Spacer(Modifier.height(6.dp))
+
+                        AnimatedContent(
+                            targetState = isLogin,
+                            transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(180)) },
+                            label = "auth_subtitle"
+                        ) { loginMode ->
+                            Text(
+                                text = if (loginMode) "欢迎回来，我的朋友 ♪" else "加入净界，开启音乐之旅 ✨",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                color = subtitleColor
+                            )
+                        }
+
+                        if (layout.isWide) {
+                            Spacer(Modifier.height(18.dp))
+                            Surface(
+                                onClick = {
+                                    if (isSubmitting) return@Surface
+                                    scope.launch {
+                                        isSubmitting = true
+                                        errorMsg = null
+                                        val res = repo.enterGuestMode(serverUrl)
+                                        isSubmitting = false
+                                        res.onSuccess { onAuthenticated() }
+                                            .onFailure { errorMsg = "无法连接服务器：${it.message}" }
+                                    }
+                                },
+                                shape = CircleShape,
+                                color = if (isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.8f),
+                                border = BorderStroke(1.dp, if (isDark) Color.White.copy(alpha = 0.16f) else Color(0x33EC4899))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Headphones, contentDescription = null, tint = candyPink, modifier = Modifier.size(16.dp))
+                                    Text(
+                                        text = "先随便逛逛曲库 ♪",
+                                        color = if (isDark) Color(0xFFE2E8F0) else Color(0xFF475569),
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                val formColumn: @Composable (Modifier) -> Unit = { colMod ->
+                    Column(
+                        modifier = colMod,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        CutePillInput(
+                            value = username,
+                            onValueChange = { username = it; errorMsg = null },
+                            placeholder = "你的账号",
+                            leadingIcon = Icons.Rounded.Person,
+                            isDark = isDark,
+                            enabled = !isSubmitting
+                        )
+
+                        AnimatedVisibility(visible = !isLogin) {
+                            Column {
+                                Spacer(Modifier.height(12.dp))
+                                CutePillInput(
+                                    value = nickname,
+                                    onValueChange = { nickname = it; errorMsg = null },
+                                    placeholder = "你想叫什么名字呢？",
+                                    leadingIcon = Icons.Rounded.SentimentSatisfiedAlt,
+                                    isDark = isDark,
+                                    enabled = !isSubmitting
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(12.dp))
+
+                        CutePillInput(
+                            value = password,
+                            onValueChange = { password = it; errorMsg = null },
+                            placeholder = "你的密码",
+                            leadingIcon = Icons.Rounded.Lock,
+                            isDark = isDark,
+                            enabled = !isSubmitting,
+                            isPassword = true,
+                            showPassword = showPassword,
+                            onTogglePassword = { showPassword = !showPassword }
+                        )
+
+                        errorMsg?.let { err ->
+                            Spacer(Modifier.height(10.dp))
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(Color(0x1FF43F5E))
+                                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = candyPink, modifier = Modifier.size(15.dp))
+                                Text(err, color = candyPink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+
+                        Spacer(Modifier.height(if (layout.isCompactLandscape) 16.dp else 22.dp))
+
                         Box(
                             modifier = Modifier
-                                .size(74.dp)
-                                .rotate(logoTilt)
-                                .shadow(18.dp, RoundedCornerShape(24.dp), spotColor = Color(0xFFF472B6))
-                                .clip(RoundedCornerShape(24.dp))
-                                .background(
-                                    Brush.linearGradient(
-                                        listOf(Color(0xFFF472B6), Color(0xFFA78BFA), Color(0xFF3B82F6))
-                                    )
-                                )
-                                .border(1.5.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(24.dp)),
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .shadow(16.dp, RoundedCornerShape(20.dp), spotColor = Color(0xFFEC4899), ambientColor = Color(0xFF3B82F6))
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(ctaBrush)
+                                .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+                                .bouncyClickable(enabled = !isSubmitting, pressedScale = 0.96f, haptic = true) {
+                                    if (username.isBlank() || password.isBlank()) {
+                                        errorMsg = "请输入你的账号和密码哦"
+                                        return@bouncyClickable
+                                    }
+                                    if (!isLogin && nickname.isBlank()) {
+                                        errorMsg = "先给自己起个好听的昵称吧"
+                                        return@bouncyClickable
+                                    }
+                                    scope.launch {
+                                        isSubmitting = true
+                                        errorMsg = null
+                                        val res = if (isLogin) {
+                                            repo.login(serverUrl, username, password)
+                                        } else {
+                                            repo.register(serverUrl, username, password, nickname)
+                                        }
+                                        isSubmitting = false
+                                        res.onSuccess { onAuthenticated() }
+                                            .onFailure { errorMsg = it.message ?: "操作失败，请重试" }
+                                    }
+                                },
                             contentAlignment = Alignment.Center
                         ) {
-                            // Top jelly gloss highlight
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopCenter)
-                                    .fillMaxWidth(0.75f)
-                                    .height(22.dp)
-                                    .padding(top = 4.dp)
-                                    .clip(CircleShape)
-                                    .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.42f), Color.Transparent)))
+                                    .fillMaxWidth()
+                                    .fillMaxHeight(0.42f)
+                                    .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.30f), Color.Transparent)))
                             )
-                            Icon(
-                                imageVector = Icons.Rounded.MusicNote,
-                                contentDescription = "MuseCenter",
-                                tint = Color.White,
-                                modifier = Modifier.size(38.dp)
-                            )
-                        }
-                        // Tiny bouncy sparkle badge perched at top-right
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .offset(x = 8.dp, y = (-6).dp)
-                                .scale(sparkScale)
-                                .size(24.dp)
-                                .shadow(6.dp, CircleShape, spotColor = Color(0xFFFBBF24))
-                                .clip(CircleShape)
-                                .background(Color(0xFFFDE047))
-                                .border(2.dp, Color.White, CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color(0xFFD97706), modifier = Modifier.size(13.dp))
-                        }
-                    }
-
-                    Spacer(Modifier.height(16.dp))
-
-                    // Two-tone energetic brand wordmark: Muse + Center (pink!)
-                    Text(
-                        text = buildAnnotatedString {
-                            withStyle(SpanStyle(color = titlePrimary, fontWeight = FontWeight.Black)) {
-                                append("Muse")
+                            if (isSubmitting) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.2.dp, modifier = Modifier.size(18.dp))
+                                    Text("请稍候...", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                }
+                            } else {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = if (isLogin) "登录" else "开启旅程",
+                                        color = Color.White,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 16.sp,
+                                        letterSpacing = 0.5.sp
+                                    )
+                                    Icon(
+                                        imageVector = if (isLogin) Icons.AutoMirrored.Rounded.ArrowForward else Icons.Rounded.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
-                            withStyle(SpanStyle(color = candyPink, fontWeight = FontWeight.Black)) {
-                                append("Center")
-                            }
-                        },
-                        fontSize = 30.sp,
-                        letterSpacing = (-0.5).sp
-                    )
-
-                    Spacer(Modifier.height(6.dp))
-
-                    AnimatedContent(
-                        targetState = isLogin,
-                        transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(180)) },
-                        label = "auth_subtitle"
-                    ) { loginMode ->
-                        Text(
-                            text = if (loginMode) "欢迎回来，我的朋友 ♪" else "加入净界，开启音乐之旅 ✨",
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                            color = subtitleColor
-                        )
-                    }
-
-                    Spacer(Modifier.height(26.dp))
-
-                    // Pillowy Candy Inputs
-                    CutePillInput(
-                        value = username,
-                        onValueChange = { username = it; errorMsg = null },
-                        placeholder = "你的账号",
-                        leadingIcon = Icons.Rounded.Person,
-                        isDark = isDark,
-                        enabled = !isSubmitting
-                    )
-
-                    AnimatedVisibility(visible = !isLogin) {
-                        Column {
-                            Spacer(Modifier.height(13.dp))
-                            CutePillInput(
-                                value = nickname,
-                                onValueChange = { nickname = it; errorMsg = null },
-                                placeholder = "你想叫什么名字呢？",
-                                leadingIcon = Icons.Rounded.SentimentSatisfiedAlt,
-                                isDark = isDark,
-                                enabled = !isSubmitting
-                            )
                         }
-                    }
 
-                    Spacer(Modifier.height(13.dp))
+                        Spacer(Modifier.height(if (layout.isCompactLandscape) 12.dp else 18.dp))
 
-                    CutePillInput(
-                        value = password,
-                        onValueChange = { password = it; errorMsg = null },
-                        placeholder = "你的密码",
-                        leadingIcon = Icons.Rounded.Lock,
-                        isDark = isDark,
-                        enabled = !isSubmitting,
-                        isPassword = true,
-                        showPassword = showPassword,
-                        onTogglePassword = { showPassword = !showPassword }
-                    )
-
-                    errorMsg?.let { err ->
-                        Spacer(Modifier.height(12.dp))
                         Row(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(Color(0x1FF43F5E))
-                                .padding(horizontal = 14.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = candyPink, modifier = Modifier.size(15.dp))
-                            Text(err, color = candyPink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-
-                    Spacer(Modifier.height(24.dp))
-
-                    // Signature Glossy Pink-to-Blue Candy CTA Button
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(54.dp)
-                            .shadow(16.dp, RoundedCornerShape(20.dp), spotColor = Color(0xFFEC4899), ambientColor = Color(0xFF3B82F6))
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(ctaBrush)
-                            .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
-                            .bouncyClickable(enabled = !isSubmitting, pressedScale = 0.96f, haptic = true) {
-                                if (username.isBlank() || password.isBlank()) {
-                                    errorMsg = "请输入你的账号和密码哦"
-                                    return@bouncyClickable
-                                }
-                                if (!isLogin && nickname.isBlank()) {
-                                    errorMsg = "先给自己起个好听的昵称吧"
-                                    return@bouncyClickable
-                                }
-                                scope.launch {
-                                    isSubmitting = true
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) {
+                                    isLogin = !isLogin
                                     errorMsg = null
-                                    val res = if (isLogin) {
-                                        repo.login(serverUrl, username, password)
-                                    } else {
-                                        repo.register(serverUrl, username, password, nickname)
-                                    }
-                                    isSubmitting = false
-                                    res.onSuccess { onAuthenticated() }
-                                        .onFailure { errorMsg = it.message ?: "操作失败，请重试" }
                                 }
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        // Top glossy jelly sheen
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .fillMaxWidth()
-                                .fillMaxHeight(0.42f)
-                                .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.30f), Color.Transparent)))
-                        )
-                        if (isSubmitting) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                CircularProgressIndicator(color = Color.White, strokeWidth = 2.2.dp, modifier = Modifier.size(18.dp))
-                                Text("请稍候...", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                            }
-                        } else {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(
-                                    text = if (isLogin) "登录" else "开启旅程",
-                                    color = Color.White,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 16.sp,
-                                    letterSpacing = 0.5.sp
-                                )
-                                Icon(
-                                    imageVector = if (isLogin) Icons.AutoMirrored.Rounded.ArrowForward else Icons.Rounded.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = if (isLogin) "还没有账号？点我注册" else "已有账号？去登录",
+                                color = if (isDark) Color(0xFF93C5FD) else candyBlue,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.5.sp
+                            )
+                            Icon(
+                                Icons.AutoMirrored.Rounded.ArrowForward,
+                                contentDescription = null,
+                                tint = candyPink,
+                                modifier = Modifier.size(15.dp)
+                            )
                         }
                     }
+                }
 
-                    Spacer(Modifier.height(18.dp))
-
-                    // Youthful Toggle Link (matching web AuthPage copy!)
+                if (layout.isWide) {
                     Row(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) {
-                                isLogin = !isLogin
-                                errorMsg = null
-                            }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(28.dp)
                     ) {
-                        Text(
-                            text = if (isLogin) "还没有账号？点我注册" else "已有账号？去登录",
-                            color = if (isDark) Color(0xFF93C5FD) else candyBlue,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.5.sp
-                        )
-                        Icon(
-                            Icons.AutoMirrored.Rounded.ArrowForward,
-                            contentDescription = null,
-                            tint = candyPink,
-                            modifier = Modifier.size(15.dp)
-                        )
+                        brandColumn(Modifier.weight(0.45f))
+                        formColumn(Modifier.weight(0.55f))
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        brandColumn(Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(26.dp))
+                        formColumn(Modifier.fillMaxWidth())
                     }
                 }
             }
 
-            Spacer(Modifier.height(18.dp))
+            if (!layout.isWide) {
+                Spacer(Modifier.height(18.dp))
 
-            // Cute soft pill for Guest Explore
-            Surface(
-                onClick = {
-                    if (isSubmitting) return@Surface
-                    scope.launch {
-                        isSubmitting = true
-                        errorMsg = null
-                        val res = repo.enterGuestMode(serverUrl)
-                        isSubmitting = false
-                        res.onSuccess { onAuthenticated() }
-                            .onFailure { errorMsg = "无法连接服务器：${it.message}" }
-                    }
-                },
-                shape = CircleShape,
-                color = if (isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.65f),
-                border = BorderStroke(1.dp, if (isDark) Color.White.copy(alpha = 0.14f) else Color.White)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Surface(
+                    onClick = {
+                        if (isSubmitting) return@Surface
+                        scope.launch {
+                            isSubmitting = true
+                            errorMsg = null
+                            val res = repo.enterGuestMode(serverUrl)
+                            isSubmitting = false
+                            res.onSuccess { onAuthenticated() }
+                                .onFailure { errorMsg = "无法连接服务器：${it.message}" }
+                        }
+                    },
+                    shape = CircleShape,
+                    color = if (isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.65f),
+                    border = BorderStroke(1.dp, if (isDark) Color.White.copy(alpha = 0.14f) else Color.White)
                 ) {
-                    Icon(Icons.Rounded.Headphones, contentDescription = null, tint = candyPink, modifier = Modifier.size(16.dp))
-                    Text(
-                        text = "先随便逛逛曲库 ♪",
-                        color = if (isDark) Color(0xFFE2E8F0) else Color(0xFF475569),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Rounded.Headphones, contentDescription = null, tint = candyPink, modifier = Modifier.size(16.dp))
+                        Text(
+                            text = "先随便逛逛曲库 ♪",
+                            color = if (isDark) Color(0xFFE2E8F0) else Color(0xFF475569),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
         }
