@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer soft sanctuary vinyl ring -->
+    <path
+        android:pathData="M54,26 A28,28 0 1,1 53.99,26 Z"
+        android:strokeWidth="2.2"
+        android:strokeColor="#FFFFFF"
+        android:strokeAlpha="0.32"
+        android:fillColor="#FFFFFF"
+        android:fillAlpha="0.12" />
+    <!-- Luminous sound-wave / Muse M note -->
+    <path
+        android:pathData="M38,66 L38,44 C38,41 41.5,39.5 43.8,41.6 L54,51 L64.2,41.6 C66.5,39.5 70,41 70,44 L70,66"
+        android:strokeWidth="5.2"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- Glowing star spark above M -->
+    <path
+        android:pathData="M54,31 L55.8,35.2 L60,37 L55.8,38.8 L54,43 L52.2,38.8 L48,37 L52.2,35.2 Z"
+        android:fillColor="#BAE6FD" />
+    <!-- Soft note dot -->
+    <path
+        android:pathData="M54,67 m-3.2,0 a3.2,3.2 0,1 1,6.4 0 a3.2,3.2 0,1 1,-6.4 0"
+        android:fillColor="#FBCFE8" />
+</vector>

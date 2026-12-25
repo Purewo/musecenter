@@ -1,0 +1,778 @@
+package com.musecenter.android.data.network
+
+import com.musecenter.android.data.model.*
+import com.musecenter.android.data.preferences.AppPreferences
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+
+class ApiException(
+    val bizCode: Int,
+    override val message: String,
+    val httpStatus: Int = 200
+) : IOException(message)
+
+class MuseApiClient(
+    val okHttpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
+) {
+    @Volatile
+    var baseUrl: String = ""
+        private set
+
+    @Volatile
+    var authToken: String? = null
+        private set
+
+    private val _authExpired = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val authExpired: SharedFlow<Unit> = _authExpired.asSharedFlow()
+
+    fun configure(serverUrl: String, token: String?) {
+        baseUrl = AppPreferences.normalizeServerUrl(serverUrl)
+        authToken = token?.takeIf { it.isNotBlank() }
+    }
+
+    fun resolveUrl(relativeOrAbsolute: String?): String? {
+        val raw = relativeOrAbsolute?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        if (raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true)) {
+            return raw
+        }
+        val root = baseUrl
+        if (root.isEmpty()) return null
+        return if (raw.startsWith("/")) "$root$raw" else "$root/$raw"
+    }
+
+    /**
+     * Builds a clean /api/player/stream URL adhering strictly to backend's allowed query keys:
+     * {id, mode, request, complete}. Never appends unknown query params.
+     */
+    fun buildDirectStreamUrl(
+        songId: String,
+        mode: TransportMode,
+        complete: Boolean = false
+    ): String {
+        val nonce = UUID.randomUUID().toString().replace("-", "").take(16)
+        val url = "$baseUrl/api/player/stream".toHttpUrlOrNull()
+            ?.newBuilder()
+            ?.addQueryParameter("id", songId)
+            ?.addQueryParameter("mode", mode.apiValue)
+            ?.addQueryParameter("request", nonce)
+            ?.apply { if (complete) addQueryParameter("complete", "1") }
+            ?.build()
+            ?.toString()
+        return url ?: "$baseUrl/api/player/stream?id=$songId&mode=${mode.apiValue}&request=$nonce"
+    }
+
+    // --- Core Envelope Request Executor ---
+
+    private suspend fun executeJson(
+        method: String,
+        path: String,
+        query: Map<String, String?> = emptyMap(),
+        jsonBody: JSONObject? = null,
+        multipartBody: MultipartBody? = null,
+        overrideBaseUrl: String? = null,
+        includeAuth: Boolean = true
+    ): JSONObject = withContext(Dispatchers.IO) {
+        val targetBase = (overrideBaseUrl?.let { AppPreferences.normalizeServerUrl(it) } ?: baseUrl)
+        if (targetBase.isBlank()) {
+            throw ApiException(40000, "请先配置 MuseCenter 服务器地址")
+        }
+        val urlBuilder = "$targetBase$path".toHttpUrlOrNull()?.newBuilder()
+            ?: throw ApiException(40000, "无效的服务器地址: $targetBase")
+        query.forEach { (k, v) ->
+            if (v != null) urlBuilder.addQueryParameter(k, v)
+        }
+
+        val reqBuilder = Request.Builder()
+            .url(urlBuilder.build())
+            .header("Accept", "application/json")
+        if (includeAuth) {
+            authToken?.let { reqBuilder.header("Authorization", "Bearer $it") }
+        }
+
+        val body = when {
+            multipartBody != null -> multipartBody
+            jsonBody != null -> jsonBody.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+            method == "POST" || method == "PUT" || method == "PATCH" ->
+                "{}".toRequestBody("application/json; charset=utf-8".toMediaType())
+            else -> null
+        }
+
+        when (method) {
+            "GET" -> reqBuilder.get()
+            "DELETE" -> if (body != null) reqBuilder.delete(body) else reqBuilder.delete()
+            "POST" -> reqBuilder.post(body!!)
+            "PUT" -> reqBuilder.put(body!!)
+            "PATCH" -> reqBuilder.patch(body!!)
+            else -> reqBuilder.method(method, body)
+        }
+
+        val response = okHttpClient.newCall(reqBuilder.build()).execute()
+        response.use { res ->
+            val raw = res.body?.string().orEmpty()
+            val parsed = runCatching { JSONObject(raw) }.getOrNull()
+            if (parsed == null) {
+                if (res.code == 401) _authExpired.tryEmit(Unit)
+                throw ApiException(res.code, "服务器响应异常 (HTTP ${res.code})", res.code)
+            }
+            val code = parsed.optInt("code", if (res.isSuccessful) 20000 else res.code)
+            val message = parsed.optString("message").ifBlank { "请求失败 ($code)" }
+            if (code == 41001 || res.code == 401) {
+                if (includeAuth && authToken != null) {
+                    _authExpired.tryEmit(Unit)
+                }
+                throw ApiException(41001, message, res.code)
+            }
+            if (!res.isSuccessful || code != 20000) {
+                throw ApiException(code, message, res.code)
+            }
+            parsed
+        }
+    }
+
+    // --- Health ---
+
+    suspend fun checkHealth(serverUrl: String): Long {
+        val start = System.nanoTime()
+        executeJson("GET", "/api/health", overrideBaseUrl = serverUrl, includeAuth = false)
+        return (System.nanoTime() - start) / 1_000_000L
+    }
+
+    // --- Auth ---
+
+    suspend fun login(username: String, password: String): Pair<String, UserProfile> {
+        val res = executeJson(
+            "POST",
+            "/api/auth/login",
+            jsonBody = JSONObject().apply {
+                put("username", username.trim())
+                put("password", password)
+            },
+            includeAuth = false
+        )
+        val data = res.getJSONObject("data")
+        val token = data.getString("token")
+        val user = UserProfile.fromJson(data.getJSONObject("user"))
+        return token to user
+    }
+
+    suspend fun register(username: String, password: String, nickname: String?): Pair<String, UserProfile> {
+        val res = executeJson(
+            "POST",
+            "/api/auth/register",
+            jsonBody = JSONObject().apply {
+                put("username", username.trim())
+                put("password", password)
+                if (!nickname.isNullOrBlank()) put("nickname", nickname.trim())
+            },
+            includeAuth = false
+        )
+        val data = res.getJSONObject("data")
+        return data.getString("token") to UserProfile.fromJson(data.getJSONObject("user"))
+    }
+
+    suspend fun logout() {
+        runCatching { executeJson("POST", "/api/auth/logout") }
+    }
+
+    suspend fun getMe(): UserProfile {
+        val res = executeJson("GET", "/api/auth/me")
+        val data = res.getJSONObject("data")
+        return UserProfile.fromJson(data.getJSONObject("user"))
+    }
+
+    suspend fun changePassword(oldPassword: String, newPassword: String) {
+        executeJson(
+            "POST",
+            "/api/auth/change-password",
+            jsonBody = JSONObject().apply {
+                put("oldPassword", oldPassword)
+                put("newPassword", newPassword)
+            }
+        )
+    }
+
+    // --- Home ---
+
+    suspend fun getHomeStats(): HomeStats {
+        val res = executeJson("GET", "/api/home/stats")
+        val data = res.optJSONObject("data") ?: return HomeStats()
+        return HomeStats(
+            storageHealth = data.optInt("storageHealth", 100),
+            libraryCount = data.optInt("libraryCount", 0)
+        )
+    }
+
+    suspend fun getNewArrivals(limit: Int = 20): List<Song> {
+        val res = executeJson("GET", "/api/home/new", query = mapOf("limit" to limit.coerceIn(1, 50).toString()))
+        val data = res.optJSONObject("data") ?: return emptyList()
+        return data.optJSONArray("list")?.toSongList().orEmpty()
+    }
+
+    // --- Library ---
+
+    suspend fun getSongs(
+        page: Int = 1,
+        pageSize: Int = 40,
+        sourceId: String? = null,
+        query: String? = null
+    ): PagedList<Song> {
+        val res = executeJson(
+            "GET",
+            "/api/library/songs",
+            query = buildMap {
+                put("page", page.toString())
+                put("pageSize", pageSize.toString())
+                if (!sourceId.isNullOrBlank()) put("sourceId", sourceId)
+                if (!query.isNullOrBlank()) put("q", query.trim())
+            }
+        )
+        val data = res.getJSONObject("data")
+        return PagedList(
+            list = data.optJSONArray("list")?.toSongList().orEmpty(),
+            pagination = Pagination.fromJson(data.optJSONObject("pagination"))
+        )
+    }
+
+    suspend fun getSong(songId: String): Song {
+        val res = executeJson("GET", "/api/library/songs/$songId")
+        return Song.fromJson(res.getJSONObject("data"))
+    }
+
+    suspend fun getScanStatus(): ScanStatus {
+        val res = executeJson("GET", "/api/library/status")
+        return ScanStatus.fromJson(res.getJSONObject("data"))
+    }
+
+    suspend fun triggerScan(targetSourceId: String? = null) {
+        val body = JSONObject().apply {
+            if (!targetSourceId.isNullOrBlank()) put("targetSourceId", targetSourceId)
+        }
+        executeJson("POST", "/api/library/actions/scan", jsonBody = body)
+    }
+
+    suspend fun stopScan() {
+        executeJson("POST", "/api/library/actions/scan/stop")
+    }
+
+    suspend fun getUploadHistory(page: Int = 1, pageSize: Int = 30): List<UploadHistoryItem> {
+        val res = executeJson(
+            "GET",
+            "/api/library/uploads",
+            query = mapOf("page" to page.toString(), "pageSize" to pageSize.toString())
+        )
+        val items = res.optJSONObject("data")?.optJSONArray("items") ?: return emptyList()
+        return (0 until items.length()).mapNotNull { i ->
+            val o = items.optJSONObject(i) ?: return@mapNotNull null
+            UploadHistoryItem(
+                id = o.optString("id"),
+                kind = o.optString("kind", "song"),
+                status = o.optString("status", "success"),
+                filename = o.optString("filename", ""),
+                fileSize = o.optLong("fileSize", 0L),
+                error = o.optNullableString("error"),
+                createdAt = o.optNullableString("createdAt")
+            )
+        }
+    }
+
+    // --- Albums & Artists ---
+
+    suspend fun getAlbums(page: Int = 1, pageSize: Int = 40): PagedList<CollectionCard> {
+        val res = executeJson(
+            "GET",
+            "/api/albums/",
+            query = mapOf("page" to page.toString(), "pageSize" to pageSize.toString())
+        )
+        val data = res.getJSONObject("data")
+        val arr = data.optJSONArray("list")
+        val list = if (arr != null) {
+            (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(CollectionCard::fromJson) }
+        } else emptyList()
+        return PagedList(list, Pagination.fromJson(data.optJSONObject("pagination")))
+    }
+
+    suspend fun getArtists(page: Int = 1, pageSize: Int = 40): PagedList<CollectionCard> {
+        // Verified backend quirk: /api/albums/featured returns Artists collection list
+        val res = executeJson(
+            "GET",
+            "/api/albums/featured",
+            query = mapOf("page" to page.toString(), "pageSize" to pageSize.toString())
+        )
+        val data = res.getJSONObject("data")
+        val arr = data.optJSONArray("list")
+        val list = if (arr != null) {
+            (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(CollectionCard::fromJson) }
+        } else emptyList()
+        return PagedList(list, Pagination.fromJson(data.optJSONObject("pagination")))
+    }
+
+    suspend fun getCollectionDetail(collectionId: String): CollectionDetail {
+        val res = executeJson("GET", "/api/albums/by-id/$collectionId")
+        val data = res.getJSONObject("data")
+        return CollectionDetail(
+            info = CollectionCard.fromJson(data.getJSONObject("info")),
+            tracks = data.optJSONArray("tracks")?.toSongList().orEmpty()
+        )
+    }
+
+    // --- User Collections, Favorites, History & Play Events ---
+
+    suspend fun getCollectionSummary(): CollectionSummary {
+        val res = executeJson("GET", "/api/user/collection-summary")
+        val cols = res.optJSONObject("data")?.optJSONObject("collections") ?: return CollectionSummary()
+        fun parse(key: String): CollectionSummaryEntry? {
+            val o = cols.optJSONObject(key) ?: return null
+            val cnt = if (o.isNull("count")) null else o.optInt("count")
+            return CollectionSummaryEntry(o.optString("status", "unavailable"), cnt)
+        }
+        return CollectionSummary(
+            favorites = parse("favorites"),
+            playlists = parse("playlists"),
+            history = parse("history")
+        )
+    }
+
+    suspend fun getFavorites(page: Int = 1, pageSize: Int = 200): PagedList<Song> {
+        val res = executeJson(
+            "GET",
+            "/api/user/favorites",
+            query = mapOf("page" to page.toString(), "pageSize" to pageSize.coerceIn(1, 200).toString())
+        )
+        val data = res.getJSONObject("data")
+        return PagedList(
+            list = data.optJSONArray("list")?.toSongList().orEmpty(),
+            pagination = Pagination.fromJson(data.optJSONObject("pagination"))
+        )
+    }
+
+    suspend fun toggleFavorite(songId: String): Boolean {
+        val res = executeJson(
+            "POST",
+            "/api/player/interactions/favorite",
+            jsonBody = JSONObject().put("id", songId)
+        )
+        return res.getJSONObject("data").optBoolean("isFavorite", false)
+    }
+
+    suspend fun getPlayHistory(page: Int = 1, pageSize: Int = 40): PagedList<Song> {
+        val res = executeJson(
+            "GET",
+            "/api/user/history",
+            query = mapOf("page" to page.toString(), "pageSize" to pageSize.coerceIn(1, 200).toString())
+        )
+        val data = res.getJSONObject("data")
+        return PagedList(
+            list = data.optJSONArray("list")?.toSongList().orEmpty(),
+            pagination = Pagination.fromJson(data.optJSONObject("pagination"))
+        )
+    }
+
+    suspend fun reportPlayEvent(songId: String, eventId: String, listenedSeconds: Double) {
+        executeJson(
+            "POST",
+            "/api/user/play-events",
+            jsonBody = JSONObject().apply {
+                put("songId", songId)
+                put("eventId", eventId)
+                put("listenedSeconds", listenedSeconds)
+            }
+        )
+    }
+
+    // --- Search ---
+
+    suspend fun search(
+        query: String,
+        artist: String? = null,
+        page: Int = 1,
+        pageSize: Int = 20
+    ): SearchResponse {
+        val res = executeJson(
+            "GET",
+            "/api/search/",
+            query = buildMap {
+                put("q", query.trim())
+                if (!artist.isNullOrBlank()) put("artist", artist.trim())
+                put("page", page.toString())
+                put("pageSize", pageSize.coerceIn(1, 100).toString())
+            }
+        )
+        val data = res.getJSONObject("data")
+        val songs = data.optJSONArray("songs")?.toSongList().orEmpty()
+        val artists = data.optJSONArray("artists")?.let { arr ->
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                SearchArtistItem(
+                    id = o.optString("id"),
+                    name = o.optString("name"),
+                    songCount = o.optInt("songCount", 0),
+                    coverUrl = o.optNullableString("coverUrl")
+                )
+            }
+        }.orEmpty()
+        val albums = data.optJSONArray("albums")?.let { arr ->
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                SearchAlbumItem(
+                    id = o.optString("id"),
+                    name = o.optString("name"),
+                    artist = o.optString("artist", ""),
+                    songCount = o.optInt("songCount", 0),
+                    coverUrl = o.optNullableString("coverUrl")
+                )
+            }
+        }.orEmpty()
+        val playlists = data.optJSONArray("playlists")?.let { arr ->
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                SearchPlaylistItem(
+                    id = o.optString("id"),
+                    name = o.optString("name"),
+                    trackCount = o.optInt("trackCount", 0),
+                    coverUrl = o.optNullableString("coverUrl")
+                )
+            }
+        }.orEmpty()
+        val songsPage = Pagination.fromJson(data.optJSONObject("pagination")?.optJSONObject("songs"))
+        return SearchResponse(songs, artists, albums, playlists, songsPage)
+    }
+
+    suspend fun getSearchSuggestions(query: String): List<SearchSuggestion> {
+        if (query.isBlank()) return emptyList()
+        val res = executeJson("GET", "/api/search/suggest", query = mapOf("q" to query.trim()))
+        val arr = res.optJSONObject("data")?.optJSONArray("suggestions") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val target = o.optJSONObject("target")
+            SearchSuggestion(
+                type = o.optString("type", "song"),
+                label = o.optString("label"),
+                query = target?.optString("q").orEmpty().ifBlank { o.optString("label") },
+                artist = target?.optNullableString("artist")
+            )
+        }
+    }
+
+    suspend fun getHotSearch(): List<HotSearchItem> {
+        val res = executeJson("GET", "/api/search/hot")
+        val arr = res.optJSONArray("data") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            HotSearchItem(
+                rank = o.optInt("rank", i + 1),
+                keyword = o.optString("keyword"),
+                badge = o.optNullableString("badge")
+            )
+        }
+    }
+
+    suspend fun getSearchHistory(): List<String> {
+        val res = executeJson("GET", "/api/user/search-history")
+        val arr = res.optJSONObject("data")?.optJSONArray("list") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
+    }
+
+    suspend fun addSearchHistory(keyword: String): List<String> {
+        val res = executeJson(
+            "POST",
+            "/api/user/search-history",
+            jsonBody = JSONObject().put("keyword", keyword.trim())
+        )
+        val arr = res.optJSONObject("data")?.optJSONArray("list") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
+    }
+
+    suspend fun clearSearchHistory() {
+        executeJson("DELETE", "/api/user/search-history")
+    }
+
+    // --- Playlists ---
+
+    suspend fun getPlaylists(): List<Playlist> {
+        val res = executeJson("GET", "/api/playlists/")
+        val arr = res.optJSONArray("data") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(Playlist::fromJson) }
+    }
+
+    suspend fun getPlaylistDetail(playlistId: String): PlaylistDetail {
+        val res = executeJson("GET", "/api/playlists/$playlistId")
+        val data = res.getJSONObject("data")
+        return PlaylistDetail(
+            info = Playlist.fromJson(data.getJSONObject("info")),
+            tracks = data.optJSONArray("tracks")?.toSongList().orEmpty()
+        )
+    }
+
+    suspend fun createPlaylist(name: String, description: String = ""): Playlist {
+        val res = executeJson(
+            "POST",
+            "/api/playlists/",
+            jsonBody = JSONObject().apply {
+                put("name", name.trim())
+                if (description.isNotBlank()) put("description", description.trim())
+            }
+        )
+        val data = res.getJSONObject("data")
+        return Playlist(
+            id = data.getString("id"),
+            name = data.getString("name"),
+            description = description.trim()
+        )
+    }
+
+    suspend fun updatePlaylist(
+        playlistId: String,
+        name: String? = null,
+        description: String? = null,
+        coverSource: String? = null,
+        coverSongId: String? = null
+    ): Playlist {
+        val body = JSONObject().apply {
+            if (name != null) put("name", name.trim())
+            if (description != null) put("description", description.trim())
+            if (coverSource != null) put("coverSource", coverSource)
+            if (coverSongId != null) put("coverSongId", coverSongId)
+        }
+        val res = executeJson("PUT", "/api/playlists/$playlistId", jsonBody = body)
+        return Playlist.fromJson(res.getJSONObject("data"))
+    }
+
+    suspend fun deletePlaylist(playlistId: String) {
+        executeJson("DELETE", "/api/playlists/$playlistId")
+    }
+
+    suspend fun addTracksToPlaylist(playlistId: String, songIds: List<String>) {
+        executeJson(
+            "POST",
+            "/api/playlists/$playlistId/tracks",
+            jsonBody = JSONObject().put("ids", JSONArray(songIds))
+        )
+    }
+
+    suspend fun removeTracksFromPlaylist(playlistId: String, songIds: List<String>) {
+        executeJson(
+            "POST",
+            "/api/playlists/$playlistId/tracks/remove",
+            jsonBody = JSONObject().put("ids", JSONArray(songIds))
+        )
+    }
+
+    // --- Player Transport ---
+
+    suspend fun getPlaybackTransport(songId: String, mode: TransportMode): PlaybackTransport {
+        val res = executeJson(
+            "GET",
+            "/api/player/transport",
+            query = mapOf("id" to songId, "mode" to mode.apiValue),
+            includeAuth = false
+        )
+        val data = res.getJSONObject("data")
+        return PlaybackTransport(
+            songId = data.optString("songId", songId),
+            playbackUrl = resolveUrl(data.getString("playbackUrl"))
+                ?: buildDirectStreamUrl(songId, mode, false),
+            completeUrl = resolveUrl(data.getString("completeUrl"))
+                ?: buildDirectStreamUrl(songId, TransportMode.PROXY, true),
+            maxCacheBytes = data.optLong("maxCacheBytes", 268435456L),
+            requestedMode = data.optString("requestedMode", mode.apiValue)
+        )
+    }
+
+    // --- Lyrics (with bounded 503/504 Retry-After support) ---
+
+    suspend fun fetchLyrics(trackId: String): LyricsResult {
+        var attempt = 0
+        while (attempt < 3) {
+            try {
+                val res = executeJson(
+                    "GET",
+                    "/api/lyrics/fetch",
+                    query = mapOf("trackId" to trackId),
+                    includeAuth = false
+                )
+                val data = res.getJSONObject("data")
+                val status = data.optString("status", "not_found")
+                val format = data.optString("format", "none")
+                val content = data.optNullableString("lrcContent")
+                val source = data.optNullableString("source")
+                val parsed = if (format == "lrc" && !content.isNullOrBlank()) parseLrc(content) else emptyList()
+                val plain = if (parsed.isEmpty() && !content.isNullOrBlank()) {
+                    content.lines().map { it.trim() }.filter { it.isNotEmpty() }
+                } else emptyList()
+                return LyricsResult(
+                    status = status,
+                    trackId = trackId,
+                    lrcContent = content,
+                    source = source,
+                    format = format,
+                    lines = parsed,
+                    plainLines = plain
+                )
+            } catch (e: ApiException) {
+                if ((e.httpStatus == 503 || e.httpStatus == 504 || e.bizCode == 50301 || e.bizCode == 50401) && attempt < 2) {
+                    attempt++
+                    delay(1200L * attempt)
+                    continue
+                }
+                return LyricsResult(
+                    status = "error",
+                    trackId = trackId,
+                    lrcContent = null,
+                    source = null,
+                    format = "none",
+                    errorMessage = e.message
+                )
+            } catch (e: Exception) {
+                return LyricsResult(
+                    status = "error",
+                    trackId = trackId,
+                    lrcContent = null,
+                    source = null,
+                    format = "none",
+                    errorMessage = e.message ?: "歌词获取失败"
+                )
+            }
+        }
+        return LyricsResult("not_found", trackId, null, null, "none")
+    }
+
+    suspend fun saveManualLyrics(songId: String, lrcContent: String) {
+        executeJson(
+            "POST",
+            "/api/library/songs/$songId/lyrics",
+            jsonBody = JSONObject().put("lrcContent", lrcContent)
+        )
+    }
+
+    suspend fun deleteManualLyrics(songId: String) {
+        executeJson("DELETE", "/api/library/songs/$songId/lyrics")
+    }
+
+    // --- Shares ---
+
+    suspend fun createShare(songId: String): ShareResult {
+        val res = executeJson(
+            "POST",
+            "/api/shares",
+            jsonBody = JSONObject().put("songId", songId)
+        )
+        val data = res.getJSONObject("data")
+        return ShareResult(
+            shareId = data.optString("shareId"),
+            shareToken = data.getString("shareToken"),
+            pagePath = data.optString("pagePath", "share/${data.getString("shareToken")}"),
+            expiresAt = data.optLong("expiresAt", 0L)
+        )
+    }
+
+    // --- Metadata Editor ---
+
+    suspend fun getMetadataEditor(songId: String): MetadataEditorData {
+        val res = executeJson("GET", "/api/library/songs/$songId/metadata-editor")
+        val data = res.getJSONObject("data")
+        val song = Song.fromJson(data.getJSONObject("song"))
+        val cover = data.optJSONObject("cover")
+        return MetadataEditorData(
+            song = song,
+            coverUrl = cover?.optNullableString("url") ?: song.coverUrl,
+            coverSource = cover?.optNullableString("source") ?: song.coverSource,
+            coverState = cover?.optNullableString("state") ?: song.coverState,
+            version = cover?.optInt("version", song.coverVersion) ?: song.coverVersion,
+            canRestore = cover?.optBoolean("canRestore", false) ?: false,
+            restoreSource = cover?.optNullableString("restoreSource")
+        )
+    }
+
+    suspend fun saveMetadataEditor(
+        songId: String,
+        expectedVersion: Int,
+        title: String,
+        artist: String,
+        album: String,
+        genre: String?,
+        year: String?,
+        trackNumber: Int?
+    ): Song {
+        val patch = JSONObject().apply {
+            put("title", title.trim())
+            put("artist", artist.trim())
+            put("album", album.trim())
+            if (genre != null) put("genre", genre.trim())
+            if (!year.isNullOrBlank()) put("year", year.trim())
+            if (trackNumber != null) put("trackNumber", trackNumber)
+        }
+        val body = JSONObject().apply {
+            put("mode", "db_only")
+            put("expectedVersion", expectedVersion)
+            put("patch", patch)
+            put("coverAction", "keep")
+        }
+        val res = executeJson("PUT", "/api/library/songs/$songId/metadata-editor", jsonBody = body)
+        return Song.fromJson(res.getJSONObject("data").getJSONObject("song"))
+    }
+
+    // --- Storage Sources ---
+
+    suspend fun getStorageSources(): List<StorageSource> {
+        val res = executeJson("GET", "/api/storage/sources")
+        val arr = res.optJSONArray("data") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(StorageSource::fromJson) }
+    }
+
+    suspend fun testStorageSource(type: String, config: JSONObject): Pair<Boolean, String> {
+        val res = executeJson(
+            "POST",
+            "/api/storage/sources/test",
+            jsonBody = JSONObject().apply {
+                put("type", type)
+                put("config", config)
+            }
+        )
+        val data = res.getJSONObject("data")
+        val ok = data.optBoolean("success", false)
+        val msg = data.optString("message", if (ok) "连接成功" else "连接失败")
+        return ok to msg
+    }
+
+    suspend fun addStorageSource(name: String, type: String, config: JSONObject): StorageSource {
+        val res = executeJson(
+            "POST",
+            "/api/storage/sources",
+            jsonBody = JSONObject().apply {
+                put("name", name.trim())
+                put("type", type)
+                put("config", config)
+            }
+        )
+        return StorageSource.fromJson(res.getJSONObject("data"))
+    }
+
+    suspend fun deleteStorageSource(sourceId: String, cleanupData: Boolean = true) {
+        executeJson(
+            "DELETE",
+            "/api/storage/sources/$sourceId",
+            query = mapOf("cleanupData" to cleanupData.toString())
+        )
+    }
+}

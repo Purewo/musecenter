@@ -60,3 +60,12 @@ env/
 # OS
 .DS_Store
 Thumbs.db
+
+
+# Android Native App
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+android/*.iml

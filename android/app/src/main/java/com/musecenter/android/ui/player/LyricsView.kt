@@ -1,0 +1,355 @@
+package com.musecenter.android.ui.player
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.musecenter.android.data.model.LyricsResult
+import com.musecenter.android.data.model.activeLyricIndex
+import kotlinx.coroutines.delay
+import kotlin.math.abs
+
+/**
+ * MuseCenter signature Lyrics view:
+ * - 38% viewport focal alignment
+ * - 3-second manual scroll pause before gently returning to the active line
+ * - 0.25s anticipation & click-to-seek on any timed lyric line
+ * - Gentle "纯音乐，请欣赏" instrumental empty state
+ */
+@Composable
+fun FullLyricsView(
+    lyrics: LyricsResult?,
+    isLoading: Boolean,
+    positionMs: Long,
+    canEditLyrics: Boolean,
+    onSeekToMs: (Long) -> Unit,
+    onRetry: () -> Unit,
+    onEditLyrics: () -> Unit,
+    onTapBackground: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // Subtle source badge & optional admin lyrics editor button
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val sourceLabel = when (lyrics?.source?.lowercase()) {
+                "manual" -> "USER LYRICS"
+                "aggregated" -> "AUTO LYRICS"
+                else -> "LYRICS"
+            }
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.1f))
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = sourceLabel,
+                    color = Color.White.copy(alpha = 0.65f),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.2.sp
+                )
+            }
+            if (canEditLyrics) {
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.12f))
+                        .clickable(onClick = onEditLyrics)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(Icons.Rounded.EditNote, contentDescription = null, tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(14.dp))
+                    Text("编辑歌词", color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentAlignment = Alignment.Center
+        ) {
+            when {
+                isLoading -> {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator(color = Color.White.copy(alpha = 0.8f), strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
+                        Spacer(Modifier.height(12.dp))
+                        Text("正在寻找歌词...", color = Color.White.copy(alpha = 0.6f), style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                lyrics == null || lyrics.status == "error" -> {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = onTapBackground
+                            )
+                            .padding(32.dp)
+                    ) {
+                        Text(
+                            text = lyrics?.errorMessage ?: "暂时未能加载歌词",
+                            color = Color.White.copy(alpha = 0.7f),
+                            style = MaterialTheme.typography.bodyMedium,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        OutlinedButton(
+                            onClick = onRetry,
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.3f))
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("重新获取")
+                        }
+                    }
+                }
+                lyrics.lines.isNotEmpty() -> {
+                    SyncedLyricsList(
+                        lyrics = lyrics,
+                        positionMs = positionMs,
+                        onSeekToMs = onSeekToMs,
+                        onTapEmpty = onTapBackground
+                    )
+                }
+                lyrics.plainLines.isNotEmpty() -> {
+                    PlainLyricsList(
+                        lines = lyrics.plainLines,
+                        onTapEmpty = onTapBackground
+                    )
+                }
+                else -> {
+                    // MuseCenter signature gentle instrumental copy
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = onTapBackground
+                            )
+                            .padding(32.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.MusicNote,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.45f),
+                            modifier = Modifier.size(36.dp)
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            text = "纯音乐，请欣赏",
+                            color = Color.White.copy(alpha = 0.85f),
+                            style = MaterialTheme.typography.titleMedium,
+                            letterSpacing = 1.sp
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "轻触返回封面舞台",
+                            color = Color.White.copy(alpha = 0.42f),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SyncedLyricsList(
+    lyrics: LyricsResult,
+    positionMs: Long,
+    onSeekToMs: (Long) -> Unit,
+    onTapEmpty: () -> Unit
+) {
+    val listState = rememberLazyListState()
+    var viewportHeightPx by remember { mutableIntStateOf(0) }
+    var userScrollUntilMs by remember { mutableLongStateOf(0L) }
+    var hasInitialPainted by remember(lyrics.trackId) { mutableStateOf(false) }
+
+    val activeIdx = remember(lyrics.lines, positionMs) {
+        activeLyricIndex(lyrics.lines, positionMs / 1000.0, anticipationSec = 0.25)
+    }
+
+    // Pause auto-scroll for 3000ms whenever the user manually scrolls
+    val nestedScroll = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: NestedScrollSource): androidx.compose.ui.geometry.Offset {
+                if (source == NestedScrollSource.UserInput) {
+                    userScrollUntilMs = System.currentTimeMillis() + 3000L
+                }
+                return androidx.compose.ui.geometry.Offset.Zero
+            }
+        }
+    }
+
+    // Gently return to active line after 3 seconds of inactivity
+    LaunchedEffect(userScrollUntilMs, activeIdx, viewportHeightPx) {
+        if (activeIdx < 0 || viewportHeightPx <= 0) return@LaunchedEffect
+        val waitMs = userScrollUntilMs - System.currentTimeMillis()
+        if (waitMs > 0L) {
+            delay(waitMs)
+        }
+        val focalOffset = -(viewportHeightPx * 0.36f).toInt()
+        if (!hasInitialPainted) {
+            hasInitialPainted = true
+            listState.scrollToItem(activeIdx, focalOffset)
+        } else {
+            listState.animateScrollToItem(activeIdx, focalOffset)
+        }
+    }
+
+    LazyColumn(
+        state = listState,
+        contentPadding = PaddingValues(top = 120.dp, bottom = 180.dp, start = 24.dp, end = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .onSizeChanged { viewportHeightPx = it.height }
+            .nestedScroll(nestedScroll)
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0.0f to Color.Transparent,
+                        0.12f to Color.Black,
+                        0.86f to Color.Black,
+                        1.0f to Color.Transparent
+                    ),
+                    blendMode = BlendMode.DstIn
+                )
+            }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onTapEmpty
+            )
+    ) {
+        itemsIndexed(lyrics.lines) { idx, line ->
+            val isActive = idx == activeIdx
+            val dist = if (activeIdx >= 0) abs(idx - activeIdx) else 1
+            val targetAlpha = when {
+                isActive -> 1f
+                dist <= 1 -> 0.56f
+                dist <= 2 -> 0.38f
+                else -> 0.24f
+            }
+            val animatedAlpha by animateFloatAsState(targetAlpha, tween(260), label = "l_alpha")
+            val animatedScale by animateFloatAsState(if (isActive) 1.06f else 0.96f, tween(260), label = "l_scale")
+
+            Text(
+                text = line.text,
+                color = Color.White,
+                fontSize = if (isActive) 21.sp else 17.sp,
+                lineHeight = if (isActive) 30.sp else 25.sp,
+                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .scale(animatedScale)
+                    .alpha(animatedAlpha)
+                    .clip(CircleShape)
+                    .clickable {
+                        userScrollUntilMs = 0L
+                        onSeekToMs((line.timeSec * 1000.0).toLong())
+                    }
+                    .padding(vertical = 4.dp, horizontal = 8.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlainLyricsList(
+    lines: List<String>,
+    onTapEmpty: () -> Unit
+) {
+    LazyColumn(
+        contentPadding = PaddingValues(top = 24.dp, bottom = 100.dp, start = 24.dp, end = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onTapEmpty
+            )
+    ) {
+        item {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "纯文本歌词 · 无时间轴，可自由滑动阅读",
+                    color = Color.White.copy(alpha = 0.5f),
+                    fontSize = 11.sp,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                )
+            }
+        }
+        itemsIndexed(lines) { _, line ->
+            Text(
+                text = line,
+                color = Color.White.copy(alpha = 0.85f),
+                fontSize = 16.sp,
+                lineHeight = 25.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
