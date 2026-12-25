@@ -650,7 +650,7 @@ private fun SingleSongScrapeDialog(
  * Unified destination picker for transferring a Kugou song to an existing cloud source (same model as upload).
  */
 @Composable
-private fun KugouTransferDestinationDialog(
+fun KugouTransferDestinationDialog(
     song: Song,
     repo: MuseRepository,
     onDismiss: () -> Unit,

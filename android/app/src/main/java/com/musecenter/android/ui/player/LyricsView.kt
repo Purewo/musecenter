@@ -32,6 +32,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -221,14 +222,19 @@ private fun SyncedLyricsList(
         }
     }
 
-    // Gently return to active line after 3 seconds of inactivity
-    LaunchedEffect(userScrollUntilMs, activeIdx, viewportHeightPx) {
+    val topPadDp = if (compact) 36.dp else 56.dp
+    val bottomPadDp = if (compact) 72.dp else 180.dp
+    val topPadPx = with(LocalDensity.current) { topPadDp.roundToPx() }
+
+    // Gently return to active line at optical vertical center (~42% top -> ~45% center, level with Vinyl stage)
+    LaunchedEffect(userScrollUntilMs, activeIdx, viewportHeightPx, topPadPx) {
         if (activeIdx < 0 || viewportHeightPx <= 0) return@LaunchedEffect
         val waitMs = userScrollUntilMs - System.currentTimeMillis()
         if (waitMs > 0L) {
             delay(waitMs)
         }
-        val focalOffset = -(viewportHeightPx * 0.36f).toInt()
+        val targetTopPx = (viewportHeightPx * 0.42f).toInt()
+        val focalOffset = -(targetTopPx - topPadPx).coerceAtLeast(0)
         if (!hasInitialPainted) {
             hasInitialPainted = true
             listState.scrollToItem(activeIdx, focalOffset)
@@ -240,10 +246,10 @@ private fun SyncedLyricsList(
     LazyColumn(
         state = listState,
         contentPadding = PaddingValues(
-            top = if (compact) 48.dp else 120.dp,
-            bottom = if (compact) 64.dp else 180.dp,
-            start = if (compact) 14.dp else 24.dp,
-            end = if (compact) 14.dp else 24.dp
+            top = topPadDp,
+            bottom = bottomPadDp,
+            start = if (compact) 12.dp else 20.dp,
+            end = if (compact) 12.dp else 20.dp
         ),
         verticalArrangement = Arrangement.spacedBy(if (compact) 11.dp else 18.dp),
         modifier = Modifier

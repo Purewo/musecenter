@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -71,6 +72,7 @@ fun NowPlayingFullScreen(
     onRetryLyrics: (String) -> Unit,
     onPreviewLyrics: (String, LyricsResult) -> Unit,
     onLyricsSaved: (String, String) -> Unit,
+    onLyricsDeleted: (String) -> Unit,
     onPlayFromQueue: (Song) -> Unit,
     onRemoveFromQueue: (String) -> Unit,
     onClearQueue: () -> Unit,
@@ -81,54 +83,21 @@ fun NowPlayingFullScreen(
     val song = playback.currentSong ?: return
     val coverUrl = remember(song.coverUrl) { coverResolver(song.coverUrl) }
     val layout = LocalAdaptiveLayout.current
-    val scope = rememberCoroutineScope()
 
     var showLyrics by remember(song.id) { mutableStateOf(false) }
-    var theaterRightTab by remember { mutableStateOf(0) } // 0 = Lyrics, 1 = Queue
     var showModeSheet by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
     var showSleepSheet by remember { mutableStateOf(false) }
     var showLyricSearchSidebar by remember(song.id) { mutableStateOf(false) }
-    var isSavingLyrics by remember(song.id) { mutableStateOf(false) }
+    var showTransferDialog by remember(song.id) { mutableStateOf(false) }
 
-    val isLyricsSaved = playback.lyrics?.source.equals("Manual", ignoreCase = true)
-    val currentLrcContent = playback.lyrics?.lrcContent?.takeIf { it.isNotBlank() }
-
-    fun saveCurrentLyricsPermanently() {
-        if (song.isKugouOnline) {
-            repo.emitToast("请先转存到云盘后再保存歌词", ToastStyle.INFO)
-            return
-        }
-        val content = currentLrcContent
-        if (content.isNullOrBlank()) {
-            showLyricSearchSidebar = true
-            return
-        }
-        if (!isAdmin) {
-            repo.emitToast("需要管理员权限才能永久保存歌词", ToastStyle.WARNING)
-            return
-        }
-        if (isSavingLyrics) return
-        scope.launch {
-            isSavingLyrics = true
-            runCatching { repo.api.saveManualLyrics(song.id, content) }
-                .onSuccess {
-                    onLyricsSaved(song.id, content)
-                    repo.emitToast("歌词已永久保存到云端", ToastStyle.SUCCESS)
-                }
-                .onFailure {
-                    repo.emitToast(it.message ?: "保存歌词失败", ToastStyle.ERROR)
-                }
-            isSavingLyrics = false
-        }
-    }
-
-    fun onCloudIconClick() {
-        when {
-            song.isKugouOnline -> repo.emitToast("在线曲目暂不支持保存，请先转存到云盘", ToastStyle.INFO)
-            isLyricsSaved -> repo.emitToast("歌词已永久保存（长按云朵可重新搜索匹配）", ToastStyle.INFO)
-            currentLrcContent != null -> saveCurrentLyricsPermanently()
-            else -> showLyricSearchSidebar = true
+    fun onSongCloudClick() {
+        if (!song.isKugouOnline) {
+            repo.emitToast("已在您的云盘曲库中", ToastStyle.INFO)
+        } else if (!isAdmin) {
+            repo.emitToast("需要管理员权限才能转存到云盘", ToastStyle.WARNING)
+        } else {
+            showTransferDialog = true
         }
     }
 
@@ -184,16 +153,16 @@ fun NowPlayingFullScreen(
         if (layout.useTheaterPlayer) {
             TheaterNowPlayingLayout(
                 song = song,
+                repo = repo,
                 coverUrl = coverUrl,
                 playback = playback,
                 envelopeTheme = envelopeTheme,
                 dominantColor = dominantColor,
                 isFavorite = isFavorite,
-                isLyricsSaved = isLyricsSaved,
-                isSavingLyrics = isSavingLyrics,
+                isAdmin = isAdmin,
                 compact = layout.isCompactLandscape,
-                rightTab = theaterRightTab,
-                onSelectRightTab = { theaterRightTab = it },
+                showLyricSearch = showLyricSearchSidebar,
+                onSetShowLyricSearch = { showLyricSearchSidebar = it },
                 currentFraction = currentFraction,
                 displayPositionMs = displayPositionMs,
                 durationMs = durationMs,
@@ -202,8 +171,8 @@ fun NowPlayingFullScreen(
                 onOpenModeSheet = { showModeSheet = true },
                 onOpenSleepSheet = { showSleepSheet = true },
                 onOpenSongActions = { onOpenSongActions(song) },
-                onCloudClick = { onCloudIconClick() },
-                onOpenLyricSearch = { showLyricSearchSidebar = true },
+                onOpenQueue = { showQueueSheet = !showQueueSheet },
+                onSongCloudClick = { onSongCloudClick() },
                 onSeekFractionChange = {
                     isSeeking = true
                     seekFraction = it
@@ -219,9 +188,9 @@ fun NowPlayingFullScreen(
                 onCyclePlayMode = onCyclePlayMode,
                 onToggleFavorite = onToggleFavorite,
                 onRetryLyrics = { onRetryLyrics(song.id) },
-                onPlayFromQueue = onPlayFromQueue,
-                onRemoveFromQueue = onRemoveFromQueue,
-                onClearQueue = onClearQueue
+                onPreviewLyrics = { res -> onPreviewLyrics(song.id, res) },
+                onLyricsSaved = { lrc -> onLyricsSaved(song.id, lrc) },
+                onLyricsDeleted = { onLyricsDeleted(song.id) }
             )
         } else {
             Column(
@@ -405,14 +374,10 @@ fun NowPlayingFullScreen(
                             modifier = Modifier.weight(1f, fill = false)
                         )
                         QualityPillBadge(song.qualityBadge, isLossless = song.isLossless, darkSurface = true)
-                        if (!song.isKugouOnline) {
-                            LyricsCloudSaveIcon(
-                                isSaved = isLyricsSaved,
-                                isSaving = isSavingLyrics,
-                                onClick = { onCloudIconClick() },
-                                onLongClick = { showLyricSearchSidebar = true }
-                            )
-                        }
+                        SongCloudLibraryIcon(
+                            inCloud = !song.isKugouOnline,
+                            onClick = { onSongCloudClick() }
+                        )
                     }
                     Spacer(Modifier.height(3.dp))
                     Text(
@@ -629,52 +594,113 @@ fun NowPlayingFullScreen(
                     Icon(Icons.Rounded.SkipNext, contentDescription = "下一首", tint = Color.White, modifier = Modifier.size(30.dp))
                 }
 
-                SculptedGlassIconButton(onClick = { showQueueSheet = true }, size = 44.dp) {
+                SculptedGlassIconButton(onClick = { showQueueSheet = !showQueueSheet }, size = 44.dp) {
                     Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "播放队列", tint = Color.White.copy(alpha = 0.88f), modifier = Modifier.size(21.dp))
                 }
             }
         }
         }
 
-        // Right-Side Lyric Search & Live Preview Sidebar
+        // Phone Portrait Slide-Over Lyric Search Sidebar (Theater mode renders it inline beside shifted lyrics!)
+        if (!layout.useTheaterPlayer) {
+            AnimatedVisibility(
+                visible = showLyricSearchSidebar,
+                enter = fadeIn(tween(220)),
+                exit = fadeOut(tween(180))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.56f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { showLyricSearchSidebar = false }
+                        )
+                )
+            }
+            AnimatedVisibility(
+                visible = showLyricSearchSidebar,
+                enter = slideInHorizontally(initialOffsetX = { it }, animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
+                exit = slideOutHorizontally(targetOffsetX = { it }, animationSpec = tween(220)) + fadeOut(),
+                modifier = Modifier.align(Alignment.CenterEnd)
+            ) {
+                LyricSearchSidebar(
+                    song = song,
+                    repo = repo,
+                    isAdmin = isAdmin,
+                    currentLyricLine = currentLyricLine,
+                    showPreviewStrip = true,
+                    onSelectLyrics = { result ->
+                        onPreviewLyrics(song.id, result)
+                        showLyrics = true
+                    },
+                    onLyricsSaved = { lrc -> onLyricsSaved(song.id, lrc) },
+                    onLyricsDeleted = { onLyricsDeleted(song.id) },
+                    onClose = { showLyricSearchSidebar = false },
+                    modifier = Modifier.fillMaxWidth(0.90f).fillMaxHeight()
+                )
+            }
+        }
+
+        // Web-Inspired Floating Frosted Obsidian Playback Queue Overlay
         AnimatedVisibility(
-            visible = showLyricSearchSidebar,
-            enter = fadeIn(tween(220)),
-            exit = fadeOut(tween(180))
+            visible = showQueueSheet,
+            enter = fadeIn(tween(200)),
+            exit = fadeOut(tween(160))
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = if (layout.isWide) 0.34f else 0.56f))
+                    .background(Color.Black.copy(alpha = if (layout.useTheaterPlayer) 0.22f else 0.45f))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = { showLyricSearchSidebar = false }
+                        onClick = { showQueueSheet = false }
                     )
             )
         }
         AnimatedVisibility(
-            visible = showLyricSearchSidebar,
-            enter = slideInHorizontally(initialOffsetX = { it }, animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
-            exit = slideOutHorizontally(targetOffsetX = { it }, animationSpec = tween(220)) + fadeOut(),
-            modifier = Modifier.align(Alignment.CenterEnd)
+            visible = showQueueSheet,
+            enter = slideInHorizontally(
+                initialOffsetX = { it / 2 },
+                animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)
+            ) + fadeIn(tween(220)),
+            exit = slideOutHorizontally(targetOffsetX = { it / 2 }, animationSpec = tween(200)) + fadeOut(tween(160)),
+            modifier = Modifier
+                .align(if (layout.useTheaterPlayer) Alignment.BottomEnd else Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(
+                    end = if (layout.useTheaterPlayer) 18.dp else 14.dp,
+                    start = if (layout.useTheaterPlayer) 0.dp else 14.dp,
+                    bottom = if (layout.useTheaterPlayer) (if (layout.isCompactLandscape) 12.dp else 22.dp) else 16.dp
+                )
         ) {
-            LyricSearchSidebar(
-                song = song,
-                repo = repo,
-                currentLyricLine = currentLyricLine,
-                isLyricsSaved = isLyricsSaved,
-                isSavingLyrics = isSavingLyrics,
-                hasLyricsContent = currentLrcContent != null,
-                isWide = layout.isWide,
-                onSelectLyrics = { result ->
-                    onPreviewLyrics(song.id, result)
-                    if (!layout.useTheaterPlayer) showLyrics = true
-                },
-                onSaveCurrentLyrics = { saveCurrentLyricsPermanently() },
-                onClose = { showLyricSearchSidebar = false }
+            FloatingWebQueueCard(
+                currentSong = song,
+                queue = playback.queue,
+                playNextIds = playback.playNextIds,
+                playMode = playback.playMode,
+                isPlaying = playback.isPlaying,
+                coverResolver = coverResolver,
+                isWide = layout.useTheaterPlayer,
+                compactHeight = layout.isCompactLandscape,
+                onPlay = onPlayFromQueue,
+                onRemove = onRemoveFromQueue,
+                onClear = onClearQueue,
+                onCyclePlayMode = onCyclePlayMode,
+                onClose = { showQueueSheet = false }
             )
         }
+    }
+
+    if (showTransferDialog && song.isKugouOnline) {
+        KugouTransferDestinationDialog(
+            song = song,
+            repo = repo,
+            onDismiss = { showTransferDialog = false },
+            onQueued = { showTransferDialog = false }
+        )
     }
 
     // --- 8-Mode Visual Stage Picker Bottom Sheet ---
@@ -863,125 +889,6 @@ fun NowPlayingFullScreen(
             }
         }
     }
-
-    // --- Play Queue Bottom Sheet ---
-    if (showQueueSheet) {
-        var filter by remember { mutableStateOf("") }
-        val filteredQueue = remember(playback.queue, filter) {
-            val q = filter.trim().lowercase()
-            if (q.isEmpty()) playback.queue
-            else playback.queue.filter {
-                it.displayTitle.lowercase().contains(q) || it.displayArtist.lowercase().contains(q)
-            }
-        }
-        ModalBottomSheet(
-            onDismissRequest = { showQueueSheet = false },
-            containerColor = Color(0xFF0F172A),
-            contentColor = Color.White,
-            shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 520.dp)
-                    .navigationBarsPadding()
-                    .padding(horizontal = 18.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text("播放队列 (${playback.queue.size})", style = MaterialTheme.typography.titleLarge, color = Color.White)
-                        Text(playback.playMode.label, style = MaterialTheme.typography.bodySmall, color = Color(0xFF94A3B8))
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        TextButton(onClick = onCyclePlayMode) {
-                            Text("切换模式", color = Color(0xFF60A5FA))
-                        }
-                        TextButton(onClick = onClearQueue) {
-                            Text("清空", color = Color(0xFFFB7185))
-                        }
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = filter,
-                    onValueChange = { filter = it },
-                    placeholder = { Text("在队列中筛选歌曲...", color = Color(0xFF64748B)) },
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = Color(0xFF94A3B8)) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        focusedBorderColor = Color(0xFF60A5FA),
-                        unfocusedBorderColor = Color(0xFF1E293B),
-                        focusedContainerColor = Color(0xFF1E293B),
-                        unfocusedContainerColor = Color(0xFF1E293B)
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(10.dp))
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    contentPadding = PaddingValues(bottom = 20.dp)
-                ) {
-                    items(filteredQueue, key = { it.id }) { item ->
-                        val isCur = item.id == song.id
-                        val isUpNext = item.id in playback.playNextIds
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(if (isCur) Color(0x332563EB) else Color.Transparent)
-                                .clickable { onPlayFromQueue(item) }
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (isCur) {
-                                MiniEqualizerBars(isPlaying = playback.isPlaying, color = Color(0xFF60A5FA))
-                                Spacer(Modifier.width(10.dp))
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(
-                                        text = item.displayTitle,
-                                        color = if (isCur) Color(0xFF93C5FD) else Color.White,
-                                        fontWeight = if (isCur) FontWeight.Bold else FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                    if (isUpNext) {
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(Color(0x383B82F6))
-                                                .padding(horizontal = 5.dp, vertical = 1.dp)
-                                        ) {
-                                            Text("下一首", color = Color(0xFF93C5FD), fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                                        }
-                                    }
-                                }
-                                Text(
-                                    text = item.displayArtist,
-                                    color = Color(0xFF94A3B8),
-                                    fontSize = 12.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            IconButton(onClick = { onRemoveFromQueue(item.id) }, modifier = Modifier.size(34.dp)) {
-                                Icon(Icons.Rounded.Close, contentDescription = "移除", tint = Color(0xFF64748B), modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 /**
@@ -1035,24 +942,25 @@ private fun SculptedGlassIconButton(
 }
 
 /**
- * Dual-pane Theater Now Playing layout for Tablet & Phone Landscape:
- * - Left pane: Vinyl / Halo / WindLetter visual stage (auto-scaled) + transport controls (on tablet)
- * - Right pane: Always-visible live scrolling lyrics / inline queue switcher (+ compact controls on short phone landscape)
+ * Dual-pane / 3-pane Theater Now Playing layout for Tablet & Phone Landscape:
+ * - Top bar: Collapse (left), centered "播放 | 歌词" pill, top-right icon trio (Stage ✨, Sleep 🌙, More ⋯)
+ * - Clicking "歌词" smoothly shifts the live scrolling lyrics left and reveals the compact Lyric Search Sidebar
+ *   right beside it with ZERO overlap so the user can compare lyrics live line-by-line!
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TheaterNowPlayingLayout(
     song: Song,
+    repo: MuseRepository,
     coverUrl: String?,
     playback: PlaybackUiState,
     envelopeTheme: EnvelopeTheme,
     dominantColor: Color,
     isFavorite: Boolean,
-    isLyricsSaved: Boolean,
-    isSavingLyrics: Boolean,
+    isAdmin: Boolean,
     compact: Boolean,
-    rightTab: Int,
-    onSelectRightTab: (Int) -> Unit,
+    showLyricSearch: Boolean,
+    onSetShowLyricSearch: (Boolean) -> Unit,
     currentFraction: Float,
     displayPositionMs: Long,
     durationMs: Long,
@@ -1061,8 +969,8 @@ private fun TheaterNowPlayingLayout(
     onOpenModeSheet: () -> Unit,
     onOpenSleepSheet: () -> Unit,
     onOpenSongActions: () -> Unit,
-    onCloudClick: () -> Unit,
-    onOpenLyricSearch: () -> Unit,
+    onOpenQueue: () -> Unit,
+    onSongCloudClick: () -> Unit,
     onSeekFractionChange: (Float) -> Unit,
     onSeekFinished: () -> Unit,
     onSeekToMs: (Long) -> Unit,
@@ -1072,21 +980,39 @@ private fun TheaterNowPlayingLayout(
     onCyclePlayMode: () -> Unit,
     onToggleFavorite: () -> Unit,
     onRetryLyrics: () -> Unit,
-    onPlayFromQueue: (Song) -> Unit,
-    onRemoveFromQueue: (String) -> Unit,
-    onClearQueue: () -> Unit
+    onPreviewLyrics: (LyricsResult) -> Unit,
+    onLyricsSaved: (String) -> Unit,
+    onLyricsDeleted: () -> Unit
 ) {
+    val leftWeight by animateFloatAsState(
+        targetValue = if (showLyricSearch) 0.34f else 0.46f,
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow),
+        label = "theater_left_w"
+    )
+    val lyricsWeight by animateFloatAsState(
+        targetValue = if (showLyricSearch) 0.34f else 0.54f,
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow),
+        label = "theater_mid_w"
+    )
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
             .navigationBarsPadding()
             .displayCutoutPadding()
-            .padding(horizontal = if (compact) 14.dp else 26.dp, vertical = if (compact) 6.dp else 12.dp)
+            .padding(
+                start = if (compact) 12.dp else 22.dp,
+                end = if (showLyricSearch) 10.dp else (if (compact) 14.dp else 22.dp),
+                top = if (compact) 6.dp else 12.dp,
+                bottom = if (compact) 6.dp else 12.dp
+            )
     ) {
-        // Top Header Bar: Collapse (left), Lyrics/Queue Capsule (dead-center!), Stage Mode + Sleep + More (top-right!)
+        // Top Header Bar: Collapse (left), "播放 | 歌词" Capsule (dead-center!), Icon Trio (top-right!)
         Box(
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(end = if (showLyricSearch) 8.dp else 0.dp)
         ) {
             IconButton(
                 onClick = onCollapse,
@@ -1099,7 +1025,7 @@ private fun TheaterNowPlayingLayout(
                 Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "收起", tint = Color.White, modifier = Modifier.size(if (compact) 22.dp else 26.dp))
             }
 
-            // Dead-center Lyrics / Queue Segmented Capsule
+            // Dead-center "播放 | 歌词" Segmented Capsule (no count!)
             Row(
                 modifier = Modifier
                     .align(Alignment.Center)
@@ -1109,19 +1035,19 @@ private fun TheaterNowPlayingLayout(
                     .padding(3.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                listOf("歌词", "队列 (${playback.queue.size})").forEachIndexed { idx, label ->
-                    val sel = rightTab == idx
+                listOf("播放" to false, "歌词" to true).forEach { (label, opensSearch) ->
+                    val sel = showLyricSearch == opensSearch
                     Box(
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(if (sel) Color.White.copy(alpha = 0.24f) else Color.Transparent)
-                            .clickable { onSelectRightTab(idx) }
-                            .padding(horizontal = if (compact) 14.dp else 18.dp, vertical = if (compact) 5.dp else 6.dp)
+                            .clickable { onSetShowLyricSearch(opensSearch) }
+                            .padding(horizontal = if (compact) 16.dp else 22.dp, vertical = if (compact) 5.dp else 6.dp)
                     ) {
                         Text(
                             text = label,
                             color = if (sel) Color.White else Color.White.copy(alpha = 0.68f),
-                            fontSize = if (compact) 11.5.sp else 12.5.sp,
+                            fontSize = if (compact) 12.sp else 13.sp,
                             fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium
                         )
                     }
@@ -1165,168 +1091,139 @@ private fun TheaterNowPlayingLayout(
 
         Spacer(Modifier.height(if (compact) 4.dp else 10.dp))
 
-        // Main Dual-Pane Theater Body
+        // Main Adaptive Theater Body (smoothly shifts lyrics left & docks Lyric Search Sidebar on right with ZERO overlap!)
         Row(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(if (compact) 16.dp else 28.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 12.dp else (if (showLyricSearch) 14.dp else 24.dp)),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // LEFT PANE: Hero Visual Stage (+ Controls on Tablet)
-            Column(
-                modifier = Modifier
-                    .weight(if (compact) 0.42f else 0.47f)
-                    .fillMaxHeight(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Box(
+            // LEFT PANE: Hero Visual Stage (+ Controls on Tablet); collapses cleanly in narrow Phone Landscape when searching lyrics
+            if (!(compact && showLyricSearch)) {
+                Column(
                     modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    contentAlignment = Alignment.Center
+                        .weight(if (compact) 0.42f else leftWeight)
+                        .fillMaxHeight(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
                 ) {
-                    PlaybackModeStage(
-                        mode = playback.backgroundMode,
-                        song = song,
-                        coverFullUrl = coverUrl,
-                        isPlaying = playback.isPlaying,
-                        isAudiblyReady = playback.isAudiblyReady,
-                        envelopeTheme = envelopeTheme,
-                        dominantColor = dominantColor,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-
-                if (!compact) {
-                    // Full Tablet Metadata + Sculpted 3D Controls directly below Artwork
-                    Spacer(Modifier.height(10.dp))
-                    Row(
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(
-                                    text = song.displayTitle,
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                QualityPillBadge(song.qualityBadge, isLossless = song.isLossless, darkSurface = true)
-                                if (!song.isKugouOnline) {
-                                    LyricsCloudSaveIcon(
-                                        isSaved = isLyricsSaved,
-                                        isSaving = isSavingLyrics,
-                                        onClick = onCloudClick,
-                                        onLongClick = onOpenLyricSearch
-                                    )
-                                }
-                            }
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = "${song.displayArtist} · ${song.displayAlbum}",
-                                color = Color.White.copy(alpha = 0.68f),
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        SculptedGlassIconButton(
-                            onClick = onToggleFavorite,
-                            size = 40.dp,
-                            highlighted = isFavorite,
-                            highlightColor = Color(0xFFF43F5E)
-                        ) {
-                            Icon(
-                                if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                contentDescription = "喜欢",
-                                tint = if (isFavorite) Color(0xFFFB7185) else Color.White.copy(alpha = 0.88f),
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+                        PlaybackModeStage(
+                            mode = playback.backgroundMode,
+                            song = song,
+                            coverFullUrl = coverUrl,
+                            isPlaying = playback.isPlaying,
+                            isAudiblyReady = playback.isAudiblyReady,
+                            envelopeTheme = envelopeTheme,
+                            dominantColor = dominantColor,
+                            modifier = Modifier.fillMaxSize()
+                        )
                     }
 
-                    Spacer(Modifier.height(6.dp))
-                    TheaterProgressSlider(
-                        fraction = currentFraction,
-                        displayPositionMs = displayPositionMs,
-                        durationMs = durationMs,
-                        compact = false,
-                        onValueChange = onSeekFractionChange,
-                        onValueChangeFinished = onSeekFinished
-                    )
+                    if (!compact) {
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                    Text(
+                                        text = song.displayTitle,
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.headlineSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    QualityPillBadge(song.qualityBadge, isLossless = song.isLossless, darkSurface = true)
+                                    SongCloudLibraryIcon(
+                                        inCloud = !song.isKugouOnline,
+                                        onClick = onSongCloudClick
+                                    )
+                                }
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = "${song.displayArtist} · ${song.displayAlbum}",
+                                    color = Color.White.copy(alpha = 0.68f),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            SculptedGlassIconButton(
+                                onClick = onToggleFavorite,
+                                size = 40.dp,
+                                highlighted = isFavorite,
+                                highlightColor = Color(0xFFF43F5E)
+                            ) {
+                                Icon(
+                                    if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                    contentDescription = "喜欢",
+                                    tint = if (isFavorite) Color(0xFFFB7185) else Color.White.copy(alpha = 0.88f),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
 
-                    Spacer(Modifier.height(6.dp))
-                    TheaterTransportControls(
-                        playMode = playback.playMode,
-                        isPlaying = playback.isPlaying,
-                        isBuffering = playback.isBuffering,
-                        compact = false,
-                        onCyclePlayMode = onCyclePlayMode,
-                        onPrevious = onPrevious,
-                        onTogglePlay = onTogglePlay,
-                        onNext = onNext,
-                        onToggleQueue = { onSelectRightTab(if (rightTab == 1) 0 else 1) }
-                    )
+                        Spacer(Modifier.height(6.dp))
+                        TheaterProgressSlider(
+                            fraction = currentFraction,
+                            displayPositionMs = displayPositionMs,
+                            durationMs = durationMs,
+                            compact = false,
+                            onValueChange = onSeekFractionChange,
+                            onValueChangeFinished = onSeekFinished
+                        )
+
+                        Spacer(Modifier.height(6.dp))
+                        TheaterTransportControls(
+                            playMode = playback.playMode,
+                            isPlaying = playback.isPlaying,
+                            isBuffering = playback.isBuffering,
+                            compact = false,
+                            onCyclePlayMode = onCyclePlayMode,
+                            onPrevious = onPrevious,
+                            onTogglePlay = onTogglePlay,
+                            onNext = onNext,
+                            onToggleQueue = onOpenQueue
+                        )
+                    }
                 }
             }
 
-            // RIGHT PANE: Clean Airy Synced Lyrics / Inline Queue (+ Compact Controls on Phone Landscape)
+            // MIDDLE/RIGHT PANE: Live Synced Lyrics (100% unobstructed even while Lyric Search Sidebar is open!)
             Column(
                 modifier = Modifier
-                    .weight(if (compact) 0.58f else 0.53f)
+                    .weight(if (compact) (if (showLyricSearch) 0.48f else 0.58f) else lyricsWeight)
                     .fillMaxHeight()
             ) {
-                if (rightTab == 1) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        TextButton(
-                            onClick = onClearQueue,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
-                        ) {
-                            Text("清空队列", color = Color(0xFFFB7185), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-
-                // Live Lyrics OR Inline Queue Panel
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
                 ) {
-                    if (rightTab == 0) {
-                        FullLyricsView(
-                            lyrics = playback.lyrics,
-                            isLoading = playback.isLyricsLoading,
-                            positionMs = playback.positionMs,
-                            compact = compact,
-                            onSeekToMs = onSeekToMs,
-                            onRetry = onRetryLyrics,
-                            onOpenLyricSearch = onOpenLyricSearch,
-                            onTapBackground = {}
-                        )
-                    } else {
-                        TheaterInlineQueue(
-                            currentSong = song,
-                            queue = playback.queue,
-                            playNextIds = playback.playNextIds,
-                            isPlaying = playback.isPlaying,
-                            onPlay = onPlayFromQueue,
-                            onRemove = onRemoveFromQueue
-                        )
-                    }
+                    FullLyricsView(
+                        lyrics = playback.lyrics,
+                        isLoading = playback.isLyricsLoading,
+                        positionMs = playback.positionMs,
+                        compact = compact || showLyricSearch,
+                        onSeekToMs = onSeekToMs,
+                        onRetry = onRetryLyrics,
+                        onOpenLyricSearch = { onSetShowLyricSearch(true) },
+                        onTapBackground = {}
+                    )
                 }
 
-                // Compact Phone Landscape Metadata + Seek + Controls anchored neatly at bottom of Right Pane
+                // Compact Phone Landscape Metadata + Seek + Controls anchored neatly below Lyrics
                 if (compact) {
                     Row(
                         modifier = Modifier
@@ -1347,14 +1244,10 @@ private fun TheaterNowPlayingLayout(
                                     modifier = Modifier.weight(1f, fill = false)
                                 )
                                 QualityPillBadge(song.qualityBadge, isLossless = song.isLossless, darkSurface = true)
-                                if (!song.isKugouOnline) {
-                                    LyricsCloudSaveIcon(
-                                        isSaved = isLyricsSaved,
-                                        isSaving = isSavingLyrics,
-                                        onClick = onCloudClick,
-                                        onLongClick = onOpenLyricSearch
-                                    )
-                                }
+                                SongCloudLibraryIcon(
+                                    inCloud = !song.isKugouOnline,
+                                    onClick = onSongCloudClick
+                                )
                             }
                             Text(
                                 text = song.displayArtist,
@@ -1397,9 +1290,31 @@ private fun TheaterNowPlayingLayout(
                         onPrevious = onPrevious,
                         onTogglePlay = onTogglePlay,
                         onNext = onNext,
-                        onToggleQueue = { onSelectRightTab(if (rightTab == 1) 0 else 1) }
+                        onToggleQueue = onOpenQueue
                     )
                 }
+            }
+
+            // RIGHT DOCKED PANE: Snug Lyric Search Sidebar beside unobstructed Lyrics (minimal right blank!)
+            AnimatedVisibility(
+                visible = showLyricSearch,
+                enter = expandHorizontally(expandFrom = Alignment.End, animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(200)),
+                exit = shrinkHorizontally(shrinkTowards = Alignment.End, animationSpec = tween(220)) + fadeOut(tween(160))
+            ) {
+                LyricSearchSidebar(
+                    song = song,
+                    repo = repo,
+                    isAdmin = isAdmin,
+                    currentLyricLine = null,
+                    showPreviewStrip = false,
+                    onSelectLyrics = onPreviewLyrics,
+                    onLyricsSaved = onLyricsSaved,
+                    onLyricsDeleted = onLyricsDeleted,
+                    onClose = { onSetShowLyricSearch(false) },
+                    modifier = Modifier
+                        .width(if (compact) 300.dp else 328.dp)
+                        .fillMaxHeight()
+                )
             }
         }
     }
@@ -1532,68 +1447,309 @@ private fun TheaterTransportControls(
     }
 }
 
+/**
+ * Cloud Library Presence Icon beside the Song Title:
+ * - Already in user's cloud library: solid filled blue cloud (#60A5FA)
+ * - Kugou online track not yet in cloud: white hollow cloud -> tap launches transfer-to-cloud dialog!
+ */
 @Composable
-private fun TheaterInlineQueue(
+private fun SongCloudLibraryIcon(
+    inCloud: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(28.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = if (inCloud) Icons.Rounded.Cloud else Icons.Rounded.CloudQueue,
+            contentDescription = if (inCloud) "已在云盘曲库" else "转存到云盘",
+            tint = if (inCloud) Color(0xFF60A5FA) else Color.White.copy(alpha = 0.88f),
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+/**
+ * Web-inspired Floating Frosted Obsidian Playback Queue Card (modeled on web PlaybackQueue.tsx):
+ * - Floating glass card with rounded 24dp corners & deep shadow
+ * - Header: "播放队列 · 共 N 首" + Duration/Size toggle + Clear
+ * - Action bar: PlayMode toggle on left, expandable inline search on right
+ * - Auto-scrolls smoothly to active track, shows cover thumbnail / equalizer + duration or file size
+ */
+@Composable
+private fun FloatingWebQueueCard(
     currentSong: Song,
     queue: List<Song>,
     playNextIds: List<String>,
+    playMode: PlayMode,
     isPlaying: Boolean,
+    coverResolver: (String?) -> String?,
+    isWide: Boolean,
+    compactHeight: Boolean,
     onPlay: (Song) -> Unit,
-    onRemove: (String) -> Unit
+    onRemove: (String) -> Unit,
+    onClear: () -> Unit,
+    onCyclePlayMode: () -> Unit,
+    onClose: () -> Unit
 ) {
-    LazyColumn(
-        contentPadding = PaddingValues(vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-        modifier = Modifier.fillMaxSize()
+    var isSearching by remember { mutableStateOf(false) }
+    var filterKeyword by remember { mutableStateOf("") }
+    var showSize by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+
+    val filteredSongs = remember(queue, filterKeyword) {
+        val q = filterKeyword.trim().lowercase()
+        if (q.isEmpty()) queue
+        else queue.filter {
+            it.displayTitle.lowercase().contains(q) ||
+                it.displayArtist.lowercase().contains(q) ||
+                it.displayAlbum.lowercase().contains(q)
+        }
+    }
+
+    // Auto-scroll gently to the active track on open
+    LaunchedEffect(currentSong.id, isSearching) {
+        if (!isSearching && filterKeyword.isBlank()) {
+            val idx = filteredSongs.indexOfFirst { it.id == currentSong.id }
+            if (idx > 0) {
+                listState.animateScrollToItem((idx - 2).coerceAtLeast(0))
+            }
+        }
+    }
+
+    val playModeIcon = when (playMode) {
+        PlayMode.SEQUENCE -> Icons.Rounded.Repeat
+        PlayMode.SHUFFLE -> Icons.Rounded.Shuffle
+        PlayMode.SINGLE_LOOP -> Icons.Rounded.RepeatOne
+    }
+
+    Surface(
+        modifier = Modifier
+            .then(if (isWide) Modifier.width(396.dp) else Modifier.fillMaxWidth())
+            .heightIn(max = if (compactHeight) 320.dp else 560.dp),
+        shape = RoundedCornerShape(24.dp),
+        color = Color(0xE0090E1A),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+        shadowElevation = 28.dp
     ) {
-        items(queue, key = { "tq_${it.id}" }) { item ->
-            val isCur = item.id == currentSong.id
-            val isUpNext = item.id in playNextIds
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(if (isCur) Color(0x362563EB) else Color.White.copy(alpha = 0.04f))
-                    .clickable { onPlay(item) }
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                    .background(Color.White.copy(alpha = 0.05f))
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (isCur) {
-                    MiniEqualizerBars(isPlaying = isPlaying, color = Color(0xFF60A5FA))
-                    Spacer(Modifier.width(10.dp))
+                Row(
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("播放队列", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text("共 ${queue.size} 首", color = Color(0xFF94A3B8), fontSize = 12.sp, modifier = Modifier.padding(bottom = 1.dp))
                 }
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = item.displayTitle,
-                            color = if (isCur) Color(0xFF93C5FD) else Color.White,
-                            fontSize = 13.5.sp,
-                            fontWeight = if (isCur) FontWeight.Bold else FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { showSize = !showSize }
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (showSize) Icons.Rounded.Storage else Icons.Rounded.Schedule,
+                            contentDescription = null,
+                            tint = Color(0xFF94A3B8),
+                            modifier = Modifier.size(14.dp)
                         )
-                        if (isUpNext) {
+                        Text(if (showSize) "大小" else "时长", color = Color(0xFFCBD5E1), fontSize = 12.sp)
+                    }
+                    Box(modifier = Modifier.width(1.dp).height(12.dp).background(Color.White.copy(alpha = 0.14f)))
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onClear)
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "清空", tint = Color(0xFFFB7185), modifier = Modifier.size(15.dp))
+                        Text("清空", color = Color(0xFFFB7185), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    }
+                    IconButton(onClick = onClose, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = Color(0xFF94A3B8), modifier = Modifier.size(17.dp))
+                    }
+                }
+            }
+
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+
+            // Action Bar: PlayMode Toggle <-> Inline Search
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color.White.copy(alpha = 0.03f))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                if (isSearching) {
+                    OutlinedTextField(
+                        value = filterKeyword,
+                        onValueChange = { filterKeyword = it },
+                        placeholder = { Text("搜索播放队列...", color = Color(0xFF64748B), fontSize = 13.sp) },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = Color(0xFF94A3B8), modifier = Modifier.size(18.dp)) },
+                        trailingIcon = {
+                            IconButton(onClick = { isSearching = false; filterKeyword = "" }, modifier = Modifier.size(30.dp)) {
+                                Icon(Icons.Rounded.Close, contentDescription = "关闭搜索", tint = Color(0xFF94A3B8), modifier = Modifier.size(16.dp))
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            focusedContainerColor = Color.White.copy(alpha = 0.07f),
+                            unfocusedContainerColor = Color.White.copy(alpha = 0.05f),
+                            focusedBorderColor = Color(0xFF60A5FA),
+                            unfocusedBorderColor = Color.Transparent,
+                            cursorColor = Color(0xFF60A5FA)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onCyclePlayMode)
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Icon(
+                            playModeIcon,
+                            contentDescription = playMode.label,
+                            tint = if (playMode == PlayMode.SEQUENCE) Color(0xFF94A3B8) else Color(0xFF60A5FA),
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Text(playMode.label, color = Color(0xFFE2E8F0), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    }
+                    IconButton(onClick = { isSearching = true }, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Rounded.Search, contentDescription = "搜索队列", tint = Color(0xFF94A3B8), modifier = Modifier.size(19.dp))
+                    }
+                }
+            }
+
+            HorizontalDivider(color = Color.White.copy(alpha = 0.06f))
+
+            // Scrollable Track List
+            if (filteredSongs.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (filterKeyword.isNotBlank()) "队列中没有匹配的歌曲" else "播放队列为空",
+                        color = Color(0xFF64748B),
+                        fontSize = 13.sp
+                    )
+                }
+            } else {
+                LazyColumn(
+                    state = listState,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.weight(1f, fill = false)
+                ) {
+                    items(filteredSongs, key = { "wq_${it.id}" }) { item ->
+                        val isCur = item.id == currentSong.id
+                        val isUpNext = item.id in playNextIds
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (isCur) Color(0x302563EB) else Color.Transparent)
+                                .clickable { onPlay(item) }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            // Cover Thumbnail + Active Equalizer Overlay
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(Color(0x383B82F6))
-                                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(10.dp)),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Text("下一首", color = Color(0xFF93C5FD), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                MuseArtwork(
+                                    url = coverResolver(item.coverUrl),
+                                    seed = "${item.id}:${item.title}",
+                                    contentDescription = item.displayTitle,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                if (isCur) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(Color.Black.copy(alpha = 0.50f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        MiniEqualizerBars(isPlaying = isPlaying, color = Color(0xFF60A5FA))
+                                    }
+                                }
+                            }
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Text(
+                                        text = item.displayTitle,
+                                        color = if (isCur) Color(0xFF93C5FD) else Color.White,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = if (isCur) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (isUpNext) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(5.dp))
+                                                .background(Color(0x383B82F6))
+                                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                                        ) {
+                                            Text("下一首", color = Color(0xFF93C5FD), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = item.displayArtist,
+                                    color = Color(0xFF94A3B8),
+                                    fontSize = 11.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            Text(
+                                text = if (showSize) formatFileSize(item.size) else formatDuration(item.duration),
+                                style = MonoNumberStyle.copy(fontSize = 11.sp),
+                                color = Color(0xFF64748B)
+                            )
+
+                            IconButton(onClick = { onRemove(item.id) }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Rounded.Close, contentDescription = "移除", tint = Color(0xFF64748B), modifier = Modifier.size(15.dp))
                             }
                         }
                     }
-                    Text(
-                        text = item.displayArtist,
-                        color = Color.White.copy(alpha = 0.58f),
-                        fontSize = 11.5.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                IconButton(onClick = { onRemove(item.id) }, modifier = Modifier.size(30.dp)) {
-                    Icon(Icons.Rounded.Close, contentDescription = "移除", tint = Color.White.copy(alpha = 0.45f), modifier = Modifier.size(16.dp))
                 }
             }
         }
@@ -1601,63 +1757,24 @@ private fun TheaterInlineQueue(
 }
 
 /**
- * Little Cloud Lyrics Save Icon placed beside the Song Title:
- * - Default (unsaved / previewing): white hollow cloud (CloudQueue)
- * - Saved permanently to server DB: filled solid emerald green cloud (Cloud)
- * - Tap saves current lyrics (or opens search if none); long-press always opens the right-side lyric search sidebar.
- */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun LyricsCloudSaveIcon(
-    isSaved: Boolean,
-    isSaving: Boolean,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit
-) {
-    Box(
-        modifier = Modifier
-            .size(28.dp)
-            .clip(CircleShape)
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = onLongClick
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        if (isSaving) {
-            CircularProgressIndicator(
-                color = Color(0xFF34D399),
-                strokeWidth = 1.8.dp,
-                modifier = Modifier.size(15.dp)
-            )
-        } else {
-            Icon(
-                imageVector = if (isSaved) Icons.Rounded.Cloud else Icons.Rounded.CloudQueue,
-                contentDescription = if (isSaved) "歌词已永久保存" else "保存歌词到云端",
-                tint = if (isSaved) Color(0xFF34D399) else Color.White.copy(alpha = 0.88f),
-                modifier = Modifier.size(20.dp)
-            )
-        }
-    }
-}
-
-/**
- * Right-side slide-over Lyric Search & Live Preview Sidebar.
- * Users can type any keyword, browse poster/title/artist candidates, tap one to immediately preview live synced lyrics,
- * and tap the green cloud save action (here or next to the song title) to save permanently.
+ * Compact Right-Side Lyric Search & Live Preview Sidebar:
+ * - Docked beside shifted unobstructed lyrics on Tablet/Landscape (zero overlap!)
+ * - Each candidate row has a trailing Cloud Save/Delete Toggle Icon with optimistic instant UI:
+ *   tap white hollow cloud -> immediately turns solid green & saves to server;
+ *   tap green cloud again -> immediately turns hollow white & deletes saved lyrics from server!
  */
 @Composable
 private fun LyricSearchSidebar(
     song: Song,
     repo: MuseRepository,
+    isAdmin: Boolean,
     currentLyricLine: String?,
-    isLyricsSaved: Boolean,
-    isSavingLyrics: Boolean,
-    hasLyricsContent: Boolean,
-    isWide: Boolean,
+    showPreviewStrip: Boolean,
     onSelectLyrics: (LyricsResult) -> Unit,
-    onSaveCurrentLyrics: () -> Unit,
-    onClose: () -> Unit
+    onLyricsSaved: (String) -> Unit,
+    onLyricsDeleted: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val scope = rememberCoroutineScope()
     val defaultKeyword = remember(song.id) {
@@ -1671,6 +1788,8 @@ private fun LyricSearchSidebar(
     var isSearching by remember(song.id) { mutableStateOf(false) }
     var selectedHash by remember(song.id) { mutableStateOf<String?>(null) }
     var loadingHash by remember(song.id) { mutableStateOf<String?>(null) }
+    var savedCandidateHash by remember(song.id) { mutableStateOf<String?>(null) }
+    val lrcCacheByHash = remember(song.id) { mutableStateMapOf<String, LyricsResult>() }
     var searchError by remember(song.id) { mutableStateOf<String?>(null) }
 
     fun performSearch(q: String) {
@@ -1690,71 +1809,129 @@ private fun LyricSearchSidebar(
         performSearch(defaultKeyword)
     }
 
+    fun toggleOptimisticCloudSave(item: KugouSongItem) {
+        if (song.isKugouOnline) {
+            repo.emitToast("在线曲目请先点歌名旁云朵转存到云盘后再保存歌词", ToastStyle.INFO)
+            return
+        }
+        if (!isAdmin) {
+            repo.emitToast("需要管理员权限才能保存或删除歌词", ToastStyle.WARNING)
+            return
+        }
+        val wasSaved = savedCandidateHash == item.hash
+        val previousSaved = savedCandidateHash
+
+        if (wasSaved) {
+            // Optimistic delete: immediately revert to hollow white cloud!
+            savedCandidateHash = null
+            scope.launch {
+                runCatching { repo.api.deleteManualLyrics(song.id) }
+                    .onSuccess {
+                        onLyricsDeleted()
+                        repo.emitToast("已删除云端保存的歌词", ToastStyle.INFO)
+                    }
+                    .onFailure { err ->
+                        savedCandidateHash = previousSaved
+                        repo.emitToast(err.message ?: "删除歌词失败", ToastStyle.ERROR)
+                    }
+            }
+        } else {
+            // Optimistic save: immediately light up solid emerald green cloud!
+            savedCandidateHash = item.hash
+            selectedHash = item.hash
+            scope.launch {
+                val cached = lrcCacheByHash[item.hash]
+                val fetched = cached ?: repo.api.searchLyricsByName(
+                    trackName = item.title,
+                    artist = item.artist,
+                    hash = item.hash,
+                    duration = item.duration
+                ).also { res ->
+                    if (res.status == "found" && !res.lrcContent.isNullOrBlank()) {
+                        lrcCacheByHash[item.hash] = res
+                    }
+                }
+                val lrc = fetched.lrcContent
+                if (fetched.status != "found" || lrc.isNullOrBlank()) {
+                    savedCandidateHash = previousSaved
+                    repo.emitToast("该版本暂无可用歌词，无法保存", ToastStyle.WARNING)
+                    return@launch
+                }
+                onSelectLyrics(fetched)
+                runCatching { repo.api.saveManualLyrics(song.id, lrc) }
+                    .onSuccess {
+                        onLyricsSaved(lrc)
+                        repo.emitToast("歌词已永久保存到云端", ToastStyle.SUCCESS)
+                    }
+                    .onFailure { err ->
+                        savedCandidateHash = previousSaved
+                        repo.emitToast(err.message ?: "保存歌词失败", ToastStyle.ERROR)
+                    }
+            }
+        }
+    }
+
     Surface(
-        modifier = Modifier
-            .then(if (isWide) Modifier.width(380.dp) else Modifier.fillMaxWidth(0.90f))
-            .fillMaxHeight(),
-        color = Color(0xF20B1120),
-        shape = RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp),
+        modifier = modifier,
+        color = Color(0xE80B1120),
+        shape = RoundedCornerShape(24.dp),
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-        shadowElevation = 24.dp
+        shadowElevation = 20.dp
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
                 .imePadding()
-                .padding(horizontal = 18.dp, vertical = 14.dp)
+                .padding(horizontal = 12.dp, vertical = 12.dp)
         ) {
-            // Header Row
+            // Compact Header Row
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column {
-                    Text("搜索匹配歌词", color = Color.White, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-                    Text("点击任意曲目即刻实时预览歌词", color = Color.White.copy(alpha = 0.55f), fontSize = 11.5.sp)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("匹配歌词", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text("点曲目对比预览 · 点云朵保存/删除", color = Color.White.copy(alpha = 0.52f), fontSize = 11.sp)
                 }
                 IconButton(
                     onClick = onClose,
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(30.dp)
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.10f))
                 ) {
-                    Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = Color.White, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = Color.White, modifier = Modifier.size(16.dp))
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
 
-            // Keyword Search Field
+            // Compact Keyword Search Field
             OutlinedTextField(
                 value = keyword,
                 onValueChange = { keyword = it },
-                placeholder = { Text("输入歌名或歌手关键词...", color = Color.White.copy(alpha = 0.45f), fontSize = 13.sp) },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = Color(0xFF93C5FD), modifier = Modifier.size(19.dp)) },
+                placeholder = { Text("输入歌名或歌手...", color = Color.White.copy(alpha = 0.45f), fontSize = 12.5.sp) },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = Color(0xFF93C5FD), modifier = Modifier.size(18.dp)) },
                 trailingIcon = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (keyword.isNotEmpty()) {
-                            IconButton(onClick = { keyword = "" }, modifier = Modifier.size(32.dp)) {
-                                Icon(Icons.Rounded.Close, contentDescription = "清空", tint = Color.White.copy(alpha = 0.55f), modifier = Modifier.size(16.dp))
+                            IconButton(onClick = { keyword = "" }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Rounded.Close, contentDescription = "清空", tint = Color.White.copy(alpha = 0.55f), modifier = Modifier.size(15.dp))
                             }
                         }
                         TextButton(
                             onClick = { performSearch(keyword) },
-                            contentPadding = PaddingValues(horizontal = 8.dp)
+                            contentPadding = PaddingValues(horizontal = 6.dp)
                         ) {
-                            Text("搜索", color = Color(0xFF60A5FA), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text("搜索", color = Color(0xFF60A5FA), fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
                         }
                     }
                 },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { performSearch(keyword) }),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedTextColor = Color.White,
                     unfocusedTextColor = Color.White,
@@ -1767,78 +1944,34 @@ private fun LyricSearchSidebar(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            // Live Preview Strip & Save Action once a lyric is loaded/previewed
-            if (hasLyricsContent && selectedHash != null) {
-                Spacer(Modifier.height(10.dp))
+            // Live 1-line preview strip only on Phone Portrait (Tablet/Landscape shows full unobstructed lyrics right beside!)
+            if (showPreviewStrip && selectedHash != null && !currentLyricLine.isNullOrBlank()) {
+                Spacer(Modifier.height(8.dp))
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color(0x2434D399),
-                    border = BorderStroke(1.dp, Color(0x5534D399)),
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0x243B82F6),
+                    border = BorderStroke(1.dp, Color(0x4460A5FA)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (isLyricsSaved) "已永久保存到云端" else "正在实时预览歌词",
-                                color = Color(0xFF6EE7B7),
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = currentLyricLine ?: "已加载歌词，可同步查看",
-                                color = Color.White,
-                                fontSize = 12.5.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (!song.isKugouOnline) {
-                            Surface(
-                                onClick = { if (!isLyricsSaved && !isSavingLyrics) onSaveCurrentLyrics() },
-                                shape = CircleShape,
-                                color = if (isLyricsSaved) Color(0xFF10B981) else Color.White.copy(alpha = 0.16f),
-                                border = BorderStroke(1.dp, if (isLyricsSaved) Color(0xFF34D399) else Color.White.copy(alpha = 0.28f))
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = if (isLyricsSaved) Icons.Rounded.Cloud else Icons.Rounded.CloudQueue,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Text(
-                                        text = when {
-                                            isSavingLyrics -> "保存中"
-                                            isLyricsSaved -> "已保存"
-                                            else -> "保存歌词"
-                                        },
-                                        color = Color.White,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    Text(
+                        text = currentLyricLine,
+                        color = Color(0xFFBFDBFE),
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                    )
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
 
-            // Search Candidates List (Poster + Title + Artist + Album + Duration)
+            // Candidate List with Trailing Optimistic Cloud Save/Delete Icon
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 when {
                     isSearching -> {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(color = Color(0xFF60A5FA), strokeWidth = 2.4.dp, modifier = Modifier.size(26.dp))
+                            CircularProgressIndicator(color = Color(0xFF60A5FA), strokeWidth = 2.2.dp, modifier = Modifier.size(24.dp))
                         }
                     }
                     searchError != null -> {
@@ -1847,30 +1980,32 @@ private fun LyricSearchSidebar(
                             verticalArrangement = Arrangement.Center,
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Text(searchError!!, color = Color(0xFFFB7185), fontSize = 12.5.sp)
-                            Spacer(Modifier.height(8.dp))
+                            Text(searchError!!, color = Color(0xFFFB7185), fontSize = 12.sp)
+                            Spacer(Modifier.height(6.dp))
                             TextButton(onClick = { performSearch(keyword) }) { Text("重试", color = Color(0xFF60A5FA)) }
                         }
                     }
                     candidates.isEmpty() -> {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text("没有找到相关歌曲，换个关键词试试", color = Color.White.copy(alpha = 0.55f), fontSize = 13.sp)
+                            Text("没有找到相关歌曲，换个关键词试试", color = Color.White.copy(alpha = 0.55f), fontSize = 12.5.sp)
                         }
                     }
                     else -> {
                         LazyColumn(
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            contentPadding = PaddingValues(bottom = 16.dp)
+                            verticalArrangement = Arrangement.spacedBy(7.dp),
+                            contentPadding = PaddingValues(bottom = 8.dp)
                         ) {
                             items(candidates, key = { "${it.hash}_${it.albumId}" }) { item ->
                                 val isSel = selectedHash == item.hash
                                 val isLoadingItem = loadingHash == item.hash
+                                val isSavedThis = savedCandidateHash == item.hash
                                 Surface(
                                     onClick = {
                                         if (loadingHash != null) return@Surface
                                         scope.launch {
                                             loadingHash = item.hash
-                                            val fetched = repo.api.searchLyricsByName(
+                                            val cached = lrcCacheByHash[item.hash]
+                                            val fetched = cached ?: repo.api.searchLyricsByName(
                                                 trackName = item.title,
                                                 artist = item.artist,
                                                 hash = item.hash,
@@ -1878,15 +2013,15 @@ private fun LyricSearchSidebar(
                                             )
                                             loadingHash = null
                                             if (fetched.status == "found" && !fetched.lrcContent.isNullOrBlank()) {
+                                                lrcCacheByHash[item.hash] = fetched
                                                 selectedHash = item.hash
                                                 onSelectLyrics(fetched)
-                                                repo.emitToast("已加载「${item.title}」歌词预览，点云朵可永久保存", ToastStyle.INFO)
                                             } else {
                                                 repo.emitToast("该版本暂无可用歌词，请尝试其他结果", ToastStyle.WARNING)
                                             }
                                         }
                                     },
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     color = if (isSel) Color(0x362563EB) else Color.White.copy(alpha = 0.06f),
                                     border = BorderStroke(
                                         1.dp,
@@ -1895,58 +2030,68 @@ private fun LyricSearchSidebar(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(10.dp),
+                                        modifier = Modifier.padding(start = 8.dp, top = 8.dp, bottom = 8.dp, end = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(11.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(9.dp)
                                     ) {
-                                        MuseArtwork(
-                                            url = item.coverUrl,
-                                            seed = "lrc_cand:${item.hash}",
-                                            contentDescription = item.title,
+                                        Box(
                                             modifier = Modifier
-                                                .size(50.dp)
-                                                .clip(RoundedCornerShape(12.dp))
-                                        )
+                                                .size(44.dp)
+                                                .clip(RoundedCornerShape(10.dp)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            MuseArtwork(
+                                                url = item.coverUrl,
+                                                seed = "lrc_cand:${item.hash}",
+                                                contentDescription = item.title,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                            if (isLoadingItem) {
+                                                Box(
+                                                    modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    CircularProgressIndicator(color = Color.White, strokeWidth = 1.8.dp, modifier = Modifier.size(16.dp))
+                                                }
+                                            }
+                                        }
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
                                                 text = item.title,
                                                 color = if (isSel) Color(0xFF93C5FD) else Color.White,
-                                                fontSize = 13.5.sp,
+                                                fontSize = 13.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
-                                            Spacer(Modifier.height(2.dp))
                                             Text(
                                                 text = buildString {
                                                     append(item.artist)
                                                     if (item.album.isNotBlank()) append(" · ${item.album}")
                                                 },
-                                                color = Color.White.copy(alpha = 0.62f),
-                                                fontSize = 11.5.sp,
+                                                color = Color.White.copy(alpha = 0.60f),
+                                                fontSize = 11.sp,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             if (item.duration > 0) {
-                                                Spacer(Modifier.height(2.dp))
                                                 Text(
                                                     text = formatDuration(item.duration),
                                                     style = MonoNumberStyle.copy(fontSize = 10.sp),
-                                                    color = Color.White.copy(alpha = 0.44f)
+                                                    color = Color.White.copy(alpha = 0.42f)
                                                 )
                                             }
                                         }
-                                        if (isLoadingItem) {
-                                            CircularProgressIndicator(
-                                                color = Color(0xFF60A5FA),
-                                                strokeWidth = 2.dp,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        } else if (isSel) {
+
+                                        // Trailing Optimistic Cloud Save / Delete Toggle Icon
+                                        IconButton(
+                                            onClick = { toggleOptimisticCloudSave(item) },
+                                            modifier = Modifier.size(34.dp)
+                                        ) {
                                             Icon(
-                                                Icons.Rounded.CheckCircle,
-                                                contentDescription = "已选中预览",
-                                                tint = Color(0xFF60A5FA),
+                                                imageVector = if (isSavedThis) Icons.Rounded.Cloud else Icons.Rounded.CloudQueue,
+                                                contentDescription = if (isSavedThis) "再次点击删除已保存歌词" else "保存该歌词",
+                                                tint = if (isSavedThis) Color(0xFF34D399) else Color.White.copy(alpha = 0.78f),
                                                 modifier = Modifier.size(20.dp)
                                             )
                                         }

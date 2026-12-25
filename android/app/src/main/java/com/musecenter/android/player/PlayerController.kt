@@ -670,6 +670,16 @@ class PlayerController(
         }
     }
 
+    fun markLyricsDeleted(songId: String) {
+        lyricsCache.remove(songId)
+        if (_state.value.currentSong?.id == songId) {
+            _state.update { st ->
+                val updated = st.lyrics?.copy(source = "Preview")
+                st.copy(lyrics = updated)
+            }
+        }
+    }
+
     fun updateCurrentSongMetadata(updated: Song) {
         _state.update { st ->
             st.copy(

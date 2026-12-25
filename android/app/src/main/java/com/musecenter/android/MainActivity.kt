@@ -481,6 +481,7 @@ private fun MuseCenterRoot(
                             onRetryLyrics = { id -> player.loadLyricsForSong(id, forceRefresh = true) },
                             onPreviewLyrics = { id, res -> player.previewLyrics(id, res) },
                             onLyricsSaved = { id, lrc -> player.markLyricsSaved(id, lrc) },
+                            onLyricsDeleted = { id -> player.markLyricsDeleted(id) },
                             onPlayFromQueue = { s -> player.playSong(s) },
                             onRemoveFromQueue = { id -> player.removeFromQueue(id) },
                             onClearQueue = { player.clearQueueKeepCurrent() },
