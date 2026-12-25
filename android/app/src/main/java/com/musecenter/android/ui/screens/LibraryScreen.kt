@@ -75,6 +75,12 @@ fun LibraryScreen(
 
     var showCreatePlaylist by remember { mutableStateOf(false) }
 
+    LaunchedEffect(Unit) {
+        repo.songUpdated.collect { updated ->
+            songs = songs.map { if (it.id == updated.id) updated else it }
+        }
+    }
+
     LaunchedEffect(activeTab) {
         isLoadingTab = true
         when (activeTab) {

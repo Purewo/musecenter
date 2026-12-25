@@ -73,7 +73,6 @@ fun AuthScreen(
 
     var isSubmitting by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
-    var showServerDialog by remember { mutableStateOf(false) }
 
     // Playful living background animations (floating pastel blobs + gentle logo tilt)
     val infinite = rememberInfiniteTransition(label = "cute_auth")
@@ -198,7 +197,7 @@ fun AuthScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(44.dp))
 
             // Plump Claymorphism Card (inspired by web clay-card, elevated for mobile)
             Box(
@@ -491,77 +490,7 @@ fun AuthScreen(
                     )
                 }
             }
-
-            Spacer(Modifier.height(6.dp))
-
-            // Discreet custom server switcher at very bottom
-            TextButton(onClick = { showServerDialog = true }) {
-                Text(
-                    text = if (serverUrl == AppPreferences.DEFAULT_SERVER_URL) "自定义服务器" else serverUrl.removePrefix("https://").removePrefix("http://"),
-                    color = subtitleColor.copy(alpha = 0.72f),
-                    fontSize = 11.5.sp
-                )
-            }
         }
-    }
-
-    if (showServerDialog) {
-        var draftUrl by remember { mutableStateOf(serverUrl) }
-        var testing by remember { mutableStateOf(false) }
-        var testMsg by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
-
-        AlertDialog(
-            onDismissRequest = { showServerDialog = false },
-            title = { Text("服务器地址设置", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = draftUrl,
-                        onValueChange = { draftUrl = it; testMsg = null },
-                        label = { Text("后端地址") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    testMsg?.let { (ok, msg) ->
-                        Text(msg, fontSize = 12.sp, color = if (ok) colors.success else colors.danger)
-                    }
-                }
-            },
-            confirmButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TextButton(
-                        enabled = !testing && draftUrl.isNotBlank(),
-                        onClick = {
-                            scope.launch {
-                                testing = true
-                                runCatching { repo.api.checkHealth(draftUrl) }
-                                    .onSuccess { ms -> testMsg = true to "连接正常 · ${ms}ms" }
-                                    .onFailure { e -> testMsg = false to (e.message ?: "连接失败") }
-                                testing = false
-                            }
-                        }
-                    ) { Text("测速") }
-                    Button(
-                        enabled = draftUrl.isNotBlank(),
-                        onClick = {
-                            val normalized = AppPreferences.normalizeServerUrl(draftUrl)
-                            serverUrl = normalized
-                            scope.launch { repo.prefs.setServerUrl(normalized) }
-                            showServerDialog = false
-                        }
-                    ) { Text("确定") }
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    draftUrl = AppPreferences.DEFAULT_SERVER_URL
-                    serverUrl = AppPreferences.DEFAULT_SERVER_URL
-                    scope.launch { repo.prefs.setServerUrl(AppPreferences.DEFAULT_SERVER_URL) }
-                    showServerDialog = false
-                }) { Text("恢复默认") }
-            }
-        )
     }
 }
 

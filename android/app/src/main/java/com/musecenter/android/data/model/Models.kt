@@ -113,8 +113,13 @@ data class Song(
     val audioFormat: String? = null,
     val bitrate: Int = 0,
     val sampleRate: Int = 0,
-    val size: Long = 0L
+    val size: Long = 0L,
+    val kugouHash: String? = null,
+    val kugouAlbumId: String? = null,
+    val kugouAlbumAudioId: String? = null,
+    val kugouQualityLabel: String? = null
 ) {
+    val isKugouOnline: Boolean get() = !kugouHash.isNullOrBlank()
     val displayTitle: String get() = title.ifBlank { "未命名曲目" }
     val displayArtist: String get() = cleanPlaceholder(artist, "未知歌手")
     val displayAlbum: String get() = cleanPlaceholder(album, "未知专辑")
@@ -142,6 +147,12 @@ data class Song(
 
     val qualityBadge: String
         get() = when {
+            isKugouOnline && !kugouQualityLabel.isNullOrBlank() -> when {
+                kugouQualityLabel.contains("蝰蛇") -> "HR"
+                kugouQualityLabel.contains("Hi-Res") -> "HR"
+                kugouQualityLabel.contains("FLAC") -> "SQ"
+                else -> "HQ"
+            }
             sampleRate >= 48000 && isLossless -> "HR"
             isLossless -> "SQ"
             else -> "HQ"
@@ -457,6 +468,171 @@ data class OfflineDownloadTask(
     val localPath: String? = null,
     val error: String? = null,
     val updatedAt: Long = System.currentTimeMillis()
+)
+
+// --- Kugou Online Search & Cloud Transfer + Metadata Scraper Models ---
+
+data class KugouSongItem(
+    val hash: String,
+    val albumId: String? = null,
+    val albumAudioId: String? = null,
+    val title: String,
+    val artist: String,
+    val album: String = "",
+    val duration: Int = 0,
+    val year: String? = null,
+    val coverUrl: String? = null,
+    val coverUrlHd: String? = null,
+    val availableQualities: List<String> = emptyList(),
+    val bestQuality: String = "viper_clear",
+    val bestQualityLabel: String = "蝰蛇超清",
+    val flacSize: Long = 0L,
+    val highSize: Long = 0L
+) {
+    fun toSong(): Song = Song(
+        id = "kg_${hash}",
+        title = title,
+        artist = artist,
+        album = album,
+        year = year,
+        duration = duration,
+        coverUrl = coverUrlHd ?: coverUrl,
+        sourceType = "kugou",
+        codec = if (bestQuality in setOf("viper_clear", "high", "flac")) "flac" else "mp3",
+        audioFormat = if (bestQuality in setOf("viper_clear", "high", "flac")) "FLAC" else "MP3",
+        size = if (highSize > 0L) highSize else flacSize,
+        kugouHash = hash,
+        kugouAlbumId = albumId,
+        kugouAlbumAudioId = albumAudioId,
+        kugouQualityLabel = bestQualityLabel
+    )
+
+    companion object {
+        fun fromJson(obj: JSONObject): KugouSongItem {
+            val quals = obj.optJSONArray("availableQualities")?.let { arr ->
+                (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
+            }.orEmpty()
+            val sizes = obj.optJSONObject("sizes")
+            return KugouSongItem(
+                hash = obj.optString("hash"),
+                albumId = obj.optNullableString("albumId"),
+                albumAudioId = obj.optNullableString("albumAudioId"),
+                title = obj.optString("title", "未命名歌曲"),
+                artist = obj.optString("artist", "未知歌手"),
+                album = obj.optString("album", ""),
+                duration = obj.optInt("duration", 0),
+                year = obj.optNullableString("year"),
+                coverUrl = obj.optNullableString("coverUrl"),
+                coverUrlHd = obj.optNullableString("coverUrlHd"),
+                availableQualities = quals,
+                bestQuality = obj.optString("bestQuality", "viper_clear"),
+                bestQualityLabel = obj.optString("bestQualityLabel", "蝰蛇超清"),
+                flacSize = sizes?.optLong("flac", 0L) ?: 0L,
+                highSize = sizes?.optLong("high", 0L) ?: 0L
+            )
+        }
+    }
+}
+
+data class KugouTransferItem(
+    val id: String,
+    val status: String, // queued | downloading | tagging | uploading | completed | failed
+    val progress: Int = 0,
+    val stageMessage: String = "",
+    val title: String = "",
+    val artist: String = "",
+    val album: String = "",
+    val coverUrl: String? = null,
+    val requestedQuality: String = "viper_clear",
+    val resolvedQuality: String? = null,
+    val resolvedExt: String? = null,
+    val fileSize: Long = 0L,
+    val sourceName: String = "",
+    val targetPath: String = "/",
+    val songId: String? = null,
+    val error: String? = null
+) {
+    val isActive: Boolean get() = status in setOf("queued", "downloading", "tagging", "uploading")
+
+    companion object {
+        fun fromJson(obj: JSONObject): KugouTransferItem = KugouTransferItem(
+            id = obj.optString("id"),
+            status = obj.optString("status", "queued"),
+            progress = obj.optInt("progress", 0),
+            stageMessage = obj.optString("stageMessage", ""),
+            title = obj.optString("title", ""),
+            artist = obj.optString("artist", ""),
+            album = obj.optString("album", ""),
+            coverUrl = obj.optNullableString("coverUrl"),
+            requestedQuality = obj.optString("requestedQuality", "viper_clear"),
+            resolvedQuality = obj.optNullableString("resolvedQuality"),
+            resolvedExt = obj.optNullableString("resolvedExt"),
+            fileSize = obj.optLong("fileSize", 0L),
+            sourceName = obj.optString("sourceName", ""),
+            targetPath = obj.optString("targetPath", "/"),
+            songId = obj.optNullableString("songId"),
+            error = obj.optNullableString("error")
+        )
+    }
+}
+
+data class ScrapeDirectoryItem(
+    val sourceId: String,
+    val sourceName: String,
+    val path: String,
+    val songCount: Int,
+    val missingMetaCount: Int
+) {
+    companion object {
+        fun fromJson(obj: JSONObject): ScrapeDirectoryItem = ScrapeDirectoryItem(
+            sourceId = obj.optString("sourceId"),
+            sourceName = obj.optString("sourceName", ""),
+            path = obj.optString("path", "/"),
+            songCount = obj.optInt("songCount", 0),
+            missingMetaCount = obj.optInt("missingMetaCount", 0)
+        )
+    }
+}
+
+data class ScrapeStateInfo(
+    val isScraping: Boolean = false,
+    val mode: String = "fill_missing",
+    val targetPath: String? = null,
+    val currentSongTitle: String = "",
+    val totalCount: Int = 0,
+    val processedCount: Int = 0,
+    val updatedCount: Int = 0,
+    val skippedCount: Int = 0,
+    val failedCount: Int = 0
+) {
+    companion object {
+        fun fromJson(obj: JSONObject): ScrapeStateInfo = ScrapeStateInfo(
+            isScraping = obj.optBoolean("isScraping", false),
+            mode = obj.optString("mode", "fill_missing"),
+            targetPath = obj.optNullableString("targetPath"),
+            currentSongTitle = obj.optString("currentSongTitle", ""),
+            totalCount = obj.optInt("totalCount", 0),
+            processedCount = obj.optInt("processedCount", 0),
+            updatedCount = obj.optInt("updatedCount", 0),
+            skippedCount = obj.optInt("skippedCount", 0),
+            failedCount = obj.optInt("failedCount", 0)
+        )
+    }
+}
+
+data class ScrapeSingleResult(
+    val status: String, // preview | updated | skipped | not_found
+    val query: String = "",
+    val matchedTitle: String? = null,
+    val matchedArtist: String? = null,
+    val matchedAlbum: String? = null,
+    val matchedYear: String? = null,
+    val matchScore: Double = 0.0,
+    val previewCoverUrl: String? = null,
+    val changedFields: List<String> = emptyList(),
+    val coverUpdated: Boolean = false,
+    val lyricsUpdated: Boolean = false,
+    val song: Song? = null
 )
 
 enum class DownloadStatus {

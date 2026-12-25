@@ -26,6 +26,7 @@ def isolated(monkeypatch, app, tmp_path):
     monkeypatch.setattr(socket, 'getaddrinfo', forbidden)
     monkeypatch.setattr(StorageEngine, 'get_adapter', forbidden)
     monkeypatch.setitem(app.config, 'CACHE_DIR', str(tmp_path / 'cache'))
+    monkeypatch.setattr(lyrics.kugou_client, 'fetch_kugou_lyrics', Mock(return_value=None))
     monkeypatch.setattr(lyrics.syncedlyrics, 'search', Mock(return_value=None))
     return clock
 

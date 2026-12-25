@@ -339,7 +339,13 @@ private fun MuseCenterRoot(
                             onNext = { player.playNextTrack(manual = true) },
                             onPrevious = { player.playPreviousTrack() },
                             onCyclePlayMode = { player.cyclePlayMode() },
-                            onToggleFavorite = { scope.launch { repo.toggleFavorite(cur) } },
+                            onToggleFavorite = {
+                                if (cur.isKugouOnline) {
+                                    repo.emitToast("请先点右上角 ⋯ 转存到云盘后再收藏", ToastStyle.INFO)
+                                } else {
+                                    scope.launch { repo.toggleFavorite(cur) }
+                                }
+                            },
                             onSelectBackgroundMode = { player.setBackgroundMode(it) },
                             onOpenSongActions = { song -> actionSheetTarget = song to null },
                             onOpenLyricsEditor = { song -> actionSheetTarget = song to null },
@@ -374,6 +380,7 @@ private fun MuseCenterRoot(
                         scope.launch {
                             runCatching { repo.api.removeTracksFromPlaylist(plId, listOf(song.id)) }
                                 .onSuccess {
+                                    repo.notifyPlaylistTrackRemoved(plId, song.id)
                                     repo.refreshPlaylists()
                                     repo.emitToast("已从歌单移除", ToastStyle.INFO)
                                 }
@@ -383,6 +390,7 @@ private fun MuseCenterRoot(
                 } else null,
                 onSongMetadataUpdated = { updated ->
                     player.updateCurrentSongMetadata(updated)
+                    repo.notifySongUpdated(updated)
                     scope.launch { repo.refreshHome() }
                 },
                 onLyricsUpdated = {

@@ -72,69 +72,83 @@ fun SongActionBottomSheet(
     var showSongInfo by remember { mutableStateOf(false) }
     var showMetadataEditor by remember { mutableStateOf(false) }
     var showLyricsEditor by remember { mutableStateOf(false) }
+    var showScrapeDialog by remember { mutableStateOf(false) }
+    var showKugouTransferDialog by remember { mutableStateOf(false) }
 
     val actions = buildList {
         add(SongActionItem("立即播放", Icons.Rounded.PlayArrow, Color(0xFFEC4899), Color(0x24EC4899)) { onPlayNow(); onDismiss() })
         add(SongActionItem("下一首播放", Icons.Rounded.QueuePlayNext, Color(0xFF8B5CF6), Color(0x248B5CF6)) { onPlayNext(); onDismiss() })
-        add(SongActionItem("加入歌单", Icons.AutoMirrored.Rounded.PlaylistAdd, Color(0xFF2563EB), Color(0x242563EB)) { showAddToPlaylist = true })
-        add(
-            SongActionItem(
-                label = if (isFavorite) "取消喜欢" else "喜欢",
-                icon = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                tint = Color(0xFFF43F5E),
-                bg = Color(0x24F43F5E)
-            ) { onToggleFavorite(); onDismiss() }
-        )
-        add(
-            SongActionItem(
-                label = if (isDownloaded) "删除离线" else "离线下载",
-                icon = if (isDownloaded) Icons.Rounded.DeleteOutline else Icons.Rounded.DownloadForOffline,
-                tint = Color(0xFF10B981),
-                bg = Color(0x2410B981)
-            ) {
-                if (isDownloaded) {
-                    repo.downloads.deleteOfflineSong(song.id)
-                    repo.emitToast("已删除本机离线文件", ToastStyle.INFO)
-                } else {
-                    repo.emitToast("开始离线下载「${song.displayTitle}」", ToastStyle.DOWNLOAD)
-                    repo.downloads.enqueueDownload(song) { ok, msg ->
-                        repo.emitToast(msg, if (ok) ToastStyle.DOWNLOAD else ToastStyle.ERROR)
-                    }
-                }
-                onDismiss()
-            }
-        )
         add(SongActionItem("加入队列", Icons.AutoMirrored.Rounded.PlaylistPlay, Color(0xFF0EA5E9), Color(0x240EA5E9)) { onAddToQueue(); onDismiss() })
-        add(SongActionItem("分享歌曲", Icons.Rounded.Share, Color(0xFF6366F1), Color(0x246366F1)) {
-            scope.launch {
-                if (user == null) {
-                    repo.emitToast("请先登录账号以生成分享链接", ToastStyle.WARNING)
-                    return@launch
+        if (song.isKugouOnline) {
+            add(SongActionItem("转存到云盘", Icons.Rounded.CloudUpload, Color(0xFF2563EB), Color(0x242563EB)) {
+                if (!isAdmin) {
+                    repo.emitToast("需要管理员账号才能转存到云盘", ToastStyle.WARNING)
+                } else {
+                    showKugouTransferDialog = true
                 }
-                runCatching { repo.api.createShare(song.id) }
-                    .onSuccess { share ->
-                        val shareUrl = "${repo.api.baseUrl}/${share.pagePath.trimStart('/')}"
-                        val intent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_SUBJECT, "${song.displayTitle} - ${song.displayArtist}")
-                            putExtra(Intent.EXTRA_TEXT, "分享一首歌给你：《${song.displayTitle}》- ${song.displayArtist}\n$shareUrl")
-                        }
-                        context.startActivity(Intent.createChooser(intent, "分享到"))
-                        onDismiss()
-                    }
-                    .onFailure { repo.emitToast(it.message ?: "生成分享链接失败", ToastStyle.ERROR) }
-            }
-        })
-        add(SongActionItem("歌曲信息", Icons.Rounded.Info, Color(0xFF64748B), Color(0x2464748B)) { showSongInfo = true })
-        if (isAdmin) {
-            add(SongActionItem("修改元数据", Icons.Rounded.EditNote, Color(0xFF06B6D4), Color(0x2406B6D4)) { showMetadataEditor = true })
-            add(SongActionItem("编辑歌词", Icons.Rounded.Lyrics, Color(0xFFF59E0B), Color(0x24F59E0B)) { showLyricsEditor = true })
-        }
-        if (playlistId != null && onRemoveFromPlaylist != null) {
-            add(SongActionItem("移出歌单", Icons.Rounded.RemoveCircleOutline, Color(0xFFEF4444), Color(0x24EF4444)) {
-                onRemoveFromPlaylist()
-                onDismiss()
             })
+            add(SongActionItem("歌曲信息", Icons.Rounded.Info, Color(0xFF64748B), Color(0x2464748B)) { showSongInfo = true })
+        } else {
+            add(SongActionItem("加入歌单", Icons.AutoMirrored.Rounded.PlaylistAdd, Color(0xFF2563EB), Color(0x242563EB)) { showAddToPlaylist = true })
+            add(
+                SongActionItem(
+                    label = if (isFavorite) "取消喜欢" else "喜欢",
+                    icon = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    tint = Color(0xFFF43F5E),
+                    bg = Color(0x24F43F5E)
+                ) { onToggleFavorite(); onDismiss() }
+            )
+            add(
+                SongActionItem(
+                    label = if (isDownloaded) "删除离线" else "离线下载",
+                    icon = if (isDownloaded) Icons.Rounded.DeleteOutline else Icons.Rounded.DownloadForOffline,
+                    tint = Color(0xFF10B981),
+                    bg = Color(0x2410B981)
+                ) {
+                    if (isDownloaded) {
+                        repo.downloads.deleteOfflineSong(song.id)
+                        repo.emitToast("已删除本机离线文件", ToastStyle.INFO)
+                    } else {
+                        repo.emitToast("开始离线下载「${song.displayTitle}」", ToastStyle.DOWNLOAD)
+                        repo.downloads.enqueueDownload(song) { ok, msg ->
+                            repo.emitToast(msg, if (ok) ToastStyle.DOWNLOAD else ToastStyle.ERROR)
+                        }
+                    }
+                    onDismiss()
+                }
+            )
+            add(SongActionItem("分享歌曲", Icons.Rounded.Share, Color(0xFF6366F1), Color(0x246366F1)) {
+                scope.launch {
+                    if (user == null) {
+                        repo.emitToast("请先登录账号以生成分享链接", ToastStyle.WARNING)
+                        return@launch
+                    }
+                    runCatching { repo.api.createShare(song.id) }
+                        .onSuccess { share ->
+                            val shareUrl = "${repo.api.baseUrl}/${share.pagePath.trimStart('/')}"
+                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "${song.displayTitle} - ${song.displayArtist}")
+                                putExtra(Intent.EXTRA_TEXT, "分享一首歌给你：《${song.displayTitle}》- ${song.displayArtist}\n$shareUrl")
+                            }
+                            context.startActivity(Intent.createChooser(intent, "分享到"))
+                            onDismiss()
+                        }
+                        .onFailure { repo.emitToast(it.message ?: "生成分享链接失败", ToastStyle.ERROR) }
+                }
+            })
+            add(SongActionItem("歌曲信息", Icons.Rounded.Info, Color(0xFF64748B), Color(0x2464748B)) { showSongInfo = true })
+            if (isAdmin) {
+                add(SongActionItem("刮削元数据", Icons.Rounded.AutoFixHigh, Color(0xFF8B5CF6), Color(0x248B5CF6)) { showScrapeDialog = true })
+                add(SongActionItem("修改元数据", Icons.Rounded.EditNote, Color(0xFF06B6D4), Color(0x2406B6D4)) { showMetadataEditor = true })
+                add(SongActionItem("编辑歌词", Icons.Rounded.Lyrics, Color(0xFFF59E0B), Color(0x24F59E0B)) { showLyricsEditor = true })
+            }
+            if (playlistId != null && onRemoveFromPlaylist != null) {
+                add(SongActionItem("移出歌单", Icons.Rounded.RemoveCircleOutline, Color(0xFFEF4444), Color(0x24EF4444)) {
+                    onRemoveFromPlaylist()
+                    onDismiss()
+                })
+            }
         }
     }
 
@@ -239,6 +253,32 @@ fun SongActionBottomSheet(
             onSaved = {
                 onLyricsUpdated()
                 showLyricsEditor = false
+                onDismiss()
+            }
+        )
+    }
+
+    if (showScrapeDialog) {
+        SingleSongScrapeDialog(
+            song = song,
+            repo = repo,
+            onDismiss = { showScrapeDialog = false },
+            onScraped = { updated ->
+                if (updated != null) onSongMetadataUpdated(updated)
+                onLyricsUpdated()
+                showScrapeDialog = false
+                onDismiss()
+            }
+        )
+    }
+
+    if (showKugouTransferDialog && song.isKugouOnline) {
+        KugouTransferDestinationDialog(
+            song = song,
+            repo = repo,
+            onDismiss = { showKugouTransferDialog = false },
+            onQueued = {
+                showKugouTransferDialog = false
                 onDismiss()
             }
         )
@@ -471,6 +511,273 @@ private fun LyricsEditorDialog(
                     }
                 }
             ) { Text("保存") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+    )
+}
+
+@Composable
+private fun SingleSongScrapeDialog(
+    song: Song,
+    repo: MuseRepository,
+    onDismiss: () -> Unit,
+    onScraped: (Song?) -> Unit
+) {
+    val colors = LocalMuseColors.current
+    val scope = rememberCoroutineScope()
+    var mode by remember { mutableStateOf("fill_missing") }
+    var includeCover by remember { mutableStateOf(true) }
+    var includeLyrics by remember { mutableStateOf(true) }
+    var preview by remember { mutableStateOf<ScrapeSingleResult?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var applying by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(song.id, mode, includeCover) {
+        loading = true
+        errorMsg = null
+        runCatching {
+            repo.api.scrapeSingleSong(
+                songId = song.id,
+                mode = mode,
+                dryRun = true,
+                includeCover = includeCover,
+                includeLyrics = includeLyrics
+            )
+        }.onSuccess { preview = it }
+            .onFailure { errorMsg = it.message ?: "刮削预览失败" }
+        loading = false
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("智能刮削元数据", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = mode == "fill_missing", onClick = { mode = "fill_missing" }, label = { Text("仅补全缺失", fontSize = 12.sp) })
+                    FilterChip(selected = mode == "overwrite", onClick = { mode = "overwrite" }, label = { Text("覆盖更新", fontSize = 12.sp) })
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = includeCover, onCheckedChange = { includeCover = it })
+                        Text("补全封面", fontSize = 12.sp)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = includeLyrics, onCheckedChange = { includeLyrics = it })
+                        Text("同步歌词", fontSize = 12.sp)
+                    }
+                }
+                when {
+                    loading -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                        Text("正在从酷狗匹配最佳元数据...", fontSize = 13.sp, color = colors.textSecondary)
+                    }
+                    errorMsg != null -> Text(errorMsg!!, color = colors.danger, fontSize = 12.sp)
+                    preview?.status == "not_found" -> Text("未找到高置信度匹配（关键词：${preview?.query}）", color = colors.textSecondary, fontSize = 13.sp)
+                    preview != null -> {
+                        val p = preview!!
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = colors.chipBackground,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                MuseArtwork(
+                                    url = p.previewCoverUrl,
+                                    seed = "scrape:${song.id}",
+                                    contentDescription = null,
+                                    modifier = Modifier.size(50.dp).clip(RoundedCornerShape(10.dp))
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("${p.matchedTitle ?: song.displayTitle}", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${p.matchedArtist ?: "--"} · ${p.matchedAlbum ?: "--"}", fontSize = 11.sp, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        text = "匹配度 ${p.matchScore.toInt()}%${if (p.matchedYear != null) " · ${p.matchedYear}" else ""}",
+                                        fontSize = 11.sp,
+                                        color = colors.accent,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                        if (p.changedFields.isNotEmpty()) {
+                            Text("将更新字段：${p.changedFields.joinToString(", ")}", fontSize = 11.sp, color = colors.textSecondary)
+                        } else {
+                            Text("当前文本标签已完整（仅检查封面/歌词）", fontSize = 11.sp, color = colors.textSecondary)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !loading && !applying && preview != null && preview?.status != "not_found",
+                onClick = {
+                    scope.launch {
+                        applying = true
+                        runCatching {
+                            repo.api.scrapeSingleSong(
+                                songId = song.id,
+                                mode = mode,
+                                dryRun = false,
+                                includeCover = includeCover,
+                                includeLyrics = includeLyrics
+                            )
+                        }.onSuccess { res ->
+                            repo.emitToast(
+                                if (res.status == "updated") "元数据刮削已应用" else "歌曲信息已是最新",
+                                ToastStyle.SUCCESS
+                            )
+                            onScraped(res.song)
+                        }.onFailure {
+                            repo.emitToast(it.message ?: "应用刮削失败", ToastStyle.ERROR)
+                        }
+                        applying = false
+                    }
+                }
+            ) { Text(if (applying) "应用中..." else "应用刮削") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+    )
+}
+
+/**
+ * Unified destination picker for transferring a Kugou song to an existing cloud source (same model as upload).
+ */
+@Composable
+private fun KugouTransferDestinationDialog(
+    song: Song,
+    repo: MuseRepository,
+    onDismiss: () -> Unit,
+    onQueued: () -> Unit
+) {
+    val colors = LocalMuseColors.current
+    val scope = rememberCoroutineScope()
+    val sources by repo.storageSources.collectAsStateWithLifecycle()
+    val writableSources = remember(sources) { sources.filter { it.type in setOf("webdav", "local") } }
+
+    var selectedSourceId by remember(writableSources) { mutableStateOf(writableSources.firstOrNull()?.id) }
+    var targetPath by remember { mutableStateOf("/") }
+    var selectedQuality by remember { mutableStateOf("viper_clear") }
+    var dirs by remember { mutableStateOf<List<ScrapeDirectoryItem>>(emptyList()) }
+    var submitting by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        if (sources.isEmpty()) repo.refreshStorageSources()
+    }
+    LaunchedEffect(selectedSourceId) {
+        val sid = selectedSourceId
+        dirs = if (!sid.isNullOrBlank()) {
+            runCatching { repo.api.getScrapeDirectories(sid) }.getOrDefault(emptyList())
+        } else emptyList()
+    }
+
+    val qualityChoices = listOf(
+        "viper_clear" to "蝰蛇超清（自动回退）",
+        "high" to "Hi-Res 无损",
+        "flac" to "FLAC 无损",
+        "320" to "320k MP3"
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("转存到云盘", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("${song.displayTitle} - ${song.displayArtist}", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = colors.textPrimary)
+                Text("服务器将下载音频、写入内嵌标签封面，并直接上传到所选存储源", fontSize = 11.sp, color = colors.textSecondary)
+
+                Text("选择目标存储源", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colors.accent)
+                if (writableSources.isEmpty()) {
+                    Text("未找到可写存储源", fontSize = 12.sp, color = colors.danger)
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        writableSources.forEach { src ->
+                            FilterChip(
+                                selected = selectedSourceId == src.id,
+                                onClick = { selectedSourceId = src.id; targetPath = "/" },
+                                label = { Text(src.name, fontSize = 12.sp) }
+                            )
+                        }
+                    }
+                }
+
+                val subDirs = remember(dirs) { dirs.filter { it.path != "/" } }
+                if (subDirs.isNotEmpty()) {
+                    Text("选择上传目录（默认根目录 /）", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colors.accent)
+                    LazyColumn(modifier = Modifier.heightIn(max = 120.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { targetPath = "/" }.padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(selected = targetPath == "/", onClick = { targetPath = "/" })
+                                Text("/（存储源根目录）", fontSize = 12.sp)
+                            }
+                        }
+                        items(subDirs, key = { it.path }) { d ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { targetPath = d.path }.padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(selected = targetPath == d.path, onClick = { targetPath = d.path })
+                                Text(d.path, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+
+                Text("音质偏好", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colors.accent)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    qualityChoices.take(2).forEach { (qVal, qLabel) ->
+                        FilterChip(
+                            selected = selectedQuality == qVal,
+                            onClick = { selectedQuality = qVal },
+                            label = { Text(qLabel, fontSize = 11.sp) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    qualityChoices.drop(2).forEach { (qVal, qLabel) ->
+                        FilterChip(
+                            selected = selectedQuality == qVal,
+                            onClick = { selectedQuality = qVal },
+                            label = { Text(qLabel, fontSize = 11.sp) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !submitting && !selectedSourceId.isNullOrBlank(),
+                onClick = {
+                    scope.launch {
+                        submitting = true
+                        runCatching {
+                            repo.api.enqueueKugouTransfer(
+                                song = song,
+                                quality = selectedQuality,
+                                sourceId = selectedSourceId,
+                                targetPath = targetPath
+                            )
+                        }.onSuccess {
+                            repo.emitToast("已提交转存「${song.displayTitle}」，可在云盘传输页查看进度", ToastStyle.SUCCESS)
+                            onQueued()
+                        }.onFailure {
+                            repo.emitToast(it.message ?: "提交转存失败", ToastStyle.ERROR)
+                        }
+                        submitting = false
+                    }
+                }
+            ) { Text(if (submitting) "提交中..." else "确认转存") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
     )

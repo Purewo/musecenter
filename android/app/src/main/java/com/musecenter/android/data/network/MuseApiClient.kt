@@ -657,6 +657,32 @@ class MuseApiClient(
         return LyricsResult("not_found", trackId, null, null, "none")
     }
 
+    suspend fun searchLyricsByName(trackName: String, artist: String? = null): LyricsResult {
+        return try {
+            val res = executeJson(
+                "GET",
+                "/api/lyrics/search",
+                query = buildMap {
+                    put("trackName", trackName.trim())
+                    if (!artist.isNullOrBlank()) put("artist", artist.trim())
+                },
+                includeAuth = false
+            )
+            val data = res.getJSONObject("data")
+            val status = data.optString("status", "not_found")
+            val format = data.optString("format", "none")
+            val content = data.optNullableString("lrcContent")
+            val source = data.optNullableString("source")
+            val parsed = if (format == "lrc" && !content.isNullOrBlank()) parseLrc(content) else emptyList()
+            val plain = if (parsed.isEmpty() && !content.isNullOrBlank()) {
+                content.lines().map { it.trim() }.filter { it.isNotEmpty() }
+            } else emptyList()
+            LyricsResult(status, "kg-search", content, source, format, parsed, plain)
+        } catch (e: Exception) {
+            LyricsResult("not_found", "kg-search", null, null, "none")
+        }
+    }
+
     suspend fun saveManualLyrics(songId: String, lrcContent: String) {
         executeJson(
             "POST",
@@ -774,5 +800,149 @@ class MuseApiClient(
             "/api/storage/sources/$sourceId",
             query = mapOf("cleanupData" to cleanupData.toString())
         )
+    }
+
+    // --- Kugou Online Search & Cloud Transfer ---
+
+    suspend fun searchKugou(query: String, page: Int = 1, pageSize: Int = 20): PagedList<KugouSongItem> {
+        val res = executeJson(
+            "GET",
+            "/api/kugou/search",
+            query = mapOf("q" to query.trim(), "page" to page.toString(), "pageSize" to pageSize.toString())
+        )
+        val data = res.getJSONObject("data")
+        val arr = data.optJSONArray("list")
+        val list = if (arr != null) {
+            (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(KugouSongItem::fromJson) }
+        } else emptyList()
+        return PagedList(list, Pagination.fromJson(data.optJSONObject("pagination")))
+    }
+
+    suspend fun getKugouDirectUrl(song: Song, preferredQuality: String = "viper_clear"): String {
+        val hash = song.kugouHash ?: throw IllegalArgumentException("Missing Kugou hash")
+        val res = executeJson(
+            "GET",
+            "/api/kugou/preview",
+            query = buildMap {
+                put("hash", hash)
+                if (!song.kugouAlbumId.isNullOrBlank()) put("albumId", song.kugouAlbumId)
+                if (!song.kugouAlbumAudioId.isNullOrBlank()) put("albumAudioId", song.kugouAlbumAudioId)
+                put("quality", preferredQuality)
+                if (song.duration > 0) put("duration", song.duration.toString())
+            },
+            includeAuth = false
+        )
+        return res.getJSONObject("data").getString("url")
+    }
+
+    suspend fun enqueueKugouTransfer(
+        song: Song,
+        quality: String = "viper_clear",
+        sourceId: String? = null,
+        targetPath: String = "/"
+    ): KugouTransferItem {
+        val hash = song.kugouHash ?: throw IllegalArgumentException("Missing Kugou hash")
+        val body = JSONObject().apply {
+            put("hash", hash)
+            put("title", song.title)
+            put("artist", song.artist)
+            put("album", song.album)
+            if (!song.kugouAlbumId.isNullOrBlank()) put("albumId", song.kugouAlbumId)
+            if (!song.kugouAlbumAudioId.isNullOrBlank()) put("albumAudioId", song.kugouAlbumAudioId)
+            if (!song.year.isNullOrBlank()) put("year", song.year)
+            put("duration", song.duration)
+            if (!song.coverUrl.isNullOrBlank()) put("coverUrl", song.coverUrl)
+            put("quality", quality)
+            if (!sourceId.isNullOrBlank()) put("sourceId", sourceId)
+            put("targetPath", targetPath.ifBlank { "/" })
+            put("autoLyrics", true)
+        }
+        val res = executeJson("POST", "/api/kugou/transfer", jsonBody = body)
+        return KugouTransferItem.fromJson(res.getJSONObject("data"))
+    }
+
+    suspend fun getKugouTransfers(limit: Int = 30): List<KugouTransferItem> {
+        val res = executeJson("GET", "/api/kugou/transfers", query = mapOf("limit" to limit.toString()))
+        val arr = res.optJSONObject("data")?.optJSONArray("list") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(KugouTransferItem::fromJson) }
+    }
+
+    suspend fun deleteKugouTransfer(taskId: String) {
+        executeJson("DELETE", "/api/kugou/transfers/$taskId")
+    }
+
+    // --- Metadata Scraping (Single Song & Directory Batch) ---
+
+    suspend fun scrapeSingleSong(
+        songId: String,
+        mode: String = "fill_missing",
+        dryRun: Boolean = false,
+        includeCover: Boolean = true,
+        includeLyrics: Boolean = false
+    ): ScrapeSingleResult {
+        val body = JSONObject().apply {
+            put("mode", mode)
+            put("dryRun", dryRun)
+            put("includeCover", includeCover)
+            put("includeLyrics", includeLyrics)
+        }
+        val res = executeJson("POST", "/api/library/songs/$songId/scrape", jsonBody = body)
+        val data = res.getJSONObject("data")
+        val matched = data.optJSONObject("matched")
+        val changedObj = data.optJSONObject("changed") ?: data.optJSONObject("previewPatch")
+        val changedKeys = buildList {
+            changedObj?.keys()?.forEach { add(it) }
+        }
+        return ScrapeSingleResult(
+            status = data.optString("status", "not_found"),
+            query = data.optString("query", ""),
+            matchedTitle = matched?.optNullableString("title"),
+            matchedArtist = matched?.optNullableString("artist"),
+            matchedAlbum = matched?.optNullableString("album"),
+            matchedYear = matched?.optNullableString("year"),
+            matchScore = matched?.optDouble("matchScore", 0.0) ?: 0.0,
+            previewCoverUrl = data.optNullableString("previewCoverUrl") ?: matched?.optNullableString("coverUrl"),
+            changedFields = changedKeys,
+            coverUpdated = data.optBoolean("coverUpdated", false),
+            lyricsUpdated = data.optBoolean("lyricsUpdated", false),
+            song = data.optJSONObject("song")?.let(Song::fromJson)
+        )
+    }
+
+    suspend fun getScrapeDirectories(sourceId: String? = null): List<ScrapeDirectoryItem> {
+        val res = executeJson(
+            "GET",
+            "/api/library/scrape/directories",
+            query = if (!sourceId.isNullOrBlank()) mapOf("sourceId" to sourceId) else emptyMap()
+        )
+        val arr = res.optJSONObject("data")?.optJSONArray("list") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(ScrapeDirectoryItem::fromJson) }
+    }
+
+    suspend fun getScrapeStatus(): ScrapeStateInfo {
+        val res = executeJson("GET", "/api/library/scrape/status")
+        return ScrapeStateInfo.fromJson(res.getJSONObject("data"))
+    }
+
+    suspend fun startBatchScrape(
+        sourceId: String? = null,
+        targetPath: String? = null,
+        mode: String = "fill_missing",
+        includeCover: Boolean = true,
+        includeLyrics: Boolean = false
+    ): ScrapeStateInfo {
+        val body = JSONObject().apply {
+            if (!sourceId.isNullOrBlank()) put("sourceId", sourceId)
+            if (!targetPath.isNullOrBlank()) put("targetPath", targetPath)
+            put("mode", mode)
+            put("includeCover", includeCover)
+            put("includeLyrics", includeLyrics)
+        }
+        val res = executeJson("POST", "/api/library/actions/scrape", jsonBody = body)
+        return ScrapeStateInfo.fromJson(res.getJSONObject("data"))
+    }
+
+    suspend fun stopBatchScrape() {
+        executeJson("POST", "/api/library/actions/scrape/stop")
     }
 }

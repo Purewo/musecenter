@@ -35,6 +35,12 @@ class Config:
     # Empty means external avatar URLs are omitted; no remote avatar requests occur.
     SONG_SHARE_PUBLIC_AVATAR_ORIGINS = [v.strip() for v in os.environ.get('MUSECENTER_PUBLIC_AVATAR_ORIGINS', '').split(',') if v.strip()]
 
+    # KuGouMusicApi integration (local service on self-hosted server 2)
+    KUGOU_API_BASE_URL = (None if isolated else os.environ.get('KUGOU_API_BASE_URL')) or 'http://127.0.0.1:13500'
+    KUGOU_COOKIES_FILE = (None if isolated else os.environ.get('KUGOU_COOKIES_FILE')) or '/home/pureworld/KuGouMusicApi/.kugou_cookies.txt'
+    KUGOU_REAL_IP = (None if isolated else os.environ.get('KUGOU_REAL_IP')) or '114.114.114.114'
+    KUGOU_DEFAULT_TARGET_PATH = (None if isolated else os.environ.get('KUGOU_DEFAULT_TARGET_PATH')) or '/'
+
     # Load local overrides (config_local.py is gitignored, never commit it)
     try:
         if os.environ.get('MUSECENTER_IGNORE_LOCAL_CONFIG') == '1':

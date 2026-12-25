@@ -53,6 +53,18 @@ def fetch_lyrics():
 def search_lyrics_manual():
     title = (request.args.get('trackName') or request.args.get('track_name', '')).strip()
     artist = request.args.get('artist', '').strip()
-    if not title:
+    song_hash = (request.args.get('hash') or '').strip()
+    try:
+        duration = int(request.args.get('duration') or 0)
+    except ValueError:
+        duration = 0
+    if not title and not song_hash:
         return api_error(message='trackName is required.', http_status=400)
-    return _read(SimpleNamespace(id='manual-search', title=title, artist=artist, manual_lyrics_id=None))
+    return _read(SimpleNamespace(
+        id='manual-search',
+        title=title,
+        artist=artist,
+        duration=duration,
+        kugou_hash=song_hash,
+        manual_lyrics_id=None,
+    ))

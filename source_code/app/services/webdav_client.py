@@ -447,19 +447,45 @@ class WebDAVClient:
         full_url = self.base_url + safe_path
 
         try:
-            resp = _get_session().put(
-                full_url,
-                data=data,
-                auth=(self.username, self.password),
-                headers={'Content-Type': 'application/octet-stream'},
-                timeout=(30, None),
-                verify=self.verify_ssl,
-            )
-            if resp.status_code in (200, 201, 204):
-                return True, 'ok'
-            if resp.status_code == 405:
-                return False, 'PUT rejected with 405 Method Not Allowed; the WebDAV source may be read-only or may not allow uploads at this path'
-            return False, f'PUT failed: {resp.status_code} {resp.reason}'
+            last_err = None
+            for attempt in range(2):
+                session = _get_session()
+                fresh = None
+                if attempt > 0:
+                    fresh = requests.Session()
+                    adapter = HappyEyeballsAdapter()
+                    fresh.mount('http://', adapter)
+                    fresh.mount('https://', adapter)
+                    session = fresh
+                try:
+                    resp = session.put(
+                        full_url,
+                        data=data,
+                        auth=(self.username, self.password),
+                        headers={
+                            'Content-Type': 'application/octet-stream',
+                            'Connection': 'close' if attempt > 0 else 'keep-alive',
+                        },
+                        timeout=(30, 300),
+                        verify=self.verify_ssl,
+                    )
+                    if resp.status_code in (200, 201, 204):
+                        return True, 'ok'
+                    if resp.status_code == 405:
+                        return False, 'PUT rejected with 405 Method Not Allowed; the WebDAV source may be read-only or may not allow uploads at this path'
+                    return False, f'PUT failed: {resp.status_code} {resp.reason}'
+                except (requests.exceptions.SSLError, requests.exceptions.ConnectionError) as e:
+                    last_err = str(e)
+                    if attempt == 0:
+                        continue
+                    return False, last_err
+                finally:
+                    if fresh is not None:
+                        try:
+                            fresh.close()
+                        except Exception:
+                            pass
+            return False, last_err or 'PUT failed'
         except Exception as e:
             return False, str(e)
 

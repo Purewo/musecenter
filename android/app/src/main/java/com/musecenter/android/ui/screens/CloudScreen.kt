@@ -35,7 +35,7 @@ import org.json.JSONObject
 
 private enum class CloudSection(val label: String) {
     SOURCES("云盘存储源"),
-    OFFLINE("本机离线与传输")
+    OFFLINE("传输与本机离线")
 }
 
 @Composable
@@ -58,13 +58,26 @@ fun CloudScreen(
 
     var section by remember { mutableStateOf(CloudSection.SOURCES) }
     var showAddSource by remember { mutableStateOf(false) }
+    var scrapeSourceTarget by remember { mutableStateOf<StorageSource?>(null) }
+    var scrapeState by remember { mutableStateOf(ScrapeStateInfo()) }
+    var kugouTransfers by remember { mutableStateOf<List<KugouTransferItem>>(emptyList()) }
     var uploadHistory by remember { mutableStateOf<List<UploadHistoryItem>>(emptyList()) }
+
+    fun refreshExtras() {
+        scope.launch {
+            if (user != null) {
+                scrapeState = runCatching { repo.api.getScrapeStatus() }.getOrDefault(ScrapeStateInfo())
+                kugouTransfers = runCatching { repo.api.getKugouTransfers(30) }.getOrDefault(emptyList())
+            }
+            if (isAdmin) {
+                uploadHistory = runCatching { repo.api.getUploadHistory(1, 20) }.getOrDefault(emptyList())
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         repo.refreshStorageSources()
-        if (isAdmin) {
-            uploadHistory = runCatching { repo.api.getUploadHistory(1, 20) }.getOrDefault(emptyList())
-        }
+        refreshExtras()
     }
 
     // Poll scan status every 2 seconds while scanning
@@ -72,6 +85,26 @@ fun CloudScreen(
         while (scanStatus.isScanning) {
             delay(2000L)
             repo.refreshStorageSources()
+        }
+    }
+
+    // Poll batch scrape status every 2 seconds while scraping
+    LaunchedEffect(scrapeState.isScraping) {
+        while (scrapeState.isScraping) {
+            delay(2000L)
+            scrapeState = runCatching { repo.api.getScrapeStatus() }.getOrDefault(scrapeState)
+        }
+    }
+
+    // Poll Kugou transfers while any task is active or when viewing the transfer tab
+    val hasActiveTransfer = kugouTransfers.any { it.isActive }
+    LaunchedEffect(section, hasActiveTransfer) {
+        if (section == CloudSection.OFFLINE && user != null) {
+            kugouTransfers = runCatching { repo.api.getKugouTransfers(30) }.getOrDefault(kugouTransfers)
+        }
+        while (hasActiveTransfer) {
+            delay(2000L)
+            kugouTransfers = runCatching { repo.api.getKugouTransfers(30) }.getOrDefault(kugouTransfers)
         }
     }
 
@@ -93,7 +126,10 @@ fun CloudScreen(
                 Text("多源媒体库接入 · 原生本机离线曲库", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalIconButton(onClick = { scope.launch { repo.refreshStorageSources() } }) {
+                FilledTonalIconButton(onClick = {
+                    scope.launch { repo.refreshStorageSources() }
+                    refreshExtras()
+                }) {
                     Icon(Icons.Rounded.Refresh, contentDescription = "刷新")
                 }
                 if (isAdmin && section == CloudSection.SOURCES) {
@@ -189,6 +225,51 @@ fun CloudScreen(
                     }
                 }
 
+                // Live Batch Metadata Scrape Banner
+                if (scrapeState.isScraping) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = Color(0x1F8B5CF6),
+                            border = BorderStroke(1.dp, Color(0x558B5CF6))
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                CircularProgressIndicator(color = Color(0xFF8B5CF6), strokeWidth = 2.5.dp, modifier = Modifier.size(22.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "正在刮削元数据 · ${scrapeState.processedCount}/${scrapeState.totalCount}（已更新 ${scrapeState.updatedCount} 首）",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = Color(0xFF7C3AED)
+                                    )
+                                    if (scrapeState.currentSongTitle.isNotBlank()) {
+                                        Text(
+                                            text = scrapeState.currentSongTitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.textSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                if (isAdmin) {
+                                    TextButton(onClick = {
+                                        scope.launch {
+                                            runCatching { repo.api.stopBatchScrape() }
+                                            scrapeState = runCatching { repo.api.getScrapeStatus() }.getOrDefault(scrapeState)
+                                        }
+                                    }) {
+                                        Text("停止", color = colors.danger, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if (sources.isEmpty()) {
                     item {
                         Surface(
@@ -225,6 +306,7 @@ fun CloudScreen(
                                         .onFailure { repo.emitToast(it.message ?: "无法启动扫描", ToastStyle.ERROR) }
                                 }
                             },
+                            onScrapeDir = { scrapeSourceTarget = source },
                             onDelete = {
                                 scope.launch { repo.deleteStorageSource(source.id) }
                             }
@@ -233,7 +315,7 @@ fun CloudScreen(
                 }
             }
         } else {
-            // Native Offline Downloads & Transfer Center
+            // Unified Transfer Center (Cloud Upload/Transfer Tasks + Native Offline Library + Upload History)
             val allTasks = remember(downloadTasks) { downloadTasks.values.sortedByDescending { it.updatedAt } }
             val activeTasks = remember(allTasks) { allTasks.filter { it.status == DownloadStatus.DOWNLOADING } }
             val completedTasks = remember(allTasks) { allTasks.filter { it.status == DownloadStatus.COMPLETED } }
@@ -243,6 +325,95 @@ fun CloudScreen(
                 contentPadding = PaddingValues(bottom = 180.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                // Cloud Upload / Transfer Queue (merged cleanly into Transfer Center!)
+                if (kugouTransfers.isNotEmpty()) {
+                    item {
+                        Text(
+                            "云盘转存 / 上传进度 (${kugouTransfers.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = colors.textPrimary,
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+                        )
+                    }
+                    items(kugouTransfers.take(12), key = { "tr_${it.id}" }) { task ->
+                        Surface(
+                            onClick = {
+                                val sid = task.songId
+                                if (task.status == "completed" && !sid.isNullOrBlank()) {
+                                    scope.launch {
+                                        runCatching { repo.api.getSong(sid) }
+                                            .onSuccess { song -> onPlaySong(song, listOf(song)) }
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(18.dp),
+                            color = colors.surface,
+                            border = BorderStroke(1.dp, colors.borderSubtle),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    com.musecenter.android.ui.components.MuseArtwork(
+                                        url = task.coverUrl,
+                                        seed = "kt:${task.id}",
+                                        contentDescription = task.title,
+                                        modifier = Modifier.size(42.dp).clip(RoundedCornerShape(10.dp))
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(task.title, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("${task.artist} → ${task.sourceName}${task.targetPath}", fontSize = 11.sp, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    val stColor = when (task.status) {
+                                        "completed" -> colors.success
+                                        "failed" -> colors.danger
+                                        else -> colors.accent
+                                    }
+                                    Text(
+                                        text = when (task.status) {
+                                            "completed" -> "已入库"
+                                            "failed" -> "失败"
+                                            else -> "${task.progress}%"
+                                        },
+                                        style = MonoNumberStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                                        color = stColor
+                                    )
+                                    if (isAdmin && !task.isActive) {
+                                        IconButton(
+                                            onClick = {
+                                                scope.launch {
+                                                    runCatching { repo.api.deleteKugouTransfer(task.id) }
+                                                    kugouTransfers = kugouTransfers.filterNot { it.id == task.id }
+                                                }
+                                            },
+                                            modifier = Modifier.size(26.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Close, contentDescription = "清除", tint = colors.textMuted, modifier = Modifier.size(15.dp))
+                                        }
+                                    }
+                                }
+                                if (task.isActive) {
+                                    LinearProgressIndicator(
+                                        progress = { (task.progress / 100f).coerceIn(0f, 1f) },
+                                        modifier = Modifier.fillMaxWidth().clip(CircleShape)
+                                    )
+                                }
+                                Text(
+                                    text = task.error ?: buildString {
+                                        append(task.stageMessage)
+                                        if (!task.resolvedExt.isNullOrBlank()) append(" · ${task.resolvedExt.uppercase()}")
+                                        if (task.fileSize > 0L) append(" · ${formatFileSize(task.fileSize)}")
+                                    },
+                                    fontSize = 11.sp,
+                                    color = if (task.status == "failed") colors.danger else colors.textSecondary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
                 // Summary Stats Row
                 item {
                     Row(
@@ -401,6 +572,18 @@ fun CloudScreen(
             onDismiss = { showAddSource = false }
         )
     }
+
+    scrapeSourceTarget?.let { src ->
+        DirectoryScrapeDialog(
+            source = src,
+            repo = repo,
+            onDismiss = { scrapeSourceTarget = null },
+            onStarted = { st ->
+                scrapeState = st
+                scrapeSourceTarget = null
+            }
+        )
+    }
 }
 
 @Composable
@@ -410,6 +593,7 @@ private fun StorageSourceCard(
     isScanning: Boolean,
     onOpen: () -> Unit,
     onScan: () -> Unit,
+    onScrapeDir: () -> Unit,
     onDelete: () -> Unit
 ) {
     val colors = LocalMuseColors.current
@@ -470,6 +654,11 @@ private fun StorageSourceCard(
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    TextButton(onClick = onScrapeDir) {
+                        Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("目录刮削")
+                    }
                     TextButton(onClick = onScan, enabled = !isScanning) {
                         Icon(Icons.Rounded.Radar, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
@@ -599,6 +788,103 @@ private fun AddStorageSourceDialog(
                     }
                 ) { Text("添加") }
             }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+    )
+}
+
+@Composable
+private fun DirectoryScrapeDialog(
+    source: StorageSource,
+    repo: MuseRepository,
+    onDismiss: () -> Unit,
+    onStarted: (ScrapeStateInfo) -> Unit
+) {
+    val colors = LocalMuseColors.current
+    val scope = rememberCoroutineScope()
+    var dirs by remember { mutableStateOf<List<ScrapeDirectoryItem>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var selectedPath by remember { mutableStateOf("/") }
+    var mode by remember { mutableStateOf("fill_missing") }
+    var includeLyrics by remember { mutableStateOf(false) }
+    var starting by remember { mutableStateOf(false) }
+
+    LaunchedEffect(source.id) {
+        loading = true
+        dirs = runCatching { repo.api.getScrapeDirectories(source.id) }.getOrDefault(emptyList())
+        loading = false
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("按目录批量刮削 · ${source.name}", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = mode == "fill_missing", onClick = { mode = "fill_missing" }, label = { Text("仅补全缺失", fontSize = 12.sp) })
+                    FilterChip(selected = mode == "overwrite", onClick = { mode = "overwrite" }, label = { Text("覆盖更新", fontSize = 12.sp) })
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = includeLyrics, onCheckedChange = { includeLyrics = it })
+                    Text("同时补全缺失歌词", fontSize = 12.sp)
+                }
+                Text("选择目标目录：", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colors.accent)
+                if (loading) {
+                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                } else {
+                    LazyColumn(modifier = Modifier.heightIn(max = 220.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { selectedPath = "/" }.padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(selected = selectedPath == "/", onClick = { selectedPath = "/" })
+                                Column {
+                                    Text("整个存储源（根目录 /）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                    Text("共 ${dirs.sumOf { it.songCount }} 首 · 待补全 ${dirs.sumOf { it.missingMetaCount }} 首", fontSize = 11.sp, color = colors.textSecondary)
+                                }
+                            }
+                        }
+                        items(dirs, key = { it.path }) { d ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { selectedPath = d.path }.padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(selected = selectedPath == d.path, onClick = { selectedPath = d.path })
+                                Column {
+                                    Text(d.path, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${d.songCount} 首 · 待补全 ${d.missingMetaCount} 首", fontSize = 11.sp, color = colors.textSecondary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !starting,
+                onClick = {
+                    scope.launch {
+                        starting = true
+                        runCatching {
+                            repo.api.startBatchScrape(
+                                sourceId = source.id,
+                                targetPath = selectedPath,
+                                mode = mode,
+                                includeCover = true,
+                                includeLyrics = includeLyrics
+                            )
+                        }.onSuccess { st ->
+                            repo.emitToast("已启动目录刮削（共 ${st.totalCount} 首）", ToastStyle.INFO)
+                            onStarted(st)
+                        }.onFailure {
+                            repo.emitToast(it.message ?: "启动刮削失败", ToastStyle.ERROR)
+                        }
+                        starting = false
+                    }
+                }
+            ) { Text(if (starting) "启动中..." else "开始刮削") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
     )

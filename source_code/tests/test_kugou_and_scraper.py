@@ -1,0 +1,285 @@
+"""Unit & integration tests for Kugou search/transfer and single/directory metadata scraping."""
+
+import io
+import os
+import time
+from PIL import Image
+
+from app.extensions import db
+from app.models.media import MediaFile
+from app.models.metadata_audit import MetadataEditAudit
+from app.models.storage import StorageSource
+from app.services import kugou_client, metadata_scraper
+
+
+def _make_jpeg_bytes() -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 64), color=(80, 140, 230)).save(buf, format="JPEG")
+    return buf.getvalue()
+
+
+def test_quality_fallback_excludes_viper_tape():
+    assert "viper_tape" not in kugou_client.QUALITY_FALLBACK_CHAIN
+    assert kugou_client.build_quality_chain("viper_clear") == ["viper_clear", "high", "flac", "320", "128"]
+    assert kugou_client.build_quality_chain("viper_tape") == ["viper_clear", "high", "flac", "320", "128"]
+    assert kugou_client.build_quality_chain("flac") == ["flac", "320", "128"]
+
+
+def test_resolve_song_url_falls_back_from_viper_clear_to_high(monkeypatch):
+    calls = []
+
+    def fake_get(path, params=None, timeout=15, with_cookie=True):
+        q = params["quality"]
+        calls.append(q)
+        if q == "viper_clear":
+            return {"status": 0, "errcode": 1001}
+        return {
+            "status": 1,
+            "extName": "flac",
+            "url": ["https://cdn.example.com/song.flac"],
+            "backupUrl": [],
+            "fileSize": 50_000_000,
+            "bitRate": 1411000,
+            "timeLength": 240,
+        }
+
+    monkeypatch.setattr(kugou_client, "_kugou_get", fake_get)
+    res = kugou_client.resolve_song_url("abc123", preferred_quality="viper_clear", expected_duration=240)
+    assert calls == ["viper_clear", "high"]
+    assert res["quality"] == "high"
+    assert res["ext"] == "flac"
+
+
+def test_single_song_scrape_preview_and_apply(app, client, admin_headers, monkeypatch):
+    jpeg = _make_jpeg_bytes()
+    with app.app_context():
+        song = MediaFile(
+            file_path="/music/pop/01. 晴天 - 周杰伦 [FLAC].flac",
+            file_name="01. 晴天 - 周杰伦 [FLAC].flac",
+            source_id="src-1",
+            title="01. 晴天 - 周杰伦 [FLAC].flac",
+            artist="Unknown Artist",
+            album="Unknown Album",
+            duration=269,
+        )
+        db.session.add(song)
+        db.session.commit()
+        song_id = song.id
+
+    monkeypatch.setattr(
+        kugou_client,
+        "search_songs",
+        lambda q, page=1, page_size=8: {
+            "list": [
+                {
+                    "hash": "HASH1",
+                    "albumId": "966846",
+                    "title": "晴天",
+                    "artist": "周杰伦",
+                    "album": "叶惠美",
+                    "duration": 269,
+                    "year": "2003",
+                    "coverUrl": "https://img.example.com/480.jpg",
+                    "coverUrlHd": "https://img.example.com/800.jpg",
+                }
+            ]
+        },
+    )
+    monkeypatch.setattr(
+        kugou_client,
+        "get_album_detail",
+        lambda aid: {"albumName": "叶惠美", "year": "2003", "genre": "Pop", "coverUrl": "https://img.example.com/800.jpg"},
+    )
+    monkeypatch.setattr(kugou_client, "download_image_bytes", lambda url: (jpeg, "image/jpeg"))
+
+    # Dry-run preview does not mutate DB
+    r1 = client.post(f"/api/library/songs/{song_id}/scrape", json={"dryRun": True}, headers=admin_headers)
+    assert r1.status_code == 200
+    d1 = r1.get_json()["data"]
+    assert d1["status"] == "preview"
+    assert d1["previewPatch"]["title"] == "晴天"
+    assert d1["previewPatch"]["artist"] == "周杰伦"
+    assert d1["previewPatch"]["album"] == "叶惠美"
+
+    # Apply scrape updates song + cover + writes audit log
+    r2 = client.post(f"/api/library/songs/{song_id}/scrape", json={"dryRun": False, "mode": "fill_missing"}, headers=admin_headers)
+    assert r2.status_code == 200
+    d2 = r2.get_json()["data"]
+    assert d2["status"] == "updated"
+    assert d2["coverUpdated"] is True
+    assert d2["song"]["title"] == "晴天"
+    assert d2["song"]["artist"] == "周杰伦"
+    assert d2["song"]["album"] == "叶惠美"
+    assert d2["song"]["year"] == "2003"
+    assert d2["auditId"] is not None
+
+    with app.app_context():
+        audit = db.session.get(MetadataEditAudit, d2["auditId"])
+        assert audit is not None
+        assert audit.mode == "scrape_db_only"
+
+
+def test_directory_list_and_kugou_transfer_pipeline(app, client, admin_headers, tmp_path, monkeypatch):
+    jpeg = _make_jpeg_bytes()
+    music_dir = tmp_path / "cloud_root"
+    music_dir.mkdir()
+    with app.app_context():
+        src = StorageSource(id="src-local-test", name="本地测试盘", type="local", status="connected")
+        src.config = {"path": str(music_dir)}
+        db.session.add(src)
+        db.session.flush()
+        source_id = src.id
+        db.session.add(
+            MediaFile(
+                file_path="/华语/经典/test.mp3",
+                file_name="test.mp3",
+                source_id=source_id,
+                title="test",
+                artist="Unknown Artist",
+            )
+        )
+        db.session.commit()
+
+    # Directory listing
+    r_dirs = client.get(f"/api/library/scrape/directories?sourceId={source_id}", headers=admin_headers)
+    assert r_dirs.status_code == 200
+    dirs = r_dirs.get_json()["data"]["list"]
+    assert len(dirs) == 1
+    assert dirs[0]["path"] == "/华语/经典"
+    assert dirs[0]["missingMetaCount"] == 1
+
+    # Kugou transfer pipeline (mock upstream URL + audio bytes)
+    fake_audio = b"ID3" + b"\x00" * 8192
+    monkeypatch.setattr(
+        kugou_client,
+        "resolve_song_url",
+        lambda **kw: {
+            "url": "https://cdn.example.com/song.mp3",
+            "backupUrls": [],
+            "quality": "viper_clear",
+            "qualityLabel": "蝰蛇超清",
+            "ext": "mp3",
+            "fileSize": len(fake_audio),
+            "bitRate": 320000,
+            "duration": 210,
+        },
+    )
+    monkeypatch.setattr(kugou_client, "download_audio_bytes", lambda url, backup_urls=None, progress_cb=None: fake_audio)
+    monkeypatch.setattr(kugou_client, "get_album_detail", lambda aid: {"albumName": "叶惠美", "year": "2003", "coverUrl": "https://img/c.jpg"})
+    monkeypatch.setattr(kugou_client, "download_image_bytes", lambda url: (jpeg, "image/jpeg"))
+    monkeypatch.setattr(kugou_client, "fetch_kugou_lyrics", lambda h, kw="": "[00:00.00]晴天")
+
+    r_tr = client.post(
+        "/api/kugou/transfer",
+        json={
+            "hash": "HASH_TEST",
+            "title": "晴天",
+            "artist": "周杰伦",
+            "album": "叶惠美",
+            "albumId": "966846",
+            "sourceId": source_id,
+            "targetPath": "/酷狗转存",
+        },
+        headers=admin_headers,
+    )
+    assert r_tr.status_code == 200
+    task_id = r_tr.get_json()["data"]["id"]
+
+    # Wait briefly for background transfer thread to complete
+    final = None
+    for _ in range(30):
+        r_list = client.get("/api/kugou/transfers", headers=admin_headers)
+        tasks = r_list.get_json()["data"]["list"]
+        final = next((t for t in tasks if t["id"] == task_id), None)
+        if final and final["status"] in ("completed", "failed"):
+            break
+        time.sleep(0.1)
+
+    assert final is not None
+    assert final["status"] == "completed", f"unexpected error: {final.get('error')}"
+    assert final["resolvedQuality"] == "viper_clear"
+    assert final["songId"] is not None
+    saved_file = music_dir / "酷狗转存" / "周杰伦 - 晴天.mp3"
+    assert saved_file.exists() and saved_file.stat().st_size > 4096
+
+
+def test_lyrics_kugou_first_then_fallback(app, client, monkeypatch):
+    from app.services import lyrics_service
+
+    # 1. KuGou returns synced LRC -> should return source='KuGou' without calling syncedlyrics
+    synced_called = {"count": 0}
+
+    def fake_synced(*args, **kwargs):
+        synced_called["count"] += 1
+        return "[00:01.00]Fallback Line"
+
+    monkeypatch.setattr(lyrics_service.syncedlyrics, "search", fake_synced)
+    monkeypatch.setattr(
+        kugou_client,
+        "fetch_kugou_lyrics",
+        lambda song_hash="", keyword="", duration_sec=0: "\ufeff[00:01.50]对这个世界",
+    )
+
+    r1 = client.get("/api/lyrics/search?trackName=稻香&artist=周杰伦")
+    assert r1.status_code == 200
+    d1 = r1.get_json()["data"]
+    assert d1["status"] == "found"
+    assert d1["source"] == "KuGou"
+    assert "[00:01.50]对这个世界" in d1["lrcContent"]
+    assert synced_called["count"] == 0
+
+    # 2. KuGou misses -> should seamlessly fall back to original syncedlyrics providers
+    monkeypatch.setattr(
+        kugou_client,
+        "fetch_kugou_lyrics",
+        lambda song_hash="", keyword="", duration_sec=0: None,
+    )
+    r2 = client.get("/api/lyrics/search?trackName=OnlyFallbackSong&artist=Indie")
+    assert r2.status_code == 200
+    d2 = r2.get_json()["data"]
+    assert d2["status"] == "found"
+    assert d2["source"] == "Aggregated"
+    assert "[00:01.00]Fallback Line" in d2["lrcContent"]
+    assert synced_called["count"] >= 1
+
+
+def test_webdav_directory_and_target_path_sanitization(app):
+    from app.services import kugou_transfer_service
+
+    with app.app_context():
+        src = StorageSource(id="src-wd-test", name="天翼云测试", type="webdav", status="connected")
+        src.config = {
+            "host": "gameuniverse.top",
+            "port": 81,
+            "root": "/dav",
+            "path": "/天翼铂金18T/我的音乐/酷狗音乐",
+        }
+        db.session.add(src)
+        db.session.add_all([
+            MediaFile(
+                file_path="webdav://gameuniverse.top/天翼铂金18T/我的音乐/酷狗音乐/周杰伦 - 稻香.flac",
+                file_name="周杰伦 - 稻香.flac",
+                source_id="src-wd-test",
+                title="稻香",
+                artist="周杰伦",
+            ),
+            MediaFile(
+                file_path="webdav://gameuniverse.top/天翼铂金18T/我的音乐/酷狗音乐/华语/林俊杰 - 江南.flac",
+                file_name="林俊杰 - 江南.flac",
+                source_id="src-wd-test",
+                title="江南",
+                artist="林俊杰",
+            ),
+        ])
+        db.session.commit()
+
+        dirs = metadata_scraper.list_scrape_directories("src-wd-test")
+        paths = [d["path"] for d in dirs]
+        assert paths == ["/", "/华语"]
+
+        assert kugou_transfer_service._sanitize_target_path(
+            "/webdav://gameuniverse.top/天翼铂金18T/我的音乐/酷狗音乐", src
+        ) == "/"
+        assert kugou_transfer_service._sanitize_target_path(
+            "/webdav://gameuniverse.top/天翼铂金18T/我的音乐/酷狗音乐/华语", src
+        ) == "/华语"

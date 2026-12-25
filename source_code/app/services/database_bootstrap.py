@@ -13,9 +13,11 @@ def initialize_defaults():
     a lifecycle boundary, not within an unrelated business transaction.
     """
     from app.models.scan_state import ScanState
+    from app.models.scrape_job import ScrapeState
     from app.models.user import User
     try:
         for model, key, factory in ((ScanState, 1, ScanState.default),
+                (ScrapeState, 1, ScrapeState.default),
                 (User, 'default-user', lambda: User(id='default-user', nickname='MusicLover', vip_level=1))):
             if db.session.get(model, key) is None:
                 try:

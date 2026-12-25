@@ -13,10 +13,12 @@ from flask import current_app
 from opencc import OpenCC
 import syncedlyrics
 
+from app.services import kugou_client
 from app.utils.cache import read_lyrics_file
 
 cc = OpenCC('t2s')
 PROVIDERS = ['NetEase', 'Musixmatch', 'LRCLIB']
+UNKNOWN_ARTISTS = {'', 'unknown', 'unknown artist', '未知歌手', '群星', 'various artists'}
 MAX_SHARE_LYRIC_BYTES = 1024 * 1024
 TIMESTAMP = re.compile(r'\[\d{2,}:\d{2}(?:[.:]\d+)?\]')
 
@@ -49,7 +51,7 @@ def _bounded_text(value):
 
 def lyrics_version(song):
     return tuple(str(getattr(song, field, '') or '') for field in
-                 ('id', 'source_id', 'file_path', 'file_size', 'title', 'artist', 'manual_lyrics_id'))
+                 ('id', 'source_id', 'file_path', 'file_size', 'title', 'artist', 'duration', 'kugou_hash', 'manual_lyrics_id'))
 
 
 def read_song_lyrics(song):
@@ -72,7 +74,9 @@ def read_song_lyrics(song):
 
     if not content:
         key = lyrics_version(song)
-        result = _coordinator().read(key, song.title or '', song.artist or '')
+        duration = int(getattr(song, 'duration', 0) or 0)
+        song_hash = str(getattr(song, 'kugou_hash', '') or '')
+        result = _coordinator().read(key, song.title or '', song.artist or '', duration, song_hash)
         content, source = result
 
     return {
@@ -93,21 +97,46 @@ class LyricsBusy(Exception):
     """All provider slots are occupied; no queued work was admitted."""
 
 
-def _lookup(title, artist):
+def _normalize_provider_lyrics(raw):
+    text = _bounded_text((raw or '').lstrip('\ufeff'))
+    if not text:
+        return ''
+    normalized = process_lyrics_result(text) if TIMESTAMP.search(text) else cc.convert(text)
+    return _bounded_text(normalized)
+
+
+def _lookup(title, artist, duration=0, song_hash=''):
     # Immutable strings only: workers never retain ORM/session/request state.
     content, source = '', None
-    # No recipient query/title/artist is accepted by the scoped route.
-    if title.strip():
-        raw = _bounded_text(syncedlyrics.search(f'{title} {artist}', providers=PROVIDERS))
-        if not raw:
-            raw = _bounded_text(syncedlyrics.search(title, providers=PROVIDERS))
-        if raw:
-            # Reuse existing normalization for timed provider results;
-            # keep plain lyrics readable instead of discarding them.
-            content = process_lyrics_result(raw) if TIMESTAMP.search(raw) else cc.convert(raw)
-            content = _bounded_text(content)
-            if content:
-                source = 'Aggregated'
+    clean_title = (title or '').strip()
+    clean_artist = (artist or '').strip()
+    usable_artist = '' if clean_artist.lower() in UNKNOWN_ARTISTS else clean_artist
+
+    if clean_title or song_hash:
+        # 1. Default primary provider: KuGou (fast & accurate for C-pop / synced LRC)
+        try:
+            kw = f'{usable_artist} - {clean_title}' if (usable_artist and clean_title) else clean_title
+            kg_raw = kugou_client.fetch_kugou_lyrics(
+                song_hash=song_hash,
+                keyword=kw,
+                duration_sec=duration,
+            )
+            if kg_raw:
+                content = _normalize_provider_lyrics(kg_raw)
+                if content:
+                    return content, 'KuGou'
+        except Exception:
+            pass
+
+        # 2. Fallback to original aggregated providers (NetEase, Musixmatch, LRCLIB)
+        if clean_title:
+            raw = _bounded_text(syncedlyrics.search(f'{clean_title} {usable_artist}'.strip(), providers=PROVIDERS))
+            if not raw and usable_artist:
+                raw = _bounded_text(syncedlyrics.search(clean_title, providers=PROVIDERS))
+            if raw:
+                content = _normalize_provider_lyrics(raw)
+                if content:
+                    source = 'Aggregated'
 
     return content, source
 
@@ -119,13 +148,13 @@ class LyricsCoordinator:
     Absence and exceptions are never cached. A stuck upstream keeps its slot
     until it actually exits, including after HTTP timeout/disconnect.
     """
-    def __init__(self, capacity=4, wait_seconds=6, ttl=900):
+    def __init__(self, capacity=4, wait_seconds=8, ttl=900):
         self.capacity, self.wait_seconds, self.ttl = capacity, wait_seconds, ttl
         self.pool = ThreadPoolExecutor(max_workers=capacity, thread_name_prefix='lyric-source')
         self.lock = threading.RLock()
         self.jobs, self.cache = {}, OrderedDict()
 
-    def read(self, key, title, artist):
+    def read(self, key, title, artist, duration=0, song_hash=''):
         with self.lock:
             cached = self.cache.get(key)
             if cached and cached[0] > time.monotonic():
@@ -136,7 +165,7 @@ class LyricsCoordinator:
             if future is None:
                 if len(self.jobs) >= self.capacity:
                     raise LyricsBusy()
-                future = self.pool.submit(_lookup, title, artist)
+                future = self.pool.submit(_lookup, title, artist, duration, song_hash)
                 self.jobs[key] = future
                 future.add_done_callback(lambda job: self._done(key, job))
         try:

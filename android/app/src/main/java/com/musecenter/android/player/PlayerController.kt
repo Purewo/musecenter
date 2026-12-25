@@ -119,8 +119,9 @@ class PlayerController(
 
         override fun onPlayerError(error: PlaybackException) {
             val song = _state.value.currentSong
-            // Auto-fallback from redirect to proxy if a 302 direct CDN link fails!
+            // Auto-fallback from redirect to proxy ONLY for library songs (Kugou always plays direct!)
             if (song != null &&
+                !song.isKugouOnline &&
                 _state.value.transportMode == TransportMode.REDIRECT &&
                 retriedProxyForSongId != song.id &&
                 repo.downloads.getLocalFile(song.id) == null
@@ -186,7 +187,7 @@ class PlayerController(
                     // Prefetch next track's lyrics at T-10s (skipped if sleep timer is EndOfTrack)
                     if (!sleepEndOfTrack && dur > 15_000L && dur - pos in 1_000L..10_000L) {
                         val upcoming = peekNextSong()
-                        if (upcoming != null && upcoming.id != prefetchedSongId && !lyricsCache.containsKey(upcoming.id)) {
+                        if (upcoming != null && !upcoming.isKugouOnline && upcoming.id != prefetchedSongId && !lyricsCache.containsKey(upcoming.id)) {
                             prefetchedSongId = upcoming.id
                             scope.launch(Dispatchers.IO) {
                                 val res = repo.api.fetchLyrics(upcoming.id)
@@ -207,6 +208,7 @@ class PlayerController(
     }
 
     private fun trackEffectivePlay(song: Song, deltaSec: Double) {
+        if (song.isKugouOnline) return
         if (currentSessionSongId != song.id) {
             currentSessionSongId = song.id
             currentSessionEventId = UUID.randomUUID().toString().replace("-", "")
@@ -299,7 +301,7 @@ class PlayerController(
         mediaController?.volume = 1f
 
         loadAndPlaySong(song, forceProxy = false)
-        loadLyricsForSong(song.id)
+        loadLyricsForSong(song)
     }
 
     fun playAll(songs: List<Song>, startIndex: Int = 0) {
@@ -311,16 +313,29 @@ class PlayerController(
     private fun loadAndPlaySong(song: Song, forceProxy: Boolean) {
         scope.launch {
             _state.update { it.copy(isBuffering = true, isAudiblyReady = false, playbackError = null) }
-            val localFile = repo.downloads.getLocalFile(song.id)
-            val uri: Uri = if (localFile != null) {
-                Uri.fromFile(localFile)
-            } else {
-                val mode = if (forceProxy) TransportMode.PROXY else _state.value.transportMode
-                val resolvedUrl = withContext(Dispatchers.IO) {
-                    runCatching { repo.api.getPlaybackTransport(song.id, mode).playbackUrl }
-                        .getOrElse { repo.api.buildDirectStreamUrl(song.id, mode, false) }
+            val uri: Uri = if (song.isKugouOnline) {
+                // Kugou online tracks ALWAYS stream directly via Kugou CDN URL (never proxied through our server!)
+                val directUrl = withContext(Dispatchers.IO) {
+                    runCatching { repo.api.getKugouDirectUrl(song, "viper_clear") }.getOrNull()
                 }
-                Uri.parse(resolvedUrl)
+                if (directUrl.isNullOrBlank()) {
+                    _state.update { it.copy(isBuffering = false, playbackError = "无法获取酷狗直链") }
+                    repo.emitToast("无法获取酷狗直链，请稍后重试", ToastStyle.ERROR)
+                    return@launch
+                }
+                Uri.parse(directUrl)
+            } else {
+                val localFile = repo.downloads.getLocalFile(song.id)
+                if (localFile != null) {
+                    Uri.fromFile(localFile)
+                } else {
+                    val mode = if (forceProxy) TransportMode.PROXY else _state.value.transportMode
+                    val resolvedUrl = withContext(Dispatchers.IO) {
+                        runCatching { repo.api.getPlaybackTransport(song.id, mode).playbackUrl }
+                            .getOrElse { repo.api.buildDirectStreamUrl(song.id, mode, false) }
+                    }
+                    Uri.parse(resolvedUrl)
+                }
             }
 
             // Ensure song wasn't switched while transport was resolving
@@ -583,7 +598,35 @@ class PlayerController(
 
     // --- Lyrics ---
 
+    fun loadLyricsForSong(song: Song, forceRefresh: Boolean = false) {
+        val songId = song.id
+        if (!forceRefresh) {
+            lyricsCache[songId]?.let { cached ->
+                _state.update { it.copy(lyrics = cached, isLyricsLoading = false) }
+                return
+            }
+        }
+        _state.update { it.copy(lyrics = null, isLyricsLoading = true) }
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                if (song.isKugouOnline) repo.api.searchLyricsByName(song.displayTitle, song.displayArtist)
+                else repo.api.fetchLyrics(songId)
+            }
+            if (result.status != "error") {
+                lyricsCache[songId] = result
+            }
+            if (_state.value.currentSong?.id == songId) {
+                _state.update { it.copy(lyrics = result, isLyricsLoading = false) }
+            }
+        }
+    }
+
     fun loadLyricsForSong(songId: String, forceRefresh: Boolean = false) {
+        val cur = _state.value.currentSong
+        if (cur != null && cur.id == songId) {
+            loadLyricsForSong(cur, forceRefresh)
+            return
+        }
         if (!forceRefresh) {
             lyricsCache[songId]?.let { cached ->
                 _state.update { it.copy(lyrics = cached, isLyricsLoading = false) }

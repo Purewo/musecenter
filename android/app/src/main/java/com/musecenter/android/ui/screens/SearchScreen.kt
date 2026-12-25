@@ -44,6 +44,13 @@ private enum class SearchTab(val label: String) {
     PLAYLISTS("歌单")
 }
 
+/**
+ * Unified Search Screen:
+ * - Live dropdown search suggestions while typing
+ * - Instant local library results first
+ * - Seamless background Kugou online results appended below in identical SongListRow style
+ *   (tap to play via Kugou direct link; tap "..." for unified menu with "转存到云盘")
+ */
 @Composable
 fun SearchScreen(
     repo: MuseRepository,
@@ -69,7 +76,17 @@ fun SearchScreen(
     var history by remember { mutableStateOf<List<String>>(emptyList()) }
     var hotItems by remember { mutableStateOf<List<HotSearchItem>>(emptyList()) }
     var results by remember { mutableStateOf<SearchResponse?>(null) }
-    var isSearching by remember { mutableStateOf(false) }
+    var kugouSongs by remember { mutableStateOf<List<Song>>(emptyList()) }
+    var isSearchingLocal by remember { mutableStateOf(false) }
+    var isSearchingKugou by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        repo.songUpdated.collect { updated ->
+            results = results?.let { r ->
+                r.copy(songs = r.songs.map { if (it.id == updated.id) updated else it })
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         hotItems = runCatching { repo.api.getHotSearch() }.getOrDefault(emptyList())
@@ -78,7 +95,7 @@ fun SearchScreen(
         }
     }
 
-    // Debounced live suggestions
+    // Live suggestions below search input (matching web UX)
     LaunchedEffect(query) {
         if (query.isBlank() || query == submittedQuery) {
             suggestions = emptyList()
@@ -95,15 +112,31 @@ fun SearchScreen(
         submittedQuery = trimmed
         artistFilter = artist
         suggestions = emptyList()
+        kugouSongs = emptyList()
+
+        // 1. Fast local library search
         scope.launch {
-            isSearching = true
+            isSearchingLocal = true
             runCatching { repo.api.search(trimmed, artist = artist, page = 1, pageSize = 40) }
                 .onSuccess { results = it }
                 .onFailure { repo.emitToast(it.message ?: "搜索失败", ToastStyle.ERROR) }
-            isSearching = false
+            isSearchingLocal = false
             if (user != null) {
                 runCatching { repo.api.addSearchHistory(trimmed) }.onSuccess { history = it }
             }
+        }
+
+        // 2. Seamless background Kugou online search (automatically appended below!)
+        scope.launch {
+            isSearchingKugou = true
+            val onlineQuery = if (!artist.isNullOrBlank() && artist != trimmed) "$trimmed $artist" else trimmed
+            val list = runCatching { repo.api.searchKugou(onlineQuery, page = 1, pageSize = 20).list }
+                .getOrDefault(emptyList())
+                .map { it.toSong() }
+            if (submittedQuery == trimmed) {
+                kugouSongs = list
+            }
+            isSearchingKugou = false
         }
     }
 
@@ -112,17 +145,13 @@ fun SearchScreen(
             .fillMaxSize()
             .statusBarsPadding()
     ) {
-        // Search Input Bar
+        // Unified Search Input Bar (clean full-width frosted pill, matching library search style)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.Rounded.ArrowBackIosNew, contentDescription = "返回", tint = colors.textPrimary, modifier = Modifier.size(20.dp))
-            }
             OutlinedTextField(
                 value = query,
                 onValueChange = {
@@ -131,10 +160,11 @@ fun SearchScreen(
                         submittedQuery = ""
                         artistFilter = null
                         results = null
+                        kugouSongs = emptyList()
                     }
                 },
-                placeholder = { Text("搜索歌曲、歌手、专辑...", fontSize = 14.sp) },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                placeholder = { Text("搜索歌曲、歌手、专辑...", fontSize = 14.sp, color = colors.textMuted) },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = colors.textMuted) },
                 trailingIcon = {
                     if (query.isNotEmpty()) {
                         IconButton(onClick = {
@@ -142,17 +172,27 @@ fun SearchScreen(
                             submittedQuery = ""
                             artistFilter = null
                             results = null
+                            kugouSongs = emptyList()
                             suggestions = emptyList()
                         }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "清空")
+                            Icon(Icons.Rounded.Close, contentDescription = "清空", tint = colors.textMuted)
                         }
                     }
                 },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { executeSearch(query) }),
-                shape = RoundedCornerShape(20.dp),
-                modifier = Modifier.weight(1f)
+                shape = RoundedCornerShape(18.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = colors.surface,
+                    unfocusedContainerColor = colors.surface,
+                    focusedBorderColor = colors.borderSubtle,
+                    unfocusedBorderColor = colors.borderSubtle,
+                    focusedTextColor = colors.textPrimary,
+                    unfocusedTextColor = colors.textPrimary,
+                    cursorColor = colors.accent
+                ),
+                modifier = Modifier.fillMaxWidth()
             )
         }
 
@@ -172,37 +212,87 @@ fun SearchScreen(
         }
 
         when {
-            // Live suggestions overlay
-            suggestions.isNotEmpty() && submittedQuery != query -> {
-                LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
-                    items(suggestions) { sug ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable { executeSearch(sug.query, artist = sug.artist) }
-                                .padding(horizontal = 12.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            // Live dropdown search suggestions while typing (always visible below search bar, matching web UX)
+            query.isNotBlank() && submittedQuery != query -> {
+                val trimmed = query.trim()
+                LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = colors.surface,
+                            border = BorderStroke(1.dp, colors.borderSubtle),
+                            shadowElevation = 4.dp,
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(
-                                imageVector = if (sug.type == "artist") Icons.Rounded.Person else Icons.Rounded.Search,
-                                contentDescription = null,
-                                tint = colors.accent,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(sug.label, color = colors.textPrimary, modifier = Modifier.weight(1f))
-                            Text(if (sug.type == "artist") "歌手" else "搜索", fontSize = 11.sp, color = colors.textMuted)
+                            Column(modifier = Modifier.padding(vertical = 6.dp)) {
+                                // Instant direct search row (works even for songs not in local library yet)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { executeSearch(trimmed) }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Search,
+                                        contentDescription = null,
+                                        tint = colors.accent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "搜索「$trimmed」",
+                                        color = colors.accent,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text("曲库 + 酷狗", fontSize = 11.sp, color = colors.textMuted)
+                                }
+                                if (suggestions.isNotEmpty()) {
+                                    HorizontalDivider(color = colors.borderSubtle, modifier = Modifier.padding(horizontal = 14.dp))
+                                    suggestions.forEach { sug ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { executeSearch(sug.query, artist = sug.artist) }
+                                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (sug.type == "artist") Icons.Rounded.Person else Icons.Rounded.MusicNote,
+                                                contentDescription = null,
+                                                tint = colors.textSecondary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = sug.label,
+                                                color = colors.textPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Text(
+                                                text = if (sug.type == "artist") "曲库歌手" else "曲库建议",
+                                                fontSize = 11.sp,
+                                                color = colors.textMuted
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
-            isSearching -> {
+            isSearchingLocal && results == null -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = colors.accent)
                 }
             }
-            results != null -> {
+            submittedQuery.isNotBlank() && results != null -> {
                 val res = results!!
                 // Jelly Pill Tabs
                 LazyRow(
@@ -230,11 +320,12 @@ fun SearchScreen(
 
                 LazyColumn(
                     contentPadding = PaddingValues(top = 6.dp, bottom = 180.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (activeTab == SearchTab.ALL) {
-                        // Top Best Match Highlight Card
-                        res.songs.firstOrNull()?.let { best ->
+                        // Top Best Match Highlight Card (local library first, else first online match)
+                        val best = res.songs.firstOrNull() ?: kugouSongs.firstOrNull()
+                        best?.let { match ->
                             item {
                                 Surface(
                                     shape = RoundedCornerShape(24.dp),
@@ -244,7 +335,10 @@ fun SearchScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 20.dp)
-                                        .clickable { onPlaySong(best, res.songs) }
+                                        .clickable {
+                                            val queue = if (match.isKugouOnline) kugouSongs else res.songs
+                                            onPlaySong(match, queue)
+                                        }
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(14.dp),
@@ -252,17 +346,20 @@ fun SearchScreen(
                                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                                     ) {
                                         MuseArtwork(
-                                            url = repo.api.resolveUrl(best.coverUrl),
-                                            seed = "${best.id}:${best.title}",
-                                            contentDescription = best.displayTitle,
-                                            modifier = Modifier
-                                                .size(64.dp)
-                                                .clip(RoundedCornerShape(18.dp))
+                                            url = repo.api.resolveUrl(match.coverUrl),
+                                            seed = "${match.id}:${match.title}",
+                                            contentDescription = match.displayTitle,
+                                            modifier = Modifier.size(64.dp).clip(RoundedCornerShape(18.dp))
                                         )
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text("最佳匹配", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = colors.accent)
-                                            Text(best.displayTitle, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text("${best.displayArtist} · ${best.displayAlbum}", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(
+                                                text = if (match.isKugouOnline) "最佳匹配 · 在线直链" else "最佳匹配 · 曲库已有",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = colors.accent
+                                            )
+                                            Text(match.displayTitle, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("${match.displayArtist} · ${match.displayAlbum}", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                         Icon(Icons.Rounded.PlayCircleFilled, contentDescription = "播放", tint = colors.accent, modifier = Modifier.size(40.dp))
                                     }
@@ -270,7 +367,6 @@ fun SearchScreen(
                             }
                         }
 
-                        // Clickable Artists strip (Fixes dead unclickable search cards!)
                         if (res.artists.isNotEmpty()) {
                             item {
                                 Text("歌手", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
@@ -304,7 +400,6 @@ fun SearchScreen(
                             }
                         }
 
-                        // Clickable Albums strip
                         if (res.albums.isNotEmpty()) {
                             item {
                                 Text("专辑", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
@@ -335,19 +430,84 @@ fun SearchScreen(
                         }
                     }
 
+                    // Local Library Songs Section
                     if (activeTab == SearchTab.ALL || activeTab == SearchTab.SONGS) {
-                        items(res.songs, key = { "sr_${it.id}" }) { song ->
-                            SongListRow(
-                                song = song,
-                                coverFullUrl = repo.api.resolveUrl(song.coverUrl),
-                                isCurrent = playback.currentSong?.id == song.id,
-                                isPlaying = playback.isPlaying,
-                                isFavorite = song.id in favIds,
-                                isDownloaded = downloadTasks[song.id]?.localPath != null,
-                                onClick = { onPlaySong(song, res.songs) },
-                                onToggleFavorite = { onToggleFavorite(song) },
-                                onMoreClick = { onOpenSongActions(song) }
-                            )
+                        if (res.songs.isNotEmpty()) {
+                            item {
+                                Text(
+                                    text = "我的曲库 (${res.songs.size})",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = colors.textPrimary,
+                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+                                )
+                            }
+                            items(res.songs, key = { "sr_${it.id}" }) { song ->
+                                SongListRow(
+                                    song = song,
+                                    coverFullUrl = repo.api.resolveUrl(song.coverUrl),
+                                    isCurrent = playback.currentSong?.id == song.id,
+                                    isPlaying = playback.isPlaying,
+                                    isFavorite = song.id in favIds,
+                                    isDownloaded = downloadTasks[song.id]?.localPath != null,
+                                    onClick = { onPlaySong(song, res.songs) },
+                                    onToggleFavorite = { onToggleFavorite(song) },
+                                    onMoreClick = { onOpenSongActions(song) }
+                                )
+                            }
+                        }
+
+                        // Seamless Background Kugou Online Section (identical SongListRow style!)
+                        item {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        text = "酷狗在线",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = colors.textPrimary
+                                    )
+                                    Text(
+                                        text = "直链试听 · 点 ⋯ 转存云盘",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.textMuted
+                                    )
+                                }
+                                if (isSearchingKugou) {
+                                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp), color = colors.accent)
+                                }
+                            }
+                        }
+
+                        if (kugouSongs.isNotEmpty()) {
+                            items(kugouSongs, key = { "kg_${it.id}_${it.kugouAlbumId}" }) { kgSong ->
+                                SongListRow(
+                                    song = kgSong,
+                                    coverFullUrl = kgSong.coverUrl,
+                                    isCurrent = playback.currentSong?.id == kgSong.id,
+                                    isPlaying = playback.isPlaying,
+                                    isFavorite = false,
+                                    isDownloaded = false,
+                                    onClick = { onPlaySong(kgSong, kugouSongs) },
+                                    onToggleFavorite = {
+                                        repo.emitToast("请先点右侧 ⋯ 转存到云盘后再收藏", ToastStyle.INFO)
+                                    },
+                                    onMoreClick = { onOpenSongActions(kgSong) }
+                                )
+                            }
+                        } else if (!isSearchingKugou) {
+                            item {
+                                Text(
+                                    text = "暂未搜到更多在线曲目",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.textMuted,
+                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
+                                )
+                            }
                         }
                     }
 

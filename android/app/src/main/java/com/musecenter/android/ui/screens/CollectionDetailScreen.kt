@@ -188,6 +188,25 @@ fun CollectionDetailScreen(
         }
     }
 
+    // Live reactive update when any song is scraped / metadata-edited (zero manual reload needed!)
+    LaunchedEffect(Unit) {
+        repo.songUpdated.collect { updated ->
+            songs = songs.map { if (it.id == updated.id) updated else it }
+            if (songs.firstOrNull()?.id == updated.id && !updated.coverUrl.isNullOrBlank()) {
+                coverUrl = updated.coverUrl
+            }
+        }
+    }
+
+    LaunchedEffect(request) {
+        val plId = (request as? CollectionRequest.PlaylistReq)?.playlistId ?: return@LaunchedEffect
+        repo.playlistTrackRemoved.collect { (removedPl, removedSongId) ->
+            if (removedPl == plId) {
+                songs = songs.filterNot { it.id == removedSongId }
+            }
+        }
+    }
+
     val displayedSongs = remember(songs, searchQuery, sortOption) {
         val q = searchQuery.trim().lowercase()
         val filtered = if (q.isEmpty()) songs else songs.filter {

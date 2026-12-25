@@ -60,6 +60,27 @@ class MuseRepository(
     private val _toasts = MutableSharedFlow<ToastMessage>(extraBufferCapacity = 8)
     val toasts: SharedFlow<ToastMessage> = _toasts.asSharedFlow()
 
+    private val _songUpdated = MutableSharedFlow<Song>(extraBufferCapacity = 16)
+    val songUpdated: SharedFlow<Song> = _songUpdated.asSharedFlow()
+
+    private val _playlistTrackRemoved = MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 8)
+    val playlistTrackRemoved: SharedFlow<Pair<String, String>> = _playlistTrackRemoved.asSharedFlow()
+
+    fun notifySongUpdated(song: Song) {
+        _songUpdated.tryEmit(song)
+        _homeState.update { h ->
+            h.copy(
+                newArrivals = h.newArrivals.map { if (it.id == song.id) song else it },
+                recentHistory = h.recentHistory.map { if (it.id == song.id) song else it },
+                allPreviewSongs = h.allPreviewSongs.map { if (it.id == song.id) song else it }
+            )
+        }
+    }
+
+    fun notifyPlaylistTrackRemoved(playlistId: String, songId: String) {
+        _playlistTrackRemoved.tryEmit(playlistId to songId)
+    }
+
     @Volatile
     private var accountEpoch: Long = 0L
 
