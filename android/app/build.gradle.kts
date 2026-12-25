@@ -1,8 +1,16 @@
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+// Monotonically increasing versionCode per build minute so Android always performs clean in-place upgrade installs
+val autoVersionCode = ((System.currentTimeMillis() / 60_000L) - 28_000_000L).toInt().coerceAtLeast(2)
+val buildStamp = SimpleDateFormat("yyMMdd.HHmm", Locale.US).format(Date())
 
 android {
     namespace = "com.musecenter.android"
@@ -12,8 +20,8 @@ android {
         applicationId = "com.musecenter.android"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "4.0.0-native"
+        versionCode = autoVersionCode
+        versionName = "4.1.0-$buildStamp"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
