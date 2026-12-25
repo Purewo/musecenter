@@ -50,10 +50,10 @@ fun MuseExpandedSidebar(
     currentTab: MainTab,
     isSearchActive: Boolean,
     isSettingsActive: Boolean,
+    activeShortcutKey: String?,
     playlists: List<Playlist>,
     coverResolver: (String?) -> String?,
     onSelectTab: (MainTab) -> Unit,
-    onOpenSearch: () -> Unit,
     onOpenFavorites: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenOffline: () -> Unit,
@@ -111,44 +111,7 @@ fun MuseExpandedSidebar(
                     }
                 }
 
-                Spacer(Modifier.height(14.dp))
-
-                // Quick Search Pill
-                Surface(
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onOpenSearch()
-                    },
-                    shape = RoundedCornerShape(15.dp),
-                    color = if (isSearchActive) colors.accentSoft else colors.surface,
-                    border = BorderStroke(
-                        1.dp,
-                        if (isSearchActive) colors.accent.copy(alpha = 0.5f) else colors.borderSubtle
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            Icons.Rounded.Search,
-                            contentDescription = "搜索",
-                            tint = if (isSearchActive) colors.accent else colors.textMuted,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = "搜索曲库与酷狗...",
-                            fontSize = 13.sp,
-                            color = if (isSearchActive) colors.accent else colors.textMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(16.dp))
 
                 // Main Navigation + Quick Shortcuts + User Playlists
                 LazyColumn(
@@ -157,7 +120,7 @@ fun MuseExpandedSidebar(
                     contentPadding = PaddingValues(bottom = 12.dp)
                 ) {
                     items(MainTab.entries) { tab ->
-                        val selected = !isSearchActive && !isSettingsActive && tab == currentTab
+                        val selected = !isSearchActive && !isSettingsActive && activeShortcutKey == null && tab == currentTab
                         SidebarNavItem(
                             label = tab.label,
                             icon = tab.icon,
@@ -188,7 +151,7 @@ fun MuseExpandedSidebar(
                         SidebarNavItem(
                             label = "我喜欢的音乐",
                             icon = Icons.Rounded.Favorite,
-                            selected = false,
+                            selected = activeShortcutKey == "favorites",
                             activeColor = Color(0xFFF43F5E),
                             activeSoft = Color(0x20F43F5E),
                             iconTintOverride = Color(0xFFF43F5E),
@@ -199,7 +162,7 @@ fun MuseExpandedSidebar(
                         SidebarNavItem(
                             label = "最近播放",
                             icon = Icons.Rounded.History,
-                            selected = false,
+                            selected = activeShortcutKey == "history",
                             activeColor = Color(0xFF0EA5E9),
                             activeSoft = Color(0x200EA5E9),
                             onClick = onOpenHistory
@@ -209,7 +172,7 @@ fun MuseExpandedSidebar(
                         SidebarNavItem(
                             label = "本机离线",
                             icon = Icons.Rounded.DownloadDone,
-                            selected = false,
+                            selected = activeShortcutKey == "offline",
                             activeColor = Color(0xFF10B981),
                             activeSoft = Color(0x2010B981),
                             onClick = onOpenOffline
@@ -228,10 +191,12 @@ fun MuseExpandedSidebar(
                             )
                         }
                         items(playlists.take(8), key = { "sb_pl_${it.id}" }) { pl ->
+                            val plSelected = activeShortcutKey == "pl:${pl.id}"
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(13.dp))
+                                    .background(if (plSelected) Color(0x227C3AED) else Color.Transparent)
                                     .clickable { onOpenPlaylist(pl) }
                                     .padding(horizontal = 8.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -247,8 +212,8 @@ fun MuseExpandedSidebar(
                                     Text(
                                         text = pl.name,
                                         fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = colors.textPrimary,
+                                        fontWeight = if (plSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                        color = if (plSelected) Color(0xFF7C3AED) else colors.textPrimary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )

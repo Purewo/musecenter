@@ -365,23 +365,28 @@ private fun MuseCenterRoot(
                     }
 
                     if (layout.useSideNavigation) {
+                        val activeShortcutKey = when (val r = topOverlay) {
+                            is AppOverlayRoute.Collection -> when (val req = r.req) {
+                                CollectionRequest.Favorites -> "favorites"
+                                CollectionRequest.History -> "history"
+                                CollectionRequest.OfflineDownloads -> "offline"
+                                is CollectionRequest.PlaylistReq -> "pl:${req.playlistId}"
+                                else -> null
+                            }
+                            else -> null
+                        }
                         Row(modifier = Modifier.fillMaxSize()) {
                             if (layout.useExpandedSidebar) {
                                 MuseExpandedSidebar(
                                     currentTab = currentTab,
                                     isSearchActive = topOverlay == AppOverlayRoute.Search,
                                     isSettingsActive = topOverlay == AppOverlayRoute.Settings,
+                                    activeShortcutKey = activeShortcutKey,
                                     playlists = playlists,
                                     coverResolver = { repo.api.resolveUrl(it) },
                                     onSelectTab = { tab ->
                                         backStack.clear()
                                         currentTab = tab
-                                    },
-                                    onOpenSearch = {
-                                        if (topOverlay != AppOverlayRoute.Search) {
-                                            backStack.clear()
-                                            backStack.add(AppOverlayRoute.Search)
-                                        }
                                     },
                                     onOpenFavorites = {
                                         backStack.clear()

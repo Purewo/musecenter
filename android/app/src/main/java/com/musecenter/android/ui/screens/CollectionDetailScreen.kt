@@ -236,218 +236,211 @@ fun CollectionDetailScreen(
     val resolvedHeroCover = repo.api.resolveUrl(coverUrl)
 
     if (layout.useSplitCollectionDetail) {
-        // Tablet Dual-Pane Split View: Sticky Hero Card on left + Full-height Song List on right
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(24.dp)
+        // Tablet Clean Full-Width Layout: Compact Horizontal Hero Strip on Top + Full-Width Spacious Song List Below
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = layout.bottomContentPadding)
         ) {
-            // Left Sticky Hero Info Card
-            Surface(
-                shape = RoundedCornerShape(30.dp),
-                color = colors.surface,
-                border = BorderStroke(1.dp, colors.borderSubtle),
-                shadowElevation = 6.dp,
-                modifier = Modifier
-                    .width(if (layout.useExpandedSidebar) 304.dp else 276.dp)
-                    .fillMaxHeight()
-                    .padding(bottom = layout.bottomContentPadding)
-            ) {
+            item {
                 Column(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(18.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = layout.horizontalPadding, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
+                    // Compact Horizontal Hero Banner (no bulky middle card!)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(18.dp)
                     ) {
-                        FilledTonalIconButton(onClick = onBack, modifier = Modifier.size(38.dp)) {
-                            Icon(Icons.Rounded.ArrowBackIosNew, contentDescription = "返回", modifier = Modifier.size(16.dp))
-                        }
-                        Box {
-                            FilledTonalIconButton(onClick = { showMoreMenu = true }, modifier = Modifier.size(38.dp)) {
-                                Icon(Icons.Rounded.MoreHoriz, contentDescription = "更多", modifier = Modifier.size(18.dp))
-                            }
-                            DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
-                                DropdownMenuItem(
-                                    text = { Text("下一首播放全部") },
-                                    leadingIcon = { Icon(Icons.Rounded.QueuePlayNext, contentDescription = null) },
-                                    onClick = { showMoreMenu = false; onEnqueueNextAll(displayedSongs) }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("全部加入播放队列") },
-                                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null) },
-                                    onClick = { showMoreMenu = false; onAddAllToQueue(displayedSongs) }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("刷新列表") },
-                                    leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
-                                    onClick = { showMoreMenu = false; load(1, false) }
-                                )
-                                if (activePlaylistId != null) {
-                                    HorizontalDivider()
-                                    DropdownMenuItem(
-                                        text = { Text("编辑歌单信息") },
-                                        leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
-                                        onClick = { showMoreMenu = false; showEditPlaylist = true }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("删除歌单", color = colors.danger) },
-                                        leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = colors.danger) },
-                                        onClick = { showMoreMenu = false; showDeleteConfirm = true }
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.height(14.dp))
-
-                    Box(
-                        modifier = Modifier
-                            .size(172.dp)
-                            .clip(RoundedCornerShape(28.dp))
-                            .background(heroGradient),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        when (request) {
-                            CollectionRequest.Favorites -> Icon(Icons.Rounded.Favorite, contentDescription = null, tint = Color.White, modifier = Modifier.size(68.dp))
-                            CollectionRequest.OfflineDownloads -> Icon(Icons.Rounded.OfflinePin, contentDescription = null, tint = Color.White, modifier = Modifier.size(68.dp))
-                            CollectionRequest.History -> Icon(Icons.Rounded.History, contentDescription = null, tint = Color.White, modifier = Modifier.size(68.dp))
-                            else -> MuseArtwork(
-                                url = resolvedHeroCover,
-                                seed = "hero_thumb:$title",
-                                contentDescription = title,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(16.dp))
-
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Black),
-                        color = colors.textPrimary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = subtitle.ifBlank { "${songs.size} 首曲目" },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-
-                    Spacer(Modifier.height(18.dp))
-
-                    Button(
-                        onClick = { if (displayedSongs.isNotEmpty()) onPlayAll(displayedSongs) },
-                        enabled = displayedSongs.isNotEmpty(),
-                        shape = CircleShape,
-                        modifier = Modifier.fillMaxWidth().height(46.dp)
-                    ) {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("播放全部 (${displayedSongs.size})", fontWeight = FontWeight.Bold)
-                    }
-
-                    Spacer(Modifier.height(12.dp))
-
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        placeholder = { Text("筛选列表内歌曲...", fontSize = 13.sp, color = colors.textMuted) },
-                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp), tint = colors.textMuted) },
-                        trailingIcon = {
-                            if (searchQuery.isNotEmpty()) {
-                                IconButton(onClick = { searchQuery = "" }) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "清空", modifier = Modifier.size(16.dp))
-                                }
-                            }
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    Spacer(Modifier.height(10.dp))
-
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        FilledTonalButton(
-                            onClick = { showSortMenu = true },
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth()
+                        Box(
+                            modifier = Modifier
+                                .size(104.dp)
+                                .clip(RoundedCornerShape(24.dp))
+                                .background(heroGradient),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(sortOption.label, fontSize = 12.sp)
-                        }
-                        DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
-                            SortOption.entries.forEach { opt ->
-                                DropdownMenuItem(
-                                    text = { Text(opt.label, fontWeight = if (opt == sortOption) FontWeight.Bold else FontWeight.Normal) },
-                                    trailingIcon = { if (opt == sortOption) Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.accent) },
-                                    onClick = { sortOption = opt; showSortMenu = false }
+                            when (request) {
+                                CollectionRequest.Favorites -> Icon(Icons.Rounded.Favorite, contentDescription = null, tint = Color.White, modifier = Modifier.size(48.dp))
+                                CollectionRequest.OfflineDownloads -> Icon(Icons.Rounded.OfflinePin, contentDescription = null, tint = Color.White, modifier = Modifier.size(48.dp))
+                                CollectionRequest.History -> Icon(Icons.Rounded.History, contentDescription = null, tint = Color.White, modifier = Modifier.size(48.dp))
+                                else -> MuseArtwork(
+                                    url = resolvedHeroCover,
+                                    seed = "hero_thumb:$title",
+                                    contentDescription = title,
+                                    modifier = Modifier.fillMaxSize()
                                 )
                             }
                         }
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Black),
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = subtitle.ifBlank { "${songs.size} 首曲目" },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Button(
+                                    onClick = { if (displayedSongs.isNotEmpty()) onPlayAll(displayedSongs) },
+                                    enabled = displayedSongs.isNotEmpty(),
+                                    shape = CircleShape,
+                                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp)
+                                ) {
+                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(19.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("播放全部 (${displayedSongs.size})", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                }
+
+                                FilledTonalIconButton(onClick = { showSearch = !showSearch }, modifier = Modifier.size(40.dp)) {
+                                    Icon(Icons.Rounded.Search, contentDescription = "筛选", modifier = Modifier.size(19.dp))
+                                }
+
+                                Box {
+                                    FilledTonalIconButton(onClick = { showSortMenu = true }, modifier = Modifier.size(40.dp)) {
+                                        Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = "排序", modifier = Modifier.size(19.dp))
+                                    }
+                                    DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
+                                        SortOption.entries.forEach { opt ->
+                                            DropdownMenuItem(
+                                                text = { Text(opt.label, fontWeight = if (opt == sortOption) FontWeight.Bold else FontWeight.Normal) },
+                                                trailingIcon = { if (opt == sortOption) Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.accent) },
+                                                onClick = { sortOption = opt; showSortMenu = false }
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Box {
+                                    FilledTonalIconButton(onClick = { showMoreMenu = true }, modifier = Modifier.size(40.dp)) {
+                                        Icon(Icons.Rounded.MoreHoriz, contentDescription = "更多", modifier = Modifier.size(19.dp))
+                                    }
+                                    DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
+                                        DropdownMenuItem(
+                                            text = { Text("下一首播放全部") },
+                                            leadingIcon = { Icon(Icons.Rounded.QueuePlayNext, contentDescription = null) },
+                                            onClick = { showMoreMenu = false; onEnqueueNextAll(displayedSongs) }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("全部加入播放队列") },
+                                            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null) },
+                                            onClick = { showMoreMenu = false; onAddAllToQueue(displayedSongs) }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("刷新列表") },
+                                            leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
+                                            onClick = { showMoreMenu = false; load(1, false) }
+                                        )
+                                        if (activePlaylistId != null) {
+                                            HorizontalDivider()
+                                            DropdownMenuItem(
+                                                text = { Text("编辑歌单信息") },
+                                                leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                                                onClick = { showMoreMenu = false; showEditPlaylist = true }
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("删除歌单", color = colors.danger) },
+                                                leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = colors.danger) },
+                                                onClick = { showMoreMenu = false; showDeleteConfirm = true }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Subtle Back button aligned top-right for pushed sub-collections
+                        FilledTonalIconButton(onClick = onBack, modifier = Modifier.size(38.dp).align(Alignment.Top)) {
+                            Icon(Icons.Rounded.Close, contentDescription = "返回", modifier = Modifier.size(18.dp))
+                        }
                     }
+
+                    if (showSearch) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = { Text("在当前列表内筛选歌曲或歌手...", fontSize = 13.5.sp, color = colors.textMuted) },
+                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(18.dp)) },
+                            trailingIcon = {
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { searchQuery = "" }) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "清空", tint = colors.textMuted, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(16.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = colors.surface,
+                                unfocusedContainerColor = colors.surface,
+                                focusedBorderColor = colors.borderSubtle,
+                                unfocusedBorderColor = colors.borderSubtle
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    HorizontalDivider(color = colors.borderSubtle)
                 }
             }
 
-            // Right Pane: Full-height Scrollable Song List
-            LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxHeight(),
-                contentPadding = PaddingValues(top = 4.dp, bottom = layout.bottomContentPadding)
-            ) {
-                when {
-                    isLoading -> item {
-                        Box(modifier = Modifier.fillMaxWidth().padding(64.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(color = colors.accent)
-                        }
+            when {
+                isLoading -> item {
+                    Box(modifier = Modifier.fillMaxWidth().padding(64.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = colors.accent)
                     }
-                    errorMsg != null -> item {
-                        Column(modifier = Modifier.fillMaxWidth().padding(40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(errorMsg!!, color = colors.danger)
-                            Spacer(Modifier.height(10.dp))
-                            FilledTonalButton(onClick = { load(1, false) }) { Text("重试") }
-                        }
+                }
+                errorMsg != null -> item {
+                    Column(modifier = Modifier.fillMaxWidth().padding(40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(errorMsg!!, color = colors.danger)
+                        Spacer(Modifier.height(10.dp))
+                        FilledTonalButton(onClick = { load(1, false) }) { Text("重试") }
                     }
-                    displayedSongs.isEmpty() -> item {
-                        Column(modifier = Modifier.fillMaxWidth().padding(64.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(Icons.Rounded.MusicOff, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(40.dp))
-                            Spacer(Modifier.height(8.dp))
-                            Text("这里暂时空空的", color = colors.textSecondary)
-                        }
+                }
+                displayedSongs.isEmpty() -> item {
+                    Column(modifier = Modifier.fillMaxWidth().padding(64.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Rounded.MusicOff, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(40.dp))
+                        Spacer(Modifier.height(8.dp))
+                        Text("这里暂时空空的", color = colors.textSecondary)
                     }
-                    else -> {
-                        itemsIndexed(displayedSongs, key = { idx, s -> "sp_${s.id}_$idx" }) { idx, song ->
-                            SongListRow(
-                                song = song,
-                                coverFullUrl = repo.api.resolveUrl(song.coverUrl),
-                                isCurrent = playback.currentSong?.id == song.id,
-                                isPlaying = playback.isPlaying,
-                                isFavorite = song.id in favIds,
-                                isDownloaded = downloadTasks[song.id]?.localPath != null,
-                                indexLabel = idx + 1,
-                                onClick = { onPlaySong(song, displayedSongs) },
-                                onToggleFavorite = { onToggleFavorite(song) },
-                                onMoreClick = { onOpenSongActions(song, activePlaylistId) }
-                            )
-                        }
-                        if (hasNextPage) {
-                            item {
-                                Box(modifier = Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                                    FilledTonalButton(onClick = { load(page + 1, true) }) { Text("加载更多") }
-                                }
+                }
+                else -> {
+                    itemsIndexed(displayedSongs, key = { idx, s -> "sp_${s.id}_$idx" }) { idx, song ->
+                        SongListRow(
+                            song = song,
+                            coverFullUrl = repo.api.resolveUrl(song.coverUrl),
+                            isCurrent = playback.currentSong?.id == song.id,
+                            isPlaying = playback.isPlaying,
+                            isFavorite = song.id in favIds,
+                            isDownloaded = downloadTasks[song.id]?.localPath != null,
+                            indexLabel = idx + 1,
+                            onClick = { onPlaySong(song, displayedSongs) },
+                            onToggleFavorite = { onToggleFavorite(song) },
+                            onMoreClick = { onOpenSongActions(song, activePlaylistId) },
+                            modifier = Modifier.padding(horizontal = 8.dp)
+                        )
+                    }
+                    if (hasNextPage) {
+                        item {
+                            Box(modifier = Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                                FilledTonalButton(onClick = { load(page + 1, true) }) { Text("加载更多") }
                             }
                         }
                     }

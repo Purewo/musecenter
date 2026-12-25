@@ -113,14 +113,33 @@ fun LibraryScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .padding(horizontal = layout.horizontalPadding, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text("我的曲库", style = MaterialTheme.typography.headlineMedium, color = colors.textPrimary)
-            if (user != null) {
-                FilledTonalIconButton(onClick = { showCreatePlaylist = true }) {
-                    Icon(Icons.Rounded.Add, contentDescription = "新建歌单")
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (layout.useExpandedSidebar) {
+                    Surface(
+                        onClick = onOpenSearch,
+                        shape = CircleShape,
+                        color = colors.surfaceGlass,
+                        border = BorderStroke(1.dp, colors.borderSubtle),
+                        shadowElevation = 4.dp,
+                        modifier = Modifier.size(42.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.Search, contentDescription = "搜索", tint = colors.textPrimary, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                }
+                if (user != null) {
+                    FilledTonalIconButton(onClick = { showCreatePlaylist = true }) {
+                        Icon(Icons.Rounded.Add, contentDescription = "新建歌单")
+                    }
                 }
             }
         }

@@ -135,18 +135,16 @@ fun HomeScreen(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (!layout.useExpandedSidebar) {
-                        Surface(
-                            onClick = onOpenSearch,
-                            shape = CircleShape,
-                            color = colors.surfaceGlass,
-                            border = BorderStroke(1.dp, colors.borderSubtle),
-                            shadowElevation = 4.dp,
-                            modifier = Modifier.size(42.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Rounded.Search, contentDescription = "搜索", tint = colors.textPrimary, modifier = Modifier.size(20.dp))
-                            }
+                    Surface(
+                        onClick = onOpenSearch,
+                        shape = CircleShape,
+                        color = colors.surfaceGlass,
+                        border = BorderStroke(1.dp, colors.borderSubtle),
+                        shadowElevation = 4.dp,
+                        modifier = Modifier.size(42.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.Search, contentDescription = "搜索", tint = colors.textPrimary, modifier = Modifier.size(20.dp))
                         }
                     }
 

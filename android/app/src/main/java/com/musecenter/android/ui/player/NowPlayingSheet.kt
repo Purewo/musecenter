@@ -981,15 +981,14 @@ private fun TheaterNowPlayingLayout(
             .displayCutoutPadding()
             .padding(horizontal = if (compact) 14.dp else 26.dp, vertical = if (compact) 6.dp else 12.dp)
     ) {
-        // Top Header Row
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+        // Top Header Bar: Collapse (left), Lyrics/Queue Capsule (dead-center!), Stage Mode + Sleep + More (top-right!)
+        Box(
+            modifier = Modifier.fillMaxWidth()
         ) {
             IconButton(
                 onClick = onCollapse,
                 modifier = Modifier
+                    .align(Alignment.CenterStart)
                     .size(if (compact) 34.dp else 40.dp)
                     .clip(CircleShape)
                     .background(Color.White.copy(alpha = 0.1f))
@@ -997,27 +996,56 @@ private fun TheaterNowPlayingLayout(
                 Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "收起", tint = Color.White, modifier = Modifier.size(if (compact) 22.dp else 26.dp))
             }
 
-            // 8-Mode Visual Stage Picker Pill
+            // Dead-center Lyrics / Queue Segmented Capsule
             Row(
                 modifier = Modifier
+                    .align(Alignment.Center)
                     .clip(CircleShape)
                     .background(Color.White.copy(alpha = 0.12f))
                     .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
-                    .clickable(onClick = onOpenModeSheet)
-                    .padding(horizontal = if (compact) 12.dp else 16.dp, vertical = if (compact) 5.dp else 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color(0xFF93C5FD), modifier = Modifier.size(14.dp))
-                Text(playback.backgroundMode.label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                Icon(Icons.Rounded.ExpandMore, contentDescription = null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(14.dp))
+                listOf("歌词", "队列 (${playback.queue.size})").forEachIndexed { idx, label ->
+                    val sel = rightTab == idx
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (sel) Color.White.copy(alpha = 0.24f) else Color.Transparent)
+                            .clickable { onSelectRightTab(idx) }
+                            .padding(horizontal = if (compact) 14.dp else 18.dp, vertical = if (compact) 5.dp else 6.dp)
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (sel) Color.White else Color.White.copy(alpha = 0.68f),
+                            fontSize = if (compact) 11.5.sp else 12.5.sp,
+                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium
+                        )
+                    }
+                }
             }
 
-            // Right utility actions (Sleep Timer + Song Menu)
+            // Top-right: Visual Stage Mode Picker + Sleep Timer + Song Menu
             Row(
+                modifier = Modifier.align(Alignment.CenterEnd),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.12f))
+                        .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+                        .clickable(onClick = onOpenModeSheet)
+                        .padding(horizontal = if (compact) 10.dp else 14.dp, vertical = if (compact) 5.dp else 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color(0xFF93C5FD), modifier = Modifier.size(14.dp))
+                    Text(playback.backgroundMode.label, color = Color.White, fontSize = if (compact) 11.sp else 12.sp, fontWeight = FontWeight.Bold)
+                    Icon(Icons.Rounded.ExpandMore, contentDescription = null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(14.dp))
+                }
+
                 if (playback.sleepTimer.isActive) {
                     Row(
                         modifier = Modifier
@@ -1149,58 +1177,22 @@ private fun TheaterNowPlayingLayout(
                 }
             }
 
-            // RIGHT PANE: Synced Lyrics / Inline Queue (+ Compact Controls on Phone Landscape)
+            // RIGHT PANE: Clean Airy Synced Lyrics / Inline Queue (+ Compact Controls on Phone Landscape)
             Column(
                 modifier = Modifier
                     .weight(if (compact) 0.58f else 0.53f)
                     .fillMaxHeight()
             ) {
-                // Sleek Lyrics / Queue Segmented Switcher
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                if (rightTab == 1) {
                     Row(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.10f))
-                            .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
-                            .padding(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp),
+                        horizontalArrangement = Arrangement.End
                     ) {
-                        listOf("歌词", "队列 (${playback.queue.size})").forEachIndexed { idx, label ->
-                            val sel = rightTab == idx
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(if (sel) Color.White.copy(alpha = 0.22f) else Color.Transparent)
-                                    .clickable { onSelectRightTab(idx) }
-                                    .padding(horizontal = if (compact) 12.dp else 16.dp, vertical = if (compact) 4.dp else 6.dp)
-                            ) {
-                                Text(
-                                    text = label,
-                                    color = if (sel) Color.White else Color.White.copy(alpha = 0.65f),
-                                    fontSize = if (compact) 11.sp else 12.sp,
-                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium
-                                )
-                            }
-                        }
-                    }
-
-                    if (rightTab == 1) {
                         TextButton(
                             onClick = onClearQueue,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
                         ) {
-                            Text("清空队列", color = Color(0xFFFB7185), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        }
-                    } else if (compact && isAdmin) {
-                        TextButton(
-                            onClick = onOpenLyricsEditor,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                        ) {
-                            Text("编辑歌词", color = Color.White.copy(alpha = 0.78f), fontSize = 11.sp)
+                            Text("清空队列", color = Color(0xFFFB7185), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
