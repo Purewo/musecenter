@@ -321,6 +321,7 @@ private fun MuseCenterRoot(
                                         .fillMaxWidth()
                                         .navigationBarsPadding()
                                         .padding(bottom = 12.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     val activeSong = playback.currentSong
@@ -343,7 +344,8 @@ private fun MuseCenterRoot(
                                                 onOpenPlayer = { onSetPlayerExpanded(true) },
                                                 onTogglePlay = { player.togglePlayPause() },
                                                 onNext = { player.playNextTrack(manual = true) },
-                                                onPrev = { player.playPreviousTrack() }
+                                                onPrev = { player.playPreviousTrack() },
+                                                modifier = if (layout.isTabletPortrait) Modifier.widthIn(max = 620.dp) else Modifier
                                             )
                                         }
                                     }
@@ -356,7 +358,8 @@ private fun MuseCenterRoot(
                                     ) {
                                         FloatingNavDock(
                                             currentTab = currentTab,
-                                            onSelectTab = { tab -> currentTab = tab }
+                                            onSelectTab = { tab -> currentTab = tab },
+                                            modifier = if (layout.isTabletPortrait) Modifier.widthIn(max = 520.dp) else Modifier
                                         )
                                     }
                                 }

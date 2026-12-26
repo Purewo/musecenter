@@ -11,14 +11,16 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * Three-tier adaptive layout classifier:
- * - PHONE_PORTRAIT: classic single-hand portrait mobile experience
- * - PHONE_LANDSCAPE: wide & short screens (height < 520dp, e.g., rotated phones / car displays)
- * - TABLET_MEDIUM: foldables & portrait tablets (600dp..839dp wide, height >= 520dp)
- * - TABLET_EXPANDED: full landscape tablets (>= 840dp wide, height >= 520dp) -> desktop-inspired sidebar + dual-pane
+ * Orientation-aware adaptive layout classifier:
+ * - PHONE_PORTRAIT: classic single-hand portrait mobile experience (w < 600dp)
+ * - TABLET_PORTRAIT: portrait tablet (w >= 600dp && h > w) -> vertical ergonomic portrait flow + centered floating dock + 3-col grids
+ * - PHONE_LANDSCAPE: wide & short landscape phone (w >= 560dp, h < 520dp, w >= h) -> slim icon rail + compact dual-pane theater
+ * - TABLET_MEDIUM: landscape/square foldable or compact landscape tablet (600..839dp wide, h >= 520dp, w >= h)
+ * - TABLET_EXPANDED: full landscape tablet (w >= 840dp, h >= 520dp, w >= h) -> expanded frosted sidebar + desktop player bar + dual-pane theater
  */
 enum class LayoutMode {
     PHONE_PORTRAIT,
+    TABLET_PORTRAIT,
     PHONE_LANDSCAPE,
     TABLET_MEDIUM,
     TABLET_EXPANDED
@@ -31,9 +33,14 @@ data class AdaptiveLayoutInfo(
     val heightDp: Dp = 844.dp
 ) {
     val isPhonePortrait: Boolean get() = mode == LayoutMode.PHONE_PORTRAIT
+    val isTabletPortrait: Boolean get() = mode == LayoutMode.TABLET_PORTRAIT
     val isCompactLandscape: Boolean get() = mode == LayoutMode.PHONE_LANDSCAPE
-    val isTablet: Boolean get() = mode == LayoutMode.TABLET_MEDIUM || mode == LayoutMode.TABLET_EXPANDED
-    val isWide: Boolean get() = mode != LayoutMode.PHONE_PORTRAIT
+    val isTabletLandscape: Boolean get() = mode == LayoutMode.TABLET_MEDIUM || mode == LayoutMode.TABLET_EXPANDED
+    val isTablet: Boolean get() = isTabletPortrait || isTabletLandscape
+    val isLandscape: Boolean get() = widthDp >= heightDp
+
+    /** Wide horizontal layouts (sidebar/rail, desktop bottom player bar, dual-pane theater) ONLY in landscape! */
+    val isWide: Boolean get() = mode == LayoutMode.PHONE_LANDSCAPE || isTabletLandscape
 
     val useSideNavigation: Boolean get() = isWide
     val useExpandedSidebar: Boolean get() = mode == LayoutMode.TABLET_EXPANDED
@@ -52,14 +59,14 @@ data class AdaptiveLayoutInfo(
     val horizontalPadding: Dp
         get() = when (mode) {
             LayoutMode.TABLET_EXPANDED -> 28.dp
-            LayoutMode.TABLET_MEDIUM -> 24.dp
+            LayoutMode.TABLET_MEDIUM, LayoutMode.TABLET_PORTRAIT -> 24.dp
             LayoutMode.PHONE_LANDSCAPE -> 18.dp
             LayoutMode.PHONE_PORTRAIT -> 20.dp
         }
 
     val bottomContentPadding: Dp
         get() = when (mode) {
-            LayoutMode.PHONE_PORTRAIT -> 180.dp
+            LayoutMode.PHONE_PORTRAIT, LayoutMode.TABLET_PORTRAIT -> 180.dp
             LayoutMode.PHONE_LANDSCAPE -> 84.dp
             LayoutMode.TABLET_MEDIUM, LayoutMode.TABLET_EXPANDED -> 108.dp
         }
@@ -74,10 +81,12 @@ fun ProvideAdaptiveLayout(
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val w = maxWidth
         val h = maxHeight
+        val landscape = w >= h
         val mode = when {
-            w >= 840.dp && h >= 520.dp -> LayoutMode.TABLET_EXPANDED
-            w >= 600.dp && h >= 520.dp -> LayoutMode.TABLET_MEDIUM
-            w >= 560.dp && h < 520.dp -> LayoutMode.PHONE_LANDSCAPE
+            landscape && w >= 840.dp && h >= 520.dp -> LayoutMode.TABLET_EXPANDED
+            landscape && w >= 600.dp && h >= 520.dp -> LayoutMode.TABLET_MEDIUM
+            landscape && w >= 560.dp && h < 520.dp -> LayoutMode.PHONE_LANDSCAPE
+            !landscape && w >= 600.dp -> LayoutMode.TABLET_PORTRAIT
             else -> LayoutMode.PHONE_PORTRAIT
         }
         val info = AdaptiveLayoutInfo(mode = mode, widthDp = w, heightDp = h)

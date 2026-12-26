@@ -362,7 +362,13 @@ fun NowPlayingFullScreen(
                 }
             }
 
-            // Song Metadata Row + Sleep Timer + Favorite + Lyrics Toggle
+            // Song Metadata Row + Sleep Timer + Favorite + Lyrics Toggle (elegantly width-capped on Portrait Tablet)
+            Column(
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .then(if (layout.isTabletPortrait) Modifier.widthIn(max = 560.dp) else Modifier)
+                    .fillMaxWidth()
+            ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -603,6 +609,7 @@ fun NowPlayingFullScreen(
                 SculptedGlassIconButton(onClick = { showQueueSheet = !showQueueSheet }, size = 44.dp) {
                     Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "播放队列", tint = Color.White.copy(alpha = 0.88f), modifier = Modifier.size(21.dp))
                 }
+            }
             }
         }
         }

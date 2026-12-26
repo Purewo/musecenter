@@ -204,12 +204,15 @@ fun AuthScreen(
                 Spacer(Modifier.height(44.dp))
             }
 
-            // Plump Claymorphism Card (2-column showcase on Tablet/Landscape; centered single card on Phone Portrait)
+            // Plump Claymorphism Card (2-column on Landscape; centered vertical card on Phone & Portrait Tablet)
             Box(
                 modifier = Modifier
                     .then(
-                        if (layout.isWide) Modifier.widthIn(max = if (layout.isCompactLandscape) 660.dp else 780.dp).fillMaxWidth()
-                        else Modifier.fillMaxWidth()
+                        when {
+                            layout.isWide -> Modifier.widthIn(max = if (layout.isCompactLandscape) 660.dp else 780.dp).fillMaxWidth()
+                            layout.isTabletPortrait -> Modifier.widthIn(max = 460.dp).fillMaxWidth()
+                            else -> Modifier.fillMaxWidth()
+                        }
                     )
                     .shadow(
                         elevation = 24.dp,
