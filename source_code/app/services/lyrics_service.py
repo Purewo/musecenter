@@ -17,7 +17,7 @@ from app.services import kugou_client
 from app.utils.cache import read_lyrics_file
 
 cc = OpenCC('t2s')
-PROVIDERS = ['NetEase', 'Musixmatch', 'LRCLIB']
+PROVIDERS = ['NetEase', 'LRCLIB']
 UNKNOWN_ARTISTS = {'', 'unknown', 'unknown artist', '未知歌手', '群星', 'various artists'}
 MAX_SHARE_LYRIC_BYTES = 1024 * 1024
 TIMESTAMP = re.compile(r'\[\d{2,}:\d{2}(?:[.:]\d+)?\]')

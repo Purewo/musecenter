@@ -49,6 +49,7 @@ class PlayerController(
     private val lyricsCache = LinkedHashMap<String, LyricsResult>(24, 0.75f, true)
     private var prefetchedSongId: String? = null
     private var nextRandomSongId: String? = null
+    private var lyricsLoadJob: Job? = null
 
     // Effective play tracking (POST /api/user/play-events)
     private var currentSessionEventId: String = ""
@@ -600,6 +601,7 @@ class PlayerController(
 
     fun loadLyricsForSong(song: Song, forceRefresh: Boolean = false) {
         val songId = song.id
+        lyricsLoadJob?.cancel()
         if (!forceRefresh) {
             lyricsCache[songId]?.let { cached ->
                 _state.update { it.copy(lyrics = cached, isLyricsLoading = false) }
@@ -607,11 +609,12 @@ class PlayerController(
             }
         }
         _state.update { it.copy(lyrics = null, isLyricsLoading = true) }
-        scope.launch {
+        lyricsLoadJob = scope.launch {
             val result = withContext(Dispatchers.IO) {
                 if (song.isKugouOnline) repo.api.searchLyricsByName(song.displayTitle, song.displayArtist)
                 else repo.api.fetchLyrics(songId)
             }
+            if (!isActive) return@launch
             if (result.status != "error") {
                 lyricsCache[songId] = result
             }
@@ -627,6 +630,7 @@ class PlayerController(
             loadLyricsForSong(cur, forceRefresh)
             return
         }
+        lyricsLoadJob?.cancel()
         if (!forceRefresh) {
             lyricsCache[songId]?.let { cached ->
                 _state.update { it.copy(lyrics = cached, isLyricsLoading = false) }
@@ -634,8 +638,9 @@ class PlayerController(
             }
         }
         _state.update { it.copy(lyrics = null, isLyricsLoading = true) }
-        scope.launch {
+        lyricsLoadJob = scope.launch {
             val result = withContext(Dispatchers.IO) { repo.api.fetchLyrics(songId) }
+            if (!isActive) return@launch
             if (result.status != "error") {
                 lyricsCache[songId] = result
             }
@@ -646,6 +651,7 @@ class PlayerController(
     }
 
     fun previewLyrics(songId: String, result: LyricsResult) {
+        lyricsLoadJob?.cancel()
         val preview = result.copy(trackId = songId, source = "Preview")
         if (_state.value.currentSong?.id == songId) {
             _state.update { it.copy(lyrics = preview, isLyricsLoading = false) }
@@ -653,6 +659,7 @@ class PlayerController(
     }
 
     fun markLyricsSaved(songId: String, lrcContent: String) {
+        lyricsLoadJob?.cancel()
         val parsed = parseLrc(lrcContent)
         val plain = if (parsed.isEmpty()) lrcContent.lines().map { it.trim() }.filter { it.isNotEmpty() } else emptyList()
         val saved = LyricsResult(

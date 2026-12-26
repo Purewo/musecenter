@@ -270,19 +270,6 @@ def fetch_kugou_lyrics(song_hash: str = "", keyword: str = "", duration_sec: int
 
     duration_ms = int(duration_sec * 1000) if duration_sec and int(duration_sec) > 0 else 0
 
-    # When neither hash nor duration is provided (e.g. /api/lyrics/search), resolve the
-    # top KuGou song first (~120ms) so we match the exact full-length track instead of 30s clips.
-    if not clean_hash and duration_ms == 0 and clean_kw:
-        try:
-            top_songs = search_songs(clean_kw, page=1, page_size=3).get("list") or []
-            if top_songs:
-                clean_hash = (top_songs[0].get("hash") or "").strip()
-                d_sec = int(top_songs[0].get("duration") or 0)
-                if d_sec > 0:
-                    duration_ms = d_sec * 1000
-        except Exception:
-            pass
-
     def _try_search(h: str, kw: str) -> list[dict]:
         params = {"man": "yes"}
         if h:
@@ -294,8 +281,43 @@ def fetch_kugou_lyrics(song_hash: str = "", keyword: str = "", duration_sec: int
         search_res = _kugou_get("/search/lyric", params, timeout=6)
         return search_res.get("candidates") or []
 
+    def _resolve_hash_from_search(kw: str) -> tuple[str, int]:
+        try:
+            top_songs = search_songs(kw, page=1, page_size=5).get("list") or []
+            if not top_songs:
+                return "", 0
+            if duration_ms > 0:
+                chosen = min(
+                    top_songs,
+                    key=lambda s: abs(int(s.get("duration") or 0) * 1000 - duration_ms)
+                    if int(s.get("duration") or 0) > 0 else 999_999,
+                )
+            else:
+                chosen = top_songs[0]
+            h = (chosen.get("hash") or "").strip()
+            d_ms = int(chosen.get("duration") or 0) * 1000
+            return h, d_ms
+        except Exception:
+            return "", 0
+
     try:
+        # If neither hash nor duration is known, resolve song hash first to avoid 30s ringtone clips
+        if not clean_hash and duration_ms == 0 and clean_kw:
+            resolved_h, resolved_d = _resolve_hash_from_search(clean_kw)
+            if resolved_h:
+                clean_hash = resolved_h
+            if resolved_d > 0:
+                duration_ms = resolved_d
+
         cands = _try_search(clean_hash, clean_kw)
+        # Some KuGou tracks only return lyrics when queried by FileHash (even if duration was supplied)
+        if not cands and not clean_hash and clean_kw:
+            resolved_h, resolved_d = _resolve_hash_from_search(clean_kw)
+            if resolved_h:
+                clean_hash = resolved_h
+                if duration_ms == 0 and resolved_d > 0:
+                    duration_ms = resolved_d
+                cands = _try_search(clean_hash, clean_kw)
         if not cands and clean_hash and clean_kw:
             cands = _try_search("", clean_kw)
         if not cands and " - " in clean_kw:
@@ -303,6 +325,10 @@ def fetch_kugou_lyrics(song_hash: str = "", keyword: str = "", duration_sec: int
             _, title_only = clean_kw.split(" - ", 1)
             if title_only.strip():
                 cands = _try_search("", title_only.strip())
+                if not cands:
+                    resolved_h, _ = _resolve_hash_from_search(title_only.strip())
+                    if resolved_h:
+                        cands = _try_search(resolved_h, title_only.strip())
         best = _pick_lyric_candidate(cands, duration_ms=duration_ms)
         if not best:
             return None
