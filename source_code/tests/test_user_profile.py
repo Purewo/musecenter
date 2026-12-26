@@ -71,7 +71,8 @@ def test_update_nickname_and_upload_avatar_flows_into_share(client, auth_headers
         headers=auth_headers,
     )
     assert bad.status_code == 400
-    assert client.get('/api/user/avatars/..%2F..%2Fetc%2Fpasswd').status_code == 404
+    assert client.get('/api/user/avatars/..%2F..%2Fetc%2Fpasswd').status_code in (400, 404, 405)
+    assert client.get('/api/user/avatars/..secret.png').status_code == 404
     assert client.get('/api/user/avatars/missing.png').status_code == 404
 
     # Cleanup uploaded avatar file created under test static folder

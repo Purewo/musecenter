@@ -29,7 +29,9 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -188,14 +190,6 @@ fun ProfileScreen(
                                 )
                             }
                         }
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = if (user != null) "分享歌曲时向好友展示此头像与昵称 · 登录账号已隐藏" else "登录后可自定义分享头像与昵称",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
                     }
 
                     if (user != null) {
@@ -260,8 +254,9 @@ fun ProfileScreen(
             }
         }
 
-        // Quick Playback & Appearance Controls
+        // Quick Playback & Appearance Controls (clean, zero verbose clutter)
         item {
+            val haptic = LocalHapticFeedback.current
             Surface(
                 shape = RoundedCornerShape(26.dp),
                 color = colors.surface,
@@ -274,13 +269,17 @@ fun ProfileScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("中转播放模式", style = MaterialTheme.typography.titleSmall, color = colors.textPrimary)
-                            Text(
-                                text = playback.transportMode.subtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.textSecondary
-                            )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(11.dp))
+                                    .background(colors.accent.copy(alpha = 0.12f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.SwapHoriz, contentDescription = null, tint = colors.accent, modifier = Modifier.size(19.dp))
+                            }
+                            Text("中转播放", style = MaterialTheme.typography.titleSmall, color = colors.textPrimary)
                         }
                         Switch(
                             checked = playback.transportMode == TransportMode.PROXY,
@@ -292,15 +291,18 @@ fun ProfileScreen(
 
                     HorizontalDivider(color = colors.borderSubtle)
 
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("外观主题", style = MaterialTheme.typography.titleSmall, color = colors.textPrimary)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                             ThemeMode.entries.forEach { m ->
                                 val selected = m == themeMode
-                                FilterChip(
+                                ThemeVisualOptionCard(
+                                    mode = m,
                                     selected = selected,
-                                    onClick = { onSelectTheme(m) },
-                                    label = { Text(m.label, fontSize = 12.sp) },
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSelectTheme(m)
+                                    },
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -314,16 +316,21 @@ fun ProfileScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
                             .clickable(onClick = onOpenSettings)
-                            .padding(vertical = 6.dp),
+                            .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Icon(Icons.Rounded.Tune, contentDescription = null, tint = colors.accent)
-                            Column {
-                                Text("更多设置与缓存管理", style = MaterialTheme.typography.titleSmall, color = colors.textPrimary)
-                                Text("服务器切换、音频缓存清理、密码修改", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(11.dp))
+                                    .background(colors.accent.copy(alpha = 0.12f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.Tune, contentDescription = null, tint = colors.accent, modifier = Modifier.size(19.dp))
                             }
+                            Text("更多设置", style = MaterialTheme.typography.titleSmall, color = colors.textPrimary)
                         }
                         Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.textMuted)
                     }
@@ -616,6 +623,86 @@ private fun compressAvatarUri(context: Context, uri: Uri): ByteArray? {
         decoded.recycle()
         out.toByteArray()
     }.getOrNull()
+}
+
+@Composable
+private fun ThemeVisualOptionCard(
+    mode: ThemeMode,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = LocalMuseColors.current
+    val (icon, orbBrush, accentGlow) = when (mode) {
+        ThemeMode.SYSTEM -> Triple(
+            Icons.Rounded.BrightnessAuto,
+            Brush.linearGradient(listOf(Color(0xFF38BDF8), Color(0xFF2563EB), Color(0xFFF59E0B))),
+            Color(0xFF3B82F6)
+        )
+        ThemeMode.LIGHT -> Triple(
+            Icons.Rounded.WbSunny,
+            Brush.linearGradient(listOf(Color(0xFFFDE68A), Color(0xFFF59E0B))),
+            Color(0xFFF59E0B)
+        )
+        ThemeMode.DARK -> Triple(
+            Icons.Rounded.DarkMode,
+            Brush.linearGradient(listOf(Color(0xFF3B82F6), Color(0xFF0F172A))),
+            Color(0xFF3B82F6)
+        )
+    }
+
+    val cardBg = if (selected) accentGlow.copy(alpha = if (colors.isDark) 0.18f else 0.10f) else colors.chipBackground.copy(alpha = 0.72f)
+    val borderColor = if (selected) accentGlow.copy(alpha = 0.72f) else colors.borderSubtle
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = cardBg,
+        border = BorderStroke(if (selected) 1.6.dp else 1.dp, borderColor),
+        shadowElevation = if (selected) 4.dp else 0.dp,
+        modifier = modifier.bouncyClickable(pressedScale = 0.94f, haptic = true, onClick = onClick)
+    ) {
+        Box(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp, horizontal = 6.dp)) {
+            if (selected) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(end = 4.dp)
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(accentGlow)
+                )
+            }
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .shadow(if (selected) 10.dp else 4.dp, CircleShape, spotColor = accentGlow)
+                        .clip(CircleShape)
+                        .background(orbBrush)
+                        .border(1.2.dp, Color.White.copy(alpha = if (selected) 0.7f else 0.3f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = mode.label,
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Text(
+                    text = mode.label,
+                    fontSize = 12.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (selected) colors.textPrimary else colors.textSecondary,
+                    maxLines = 1
+                )
+            }
+        }
+    }
 }
 
 @Composable

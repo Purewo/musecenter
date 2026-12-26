@@ -123,6 +123,12 @@ private fun MuseCenterRoot(
 
     var currentTab by remember { mutableStateOf(MainTab.HOME) }
     var libraryInitialTab by remember { mutableStateOf(LibraryTab.PLAYLISTS) }
+    var themeEffectTarget by remember { mutableStateOf<ThemeMode?>(null) }
+    var themeEffectTick by remember { mutableIntStateOf(0) }
+    fun selectThemeWithEffect(mode: ThemeMode) {
+        themeEffectTarget = mode
+        themeEffectTick += 1
+    }
     val backStack = remember { mutableStateListOf<AppOverlayRoute>() }
     var forceShowAuth by remember { mutableStateOf(false) }
 
@@ -231,7 +237,7 @@ private fun MuseCenterRoot(
                                                 onOpenOffline = { backStack.add(AppOverlayRoute.Collection(CollectionRequest.OfflineDownloads)) },
                                                 onOpenCloud = { currentTab = MainTab.CLOUD },
                                                 onToggleTransport = { player.setTransportMode(it) },
-                                                onSelectTheme = { mode -> scope.launch { app.preferences.setThemeMode(mode) } },
+                                                onSelectTheme = { mode -> selectThemeWithEffect(mode) },
                                                 onRequireLogin = { forceShowAuth = true }
                                             )
                                         }
@@ -253,7 +259,7 @@ private fun MuseCenterRoot(
                                         themeMode = themeMode,
                                         onBack = { if (backStack.isNotEmpty()) backStack.removeAt(backStack.lastIndex) },
                                         onSelectTransport = { player.setTransportMode(it) },
-                                        onSelectTheme = { mode -> scope.launch { app.preferences.setThemeMode(mode) } },
+                                        onSelectTheme = { mode -> selectThemeWithEffect(mode) },
                                         onLoggedOut = {
                                             backStack.clear()
                                             forceShowAuth = true
@@ -499,6 +505,14 @@ private fun MuseCenterRoot(
                 }
             }
         }
+
+        // Full-screen celestial Theme Transition Overlay (sunburst / starry eclipse / dawn prism)
+        ThemeTransitionOverlay(
+            targetMode = themeEffectTarget,
+            triggerId = themeEffectTick,
+            onCommitTheme = { mode -> scope.launch { app.preferences.setThemeMode(mode) } },
+            onFinished = { themeEffectTarget = null }
+        )
 
         // Global Song Context Action Sheet
         actionSheetTarget?.let { (song, plId) ->
