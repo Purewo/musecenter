@@ -125,7 +125,7 @@ fun SongActionBottomSheet(
                     }
                     runCatching { repo.api.createShare(song.id) }
                         .onSuccess { share ->
-                            val sharerName = user.nickname.trim().ifBlank { "好友" }
+                            val sharerName = user?.nickname?.trim().orEmpty().ifBlank { "好友" }
                             val shareUrl = "${repo.api.baseUrl}/${share.pagePath.trimStart('/')}"
                             val intent = Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"
