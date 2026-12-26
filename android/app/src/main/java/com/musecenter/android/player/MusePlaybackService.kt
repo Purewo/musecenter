@@ -81,6 +81,7 @@ class MusePlaybackService : MediaSessionService() {
             .setUpstreamDataSourceFactory(upstreamFactory)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
+        val vocalProcessor = VocalSuppressAudioProcessor()
         val fftProcessor = FftAudioProcessor()
         val renderersFactory = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(
@@ -89,7 +90,7 @@ class MusePlaybackService : MediaSessionService() {
                 enableAudioTrackPlaybackParams: Boolean
             ): AudioSink {
                 return DefaultAudioSink.Builder(context)
-                    .setAudioProcessors(arrayOf(fftProcessor))
+                    .setAudioProcessors(arrayOf(vocalProcessor, fftProcessor))
                     .build()
             }
         }.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)

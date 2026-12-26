@@ -3,11 +3,22 @@ package com.musecenter.android.player
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.musecenter.android.data.model.*
@@ -15,8 +26,22 @@ import com.musecenter.android.data.repository.MuseRepository
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import java.util.UUID
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+
+data class AccompanimentState(
+    val enabled: Boolean = false,
+    val isLoading: Boolean = false,
+    val mode: String = "off", // "off", "dual_mkv", "accompany_only", "dsp_only"
+    val engineLabel: String = "",
+    val vocalRatio: Float = 0.25f, // 0f = pure accompaniment, 0.25f = guide vocal, 1f = full original
+    val pureVocalOnly: Boolean = false,
+    val matchedTitle: String? = null,
+    val matchedArtist: String? = null,
+    val matchedHash: String? = null,
+    val error: String? = null
+)
 
 data class PlaybackUiState(
     val currentSong: Song? = null,
@@ -33,7 +58,8 @@ data class PlaybackUiState(
     val sleepTimer: SleepTimerState = SleepTimerState.Off,
     val lyrics: LyricsResult? = null,
     val isLyricsLoading: Boolean = false,
-    val playbackError: String? = null
+    val playbackError: String? = null,
+    val accompaniment: AccompanimentState = AccompanimentState()
 )
 
 class PlayerController(
@@ -46,6 +72,14 @@ class PlayerController(
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
 
     private var mediaController: MediaController? = null
+    private var vocalPlayer: ExoPlayer? = null
+    private var activeAccompanyTrackIdx: Int = 0
+    private var activeVocalTrackIdx: Int = 1
+    private var mainTrackPinnedForDual: Boolean = false
+    private var vocalTrackPinnedForDual: Boolean = false
+    private var accompanyJob: Job? = null
+    private var sleepVolumeFactor: Float = 1f
+
     private val lyricsCache = LinkedHashMap<String, LyricsResult>(24, 0.75f, true)
     private var prefetchedSongId: String? = null
     private var nextRandomSongId: String? = null
@@ -108,13 +142,24 @@ class PlayerController(
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             val ctrl = mediaController ?: return
             syncFromPlayer(ctrl)
+            syncVocalPlayerState(ctrl)
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             val ctrl = mediaController ?: return
             syncFromPlayer(ctrl)
+            syncVocalPlayerState(ctrl)
             if (playbackState == Player.STATE_ENDED) {
                 onTrackEnded()
+            }
+        }
+
+        override fun onTracksChanged(tracks: Tracks) {
+            val ctrl = mediaController ?: return
+            if (_state.value.accompaniment.enabled && _state.value.accompaniment.mode == "dual_mkv" && !mainTrackPinnedForDual) {
+                if (applyAudioTrackChoice(ctrl, tracks, preferVocal = false, defaultIndex = activeAccompanyTrackIdx)) {
+                    mainTrackPinnedForDual = true
+                }
             }
         }
 
@@ -201,6 +246,8 @@ class PlayerController(
 
                     // Sleep timer tick & 5-second smooth volume fade-out
                     tickSleepTimer(ctrl, now, pos, dur)
+                    // Keep companion vocal ExoPlayer tightly locked to main player in dual_mkv mode
+                    syncVocalPlayerState(ctrl)
                 } else {
                     tickSleepTimer(null, now, 0L, 0L)
                 }
@@ -238,34 +285,37 @@ class PlayerController(
             sleepEndOfTrack -> {
                 val remaining = if (durMs > 0L) (durMs - posMs).coerceAtLeast(0L) else Long.MAX_VALUE
                 val fading = remaining in 1L..fadeWindowMs && ctrl?.isPlaying == true
-                if (fading) {
-                    ctrl?.volume = (remaining.toFloat() / fadeWindowMs.toFloat()).coerceIn(0.02f, 1f)
-                } else {
-                    ctrl?.volume = 1f
-                }
+                sleepVolumeFactor = if (fading) {
+                    (remaining.toFloat() / fadeWindowMs.toFloat()).coerceIn(0.02f, 1f)
+                } else 1f
+                applyEffectiveVolumes()
                 _state.update { it.copy(sleepTimer = SleepTimerState.EndOfTrack(remaining, fading)) }
             }
             sleepDeadlineMs != null -> {
                 val remaining = (sleepDeadlineMs!! - nowMs).coerceAtLeast(0L)
                 if (remaining <= 0L) {
                     sleepDeadlineMs = null
+                    sleepVolumeFactor = 1f
                     ctrl?.pause()
-                    ctrl?.volume = 1f
+                    vocalPlayer?.pause()
+                    applyEffectiveVolumes()
                     _state.update { it.copy(sleepTimer = SleepTimerState.Off) }
                     repo.emitToast("睡眠定时已到期，播放已暂停", ToastStyle.INFO)
                 } else {
                     val fading = remaining <= fadeWindowMs
-                    if (fading) {
-                        ctrl?.volume = (remaining.toFloat() / fadeWindowMs.toFloat()).coerceIn(0.02f, 1f)
-                    } else {
-                        ctrl?.volume = 1f
-                    }
+                    sleepVolumeFactor = if (fading) {
+                        (remaining.toFloat() / fadeWindowMs.toFloat()).coerceIn(0.02f, 1f)
+                    } else 1f
+                    applyEffectiveVolumes()
                     _state.update { it.copy(sleepTimer = SleepTimerState.Countdown(remaining, fading)) }
                 }
             }
             else -> {
+                if (sleepVolumeFactor != 1f) {
+                    sleepVolumeFactor = 1f
+                    applyEffectiveVolumes()
+                }
                 if (_state.value.sleepTimer.isActive) {
-                    ctrl?.volume = 1f
                     _state.update { it.copy(sleepTimer = SleepTimerState.Off) }
                 }
             }
@@ -299,7 +349,9 @@ class PlayerController(
         currentSessionEventId = UUID.randomUUID().toString().replace("-", "")
         audibleAccumulatedSec = 0.0
         effectivePlayReported = false
-        mediaController?.volume = 1f
+        resetAccompanimentInternal(clearUi = true)
+        sleepVolumeFactor = 1f
+        applyEffectiveVolumes()
 
         loadAndPlaySong(song, forceProxy = false)
         loadLyricsForSong(song)
@@ -311,7 +363,7 @@ class PlayerController(
         playSong(songs[safeIdx], songs)
     }
 
-    private fun loadAndPlaySong(song: Song, forceProxy: Boolean) {
+    private fun loadAndPlaySong(song: Song, forceProxy: Boolean, startPositionMs: Long = 0L, autoPlay: Boolean = true) {
         scope.launch {
             _state.update { it.copy(isBuffering = true, isAudiblyReady = false, playbackError = null) }
             val uri: Uri = if (song.isKugouOnline) {
@@ -360,16 +412,16 @@ class PlayerController(
 
             val ctrl = mediaController
             if (ctrl != null) {
-                ctrl.setMediaItem(mediaItem)
+                ctrl.setMediaItem(mediaItem, startPositionMs.coerceAtLeast(0L))
                 ctrl.prepare()
-                ctrl.play()
+                if (autoPlay) ctrl.play() else ctrl.pause()
             } else {
                 // Retry once shortly if MediaController is still connecting
                 delay(350L)
                 mediaController?.let { c ->
-                    c.setMediaItem(mediaItem)
+                    c.setMediaItem(mediaItem, startPositionMs.coerceAtLeast(0L))
                     c.prepare()
-                    c.play()
+                    if (autoPlay) c.play() else c.pause()
                 }
             }
         }
@@ -392,6 +444,9 @@ class PlayerController(
         val ctrl = mediaController ?: return
         val clamped = positionMs.coerceIn(0L, max(1L, _state.value.durationMs))
         ctrl.seekTo(clamped)
+        if (_state.value.accompaniment.enabled && _state.value.accompaniment.mode == "dual_mkv") {
+            vocalPlayer?.seekTo(clamped)
+        }
         _state.update { it.copy(positionMs = clamped) }
     }
 
@@ -694,5 +749,319 @@ class PlayerController(
                 queue = st.queue.map { if (it.id == updated.id) updated else it }
             )
         }
+    }
+
+    // --- Accompaniment / Karaoke Mode (KuGou VIP Dual-Track MKV + Official Backing + Local DSP Fallback) ---
+
+    @OptIn(UnstableApi::class)
+    private fun ensureVocalPlayer(): ExoPlayer {
+        vocalPlayer?.let { return it }
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(30_000)
+            .setUserAgent("MuseCenter-Android/4.0")
+        val upstreamFactory = DefaultDataSource.Factory(context, httpFactory)
+        val cacheFactory = CacheDataSource.Factory()
+            .setCache(AudioCacheHolder.get(context))
+            .setUpstreamDataSourceFactory(upstreamFactory)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        val attrs = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .build()
+        return ExoPlayer.Builder(context)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(cacheFactory))
+            .setAudioAttributes(attrs, false)
+            .build()
+            .also { vp ->
+                vp.addListener(object : Player.Listener {
+                    override fun onTracksChanged(tracks: Tracks) {
+                        if (_state.value.accompaniment.enabled &&
+                            _state.value.accompaniment.mode == "dual_mkv" &&
+                            !vocalTrackPinnedForDual
+                        ) {
+                            if (applyAudioTrackChoice(vp, tracks, preferVocal = true, defaultIndex = activeVocalTrackIdx)) {
+                                vocalTrackPinnedForDual = true
+                            }
+                        }
+                    }
+
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        mediaController?.let { syncVocalPlayerState(it) }
+                    }
+                })
+                vocalPlayer = vp
+            }
+    }
+
+    private fun applyAudioTrackChoice(
+        player: Player,
+        tracks: Tracks,
+        preferVocal: Boolean,
+        defaultIndex: Int
+    ): Boolean {
+        val audioGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO && it.length > 0 }
+        if (audioGroups.size < 2) return false
+        val byLabel = audioGroups.firstOrNull { group ->
+            val lbl = (group.getTrackFormat(0).label ?: "").lowercase()
+            if (preferVocal) lbl.contains("人声") || lbl.contains("vocal")
+            else lbl.contains("伴奏") || lbl.contains("accompan")
+        }
+        val target = byLabel ?: audioGroups.getOrNull(defaultIndex) ?: audioGroups.first()
+        player.trackSelectionParameters = player.trackSelectionParameters
+            .buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+            .addOverride(TrackSelectionOverride(target.mediaTrackGroup, 0))
+            .build()
+        return true
+    }
+
+    private fun applyEffectiveVolumes() {
+        val acc = _state.value.accompaniment
+        val factor = sleepVolumeFactor.coerceIn(0.02f, 1f)
+        if (acc.enabled && acc.mode == "dual_mkv") {
+            val backingVol = if (acc.pureVocalOnly) 0.001f else 1f
+            val vocalVol = if (acc.pureVocalOnly) 1f else acc.vocalRatio.coerceIn(0f, 1f)
+            mediaController?.volume = (backingVol * factor).coerceIn(0.001f, 1f)
+            vocalPlayer?.volume = (vocalVol * factor).coerceIn(0f, 1f)
+        } else {
+            mediaController?.volume = factor
+            vocalPlayer?.volume = 0f
+        }
+    }
+
+    private fun syncVocalPlayerState(ctrl: MediaController) {
+        val acc = _state.value.accompaniment
+        val vp = vocalPlayer ?: return
+        if (!acc.enabled || acc.mode != "dual_mkv") {
+            if (vp.isPlaying) vp.pause()
+            return
+        }
+        val mainReady = ctrl.playbackState == Player.STATE_READY
+        val mainPlaying = ctrl.isPlaying && mainReady
+        val mainPos = ctrl.currentPosition.coerceAtLeast(0L)
+        if (mainPlaying) {
+            if (vp.playbackState == Player.STATE_READY && abs(vp.currentPosition - mainPos) > 55L) {
+                vp.seekTo(mainPos)
+            }
+            if (!vp.playWhenReady) vp.play()
+        } else {
+            if (vp.playWhenReady) vp.pause()
+            if (vp.playbackState == Player.STATE_READY && abs(vp.currentPosition - mainPos) > 120L) {
+                vp.seekTo(mainPos)
+            }
+        }
+        applyEffectiveVolumes()
+    }
+
+    private fun resetAccompanimentInternal(clearUi: Boolean) {
+        accompanyJob?.cancel()
+        accompanyJob = null
+        VocalMixControl.dspEnabled = false
+        mainTrackPinnedForDual = false
+        vocalTrackPinnedForDual = false
+        vocalPlayer?.let { vp ->
+            vp.pause()
+            vp.clearMediaItems()
+        }
+        mediaController?.let { ctrl ->
+            ctrl.trackSelectionParameters = ctrl.trackSelectionParameters
+                .buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                .build()
+        }
+        if (clearUi) {
+            _state.update { st ->
+                st.copy(accompaniment = AccompanimentState(vocalRatio = st.accompaniment.vocalRatio))
+            }
+        }
+    }
+
+    fun enableAccompaniment(candidate: KugouSongItem? = null, customQuery: String? = null) {
+        val song = _state.value.currentSong ?: return
+        val keepRatio = _state.value.accompaniment.vocalRatio
+        val prevMode = _state.value.accompaniment.mode
+        accompanyJob?.cancel()
+        _state.update { st ->
+            st.copy(
+                accompaniment = st.accompaniment.copy(
+                    isLoading = true,
+                    error = null
+                )
+            )
+        }
+        accompanyJob = scope.launch {
+            val resolved = withContext(Dispatchers.IO) {
+                runCatching {
+                    repo.api.resolveAccompaniment(
+                        hash = candidate?.hash ?: song.kugouHash,
+                        albumId = candidate?.albumId ?: song.kugouAlbumId,
+                        albumAudioId = candidate?.albumAudioId ?: song.kugouAlbumAudioId,
+                        title = candidate?.title ?: song.displayTitle,
+                        artist = candidate?.artist ?: song.displayArtist,
+                        query = customQuery.orEmpty(),
+                        duration = candidate?.duration ?: song.duration
+                    )
+                }.getOrNull()
+            }
+            if (!isActive || _state.value.currentSong?.id != song.id) return@launch
+
+            val ctrl = mediaController
+            val resumePosMs = (ctrl?.currentPosition ?: _state.value.positionMs).coerceAtLeast(0L)
+            val wasPlaying = ctrl?.isPlaying == true || _state.value.isPlaying
+
+            if (resolved != null && resolved.mode == "dual_mkv" && !resolved.url.isNullOrBlank() && ctrl != null) {
+                resetAccompanimentInternal(clearUi = false)
+                activeAccompanyTrackIdx = resolved.accompanyTrackIndex
+                activeVocalTrackIdx = resolved.vocalTrackIndex
+
+                val coverFull = repo.api.resolveUrl(song.coverUrl)
+                val metadata = MediaMetadata.Builder()
+                    .setTitle(song.displayTitle)
+                    .setArtist(song.displayArtist)
+                    .setAlbumTitle(song.displayAlbum)
+                    .apply { if (!coverFull.isNullOrBlank()) setArtworkUri(Uri.parse(coverFull)) }
+                    .build()
+                val mkvUri = Uri.parse(resolved.url)
+                val mainItem = MediaItem.Builder()
+                    .setMediaId("${song.id}:accompany")
+                    .setUri(mkvUri)
+                    .setMediaMetadata(metadata)
+                    .build()
+                val vocalItem = MediaItem.Builder()
+                    .setMediaId("${song.id}:vocal")
+                    .setUri(mkvUri)
+                    .build()
+
+                _state.update { st ->
+                    st.copy(
+                        accompaniment = AccompanimentState(
+                            enabled = true,
+                            isLoading = false,
+                            mode = "dual_mkv",
+                            engineLabel = resolved.label,
+                            vocalRatio = keepRatio,
+                            pureVocalOnly = false,
+                            matchedTitle = resolved.matchedTitle ?: candidate?.title ?: song.displayTitle,
+                            matchedArtist = resolved.matchedArtist ?: candidate?.artist ?: song.displayArtist,
+                            matchedHash = resolved.matchedHash ?: candidate?.hash
+                        )
+                    )
+                }
+
+                ctrl.setMediaItem(mainItem, resumePosMs)
+                ctrl.prepare()
+                val vp = ensureVocalPlayer()
+                vp.setMediaItem(vocalItem, resumePosMs)
+                vp.prepare()
+                applyEffectiveVolumes()
+                if (wasPlaying) {
+                    ctrl.play()
+                    vp.play()
+                }
+                repo.emitToast("已开启伴奏模式 · ${resolved.label}", ToastStyle.SUCCESS)
+            } else if (resolved != null && resolved.mode == "accompany_only" && !resolved.url.isNullOrBlank() && ctrl != null) {
+                resetAccompanimentInternal(clearUi = false)
+                val coverFull = repo.api.resolveUrl(song.coverUrl)
+                val metadata = MediaMetadata.Builder()
+                    .setTitle(song.displayTitle)
+                    .setArtist(song.displayArtist)
+                    .setAlbumTitle(song.displayAlbum)
+                    .apply { if (!coverFull.isNullOrBlank()) setArtworkUri(Uri.parse(coverFull)) }
+                    .build()
+                val item = MediaItem.Builder()
+                    .setMediaId("${song.id}:backing")
+                    .setUri(Uri.parse(resolved.url))
+                    .setMediaMetadata(metadata)
+                    .build()
+                _state.update { st ->
+                    st.copy(
+                        accompaniment = AccompanimentState(
+                            enabled = true,
+                            isLoading = false,
+                            mode = "accompany_only",
+                            engineLabel = resolved.label,
+                            vocalRatio = 0f,
+                            pureVocalOnly = false,
+                            matchedTitle = resolved.matchedTitle ?: candidate?.title ?: song.displayTitle,
+                            matchedArtist = resolved.matchedArtist ?: candidate?.artist ?: song.displayArtist,
+                            matchedHash = resolved.matchedHash ?: candidate?.hash
+                        )
+                    )
+                }
+                ctrl.setMediaItem(item, resumePosMs)
+                ctrl.prepare()
+                applyEffectiveVolumes()
+                if (wasPlaying) ctrl.play()
+                repo.emitToast("已切换至${resolved.label}", ToastStyle.SUCCESS)
+            } else {
+                val needRestoreStream = prevMode == "dual_mkv" || prevMode == "accompany_only"
+                resetAccompanimentInternal(clearUi = false)
+                VocalMixControl.vocalRatio = keepRatio
+                VocalMixControl.dspEnabled = true
+                _state.update { st ->
+                    st.copy(
+                        accompaniment = AccompanimentState(
+                            enabled = true,
+                            isLoading = false,
+                            mode = "dsp_only",
+                            engineLabel = "实时伴唱引擎",
+                            vocalRatio = keepRatio,
+                            pureVocalOnly = false,
+                            matchedTitle = song.displayTitle,
+                            matchedArtist = song.displayArtist
+                        )
+                    )
+                }
+                if (needRestoreStream) {
+                    loadAndPlaySong(song, forceProxy = false, startPositionMs = resumePosMs, autoPlay = wasPlaying)
+                }
+                repo.emitToast("未匹配到原厂分轨，已自动启用实时伴唱引擎", ToastStyle.INFO)
+            }
+        }
+    }
+
+    fun disableAccompaniment() {
+        val song = _state.value.currentSong
+        val prevMode = _state.value.accompaniment.mode
+        val ctrl = mediaController
+        val resumePosMs = (ctrl?.currentPosition ?: _state.value.positionMs).coerceAtLeast(0L)
+        val wasPlaying = ctrl?.isPlaying == true || _state.value.isPlaying
+
+        resetAccompanimentInternal(clearUi = true)
+        applyEffectiveVolumes()
+
+        if (song != null && (prevMode == "dual_mkv" || prevMode == "accompany_only")) {
+            loadAndPlaySong(song, forceProxy = false, startPositionMs = resumePosMs, autoPlay = wasPlaying)
+        }
+        repo.emitToast("已恢复原唱模式", ToastStyle.INFO)
+    }
+
+    fun setVocalRatio(ratio: Float) {
+        val clamped = ratio.coerceIn(0f, 1f)
+        VocalMixControl.vocalRatio = clamped
+        _state.update { st ->
+            st.copy(
+                accompaniment = st.accompaniment.copy(
+                    vocalRatio = clamped,
+                    pureVocalOnly = false
+                )
+            )
+        }
+        applyEffectiveVolumes()
+    }
+
+    fun setPureVocalOnly(enabled: Boolean) {
+        if (_state.value.accompaniment.mode != "dual_mkv") return
+        _state.update { st ->
+            st.copy(
+                accompaniment = st.accompaniment.copy(
+                    pureVocalOnly = enabled,
+                    vocalRatio = if (enabled) 1f else st.accompaniment.vocalRatio
+                )
+            )
+        }
+        applyEffectiveVolumes()
     }
 }

@@ -949,6 +949,70 @@ class MuseApiClient(
         executeJson("DELETE", "/api/kugou/transfers/$taskId")
     }
 
+    data class AccompanyResolveResult(
+        val mode: String, // "dual_mkv", "accompany_only", "dsp_only"
+        val url: String? = null,
+        val backupUrls: List<String> = emptyList(),
+        val ext: String? = null,
+        val duration: Int = 0,
+        val accompanyTrackIndex: Int = 0,
+        val vocalTrackIndex: Int = 1,
+        val label: String = "实时伴唱引擎",
+        val matchedHash: String? = null,
+        val matchedTitle: String? = null,
+        val matchedArtist: String? = null,
+        val matchedCoverUrl: String? = null
+    )
+
+    suspend fun resolveAccompaniment(
+        hash: String? = null,
+        albumId: String? = null,
+        albumAudioId: String? = null,
+        title: String = "",
+        artist: String = "",
+        query: String = "",
+        duration: Int = 0
+    ): AccompanyResolveResult {
+        val res = executeJson(
+            "GET",
+            "/api/kugou/accompany",
+            query = buildMap {
+                if (!hash.isNullOrBlank()) put("hash", hash)
+                if (!albumId.isNullOrBlank()) put("albumId", albumId)
+                if (!albumAudioId.isNullOrBlank()) put("albumAudioId", albumAudioId)
+                if (title.isNotBlank()) put("title", title)
+                if (artist.isNotBlank()) put("artist", artist)
+                if (query.isNotBlank()) put("q", query)
+                if (duration > 0) put("duration", duration.toString())
+            },
+            includeAuth = false
+        )
+        val data = res.getJSONObject("data")
+        val matched = data.optJSONObject("matched")
+        val backups = buildList {
+            val arr = data.optJSONArray("backupUrls")
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    arr.optString(i).takeIf { it.isNotBlank() }?.let { add(it) }
+                }
+            }
+        }
+        return AccompanyResolveResult(
+            mode = data.optString("mode", "dsp_only"),
+            url = data.optNullableString("url"),
+            backupUrls = backups,
+            ext = data.optNullableString("ext"),
+            duration = data.optInt("duration", 0),
+            accompanyTrackIndex = data.optInt("accompanyTrackIndex", 0),
+            vocalTrackIndex = data.optInt("vocalTrackIndex", 1),
+            label = data.optString("label", "实时伴唱引擎"),
+            matchedHash = matched?.optNullableString("hash"),
+            matchedTitle = matched?.optNullableString("title"),
+            matchedArtist = matched?.optNullableString("artist"),
+            matchedCoverUrl = matched?.optNullableString("coverUrl")
+        )
+    }
+
     // --- Metadata Scraping (Single Song & Directory Batch) ---
 
     suspend fun scrapeSingleSong(

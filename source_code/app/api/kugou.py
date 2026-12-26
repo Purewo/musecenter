@@ -65,6 +65,37 @@ def kugou_preview():
         return api_error(f"无法获取直链: {exc}", code=50200, http_status=502)
 
 
+@bp.route("/accompany", methods=["GET"])
+def kugou_accompany():
+    song_hash = (request.args.get("hash") or "").strip() or None
+    album_id = (request.args.get("albumId") or "").strip() or None
+    album_audio_id = (request.args.get("albumAudioId") or "").strip() or None
+    title = (request.args.get("title") or "").strip()
+    artist = (request.args.get("artist") or "").strip()
+    q = (request.args.get("q") or "").strip()
+    try:
+        expected_duration = int(request.args.get("duration") or 0)
+    except ValueError:
+        expected_duration = 0
+
+    if not any([song_hash, title, q]):
+        return api_error("hash, title or q is required", code=BizCode.PARAM_ERROR, http_status=400)
+
+    try:
+        resolved = kugou_client.resolve_accompaniment(
+            song_hash=song_hash,
+            album_id=album_id,
+            album_audio_id=album_audio_id,
+            title=title,
+            artist=artist,
+            query=q,
+            expected_duration=expected_duration,
+        )
+        return api_response(data=resolved)
+    except Exception as exc:
+        return api_error(f"伴奏解析失败: {exc}", code=50200, http_status=502)
+
+
 @bp.route("/transfer", methods=["POST"])
 @require_role("admin")
 def kugou_transfer():

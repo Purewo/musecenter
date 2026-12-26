@@ -10,8 +10,10 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
@@ -58,6 +60,7 @@ fun SongActionBottomSheet(
     onPlayNext: () -> Unit,
     onAddToQueue: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onOpenAccompaniment: () -> Unit,
     onRemoveFromPlaylist: (() -> Unit)?,
     onSongMetadataUpdated: (Song) -> Unit,
     onLyricsUpdated: () -> Unit
@@ -72,13 +75,13 @@ fun SongActionBottomSheet(
     var showSongInfo by remember { mutableStateOf(false) }
     var showMetadataEditor by remember { mutableStateOf(false) }
     var showLyricsEditor by remember { mutableStateOf(false) }
-    var showScrapeDialog by remember { mutableStateOf(false) }
     var showKugouTransferDialog by remember { mutableStateOf(false) }
 
     val actions = buildList {
         add(SongActionItem("立即播放", Icons.Rounded.PlayArrow, Color(0xFFEC4899), Color(0x24EC4899)) { onPlayNow(); onDismiss() })
         add(SongActionItem("下一首播放", Icons.Rounded.QueuePlayNext, Color(0xFF8B5CF6), Color(0x248B5CF6)) { onPlayNext(); onDismiss() })
         add(SongActionItem("加入队列", Icons.AutoMirrored.Rounded.PlaylistPlay, Color(0xFF0EA5E9), Color(0x240EA5E9)) { onAddToQueue(); onDismiss() })
+        add(SongActionItem("伴奏模式", Icons.Rounded.Mic, Color(0xFFF43F5E), Color(0x24F43F5E)) { onOpenAccompaniment(); onDismiss() })
         if (song.isKugouOnline) {
             add(SongActionItem("转存到云盘", Icons.Rounded.CloudUpload, Color(0xFF2563EB), Color(0x242563EB)) {
                 if (!isAdmin) {
@@ -140,8 +143,7 @@ fun SongActionBottomSheet(
             })
             add(SongActionItem("歌曲信息", Icons.Rounded.Info, Color(0xFF64748B), Color(0x2464748B)) { showSongInfo = true })
             if (isAdmin) {
-                add(SongActionItem("刮削元数据", Icons.Rounded.AutoFixHigh, Color(0xFF8B5CF6), Color(0x248B5CF6)) { showScrapeDialog = true })
-                add(SongActionItem("修改元数据", Icons.Rounded.EditNote, Color(0xFF06B6D4), Color(0x2406B6D4)) { showMetadataEditor = true })
+                add(SongActionItem("编辑元数据", Icons.Rounded.EditNote, Color(0xFF06B6D4), Color(0x2406B6D4)) { showMetadataEditor = true })
                 add(SongActionItem("编辑歌词", Icons.Rounded.Lyrics, Color(0xFFF59E0B), Color(0x24F59E0B)) { showLyricsEditor = true })
             }
             if (playlistId != null && onRemoveFromPlaylist != null) {
@@ -238,8 +240,9 @@ fun SongActionBottomSheet(
             song = song,
             repo = repo,
             onDismiss = { showMetadataEditor = false },
-            onSaved = { updated ->
+            onSaved = { updated, lyricsChanged ->
                 onSongMetadataUpdated(updated)
+                if (lyricsChanged) onLyricsUpdated()
                 showMetadataEditor = false
                 onDismiss()
             }
@@ -254,20 +257,6 @@ fun SongActionBottomSheet(
             onSaved = {
                 onLyricsUpdated()
                 showLyricsEditor = false
-                onDismiss()
-            }
-        )
-    }
-
-    if (showScrapeDialog) {
-        SingleSongScrapeDialog(
-            song = song,
-            repo = repo,
-            onDismiss = { showScrapeDialog = false },
-            onScraped = { updated ->
-                if (updated != null) onSongMetadataUpdated(updated)
-                onLyricsUpdated()
-                showScrapeDialog = false
                 onDismiss()
             }
         )
@@ -392,8 +381,9 @@ private fun MetadataEditorDialog(
     song: Song,
     repo: MuseRepository,
     onDismiss: () -> Unit,
-    onSaved: (Song) -> Unit
+    onSaved: (Song, Boolean) -> Unit
 ) {
+    val colors = LocalMuseColors.current
     val scope = rememberCoroutineScope()
     var title by remember { mutableStateOf(song.title) }
     var artist by remember { mutableStateOf(song.artist) }
@@ -402,6 +392,15 @@ private fun MetadataEditorDialog(
     var year by remember { mutableStateOf(song.year.orEmpty()) }
     var expectedVersion by remember { mutableIntStateOf(song.coverVersion) }
     var busy by remember { mutableStateOf(false) }
+
+    // Integrated Smart Scrape state inside Edit Metadata!
+    var showScrapePanel by remember { mutableStateOf(false) }
+    var scrapeMode by remember { mutableStateOf("fill_missing") }
+    var includeCover by remember { mutableStateOf(true) }
+    var includeLyrics by remember { mutableStateOf(true) }
+    var scrapePreview by remember { mutableStateOf<ScrapeSingleResult?>(null) }
+    var scraping by remember { mutableStateOf(false) }
+    var scrapeError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(song.id) {
         runCatching { repo.api.getMetadataEditor(song.id) }.onSuccess { data ->
@@ -414,11 +413,148 @@ private fun MetadataEditorDialog(
         }
     }
 
+    fun runScrapePreview() {
+        scope.launch {
+            scraping = true
+            scrapeError = null
+            runCatching {
+                repo.api.scrapeSingleSong(
+                    songId = song.id,
+                    mode = scrapeMode,
+                    dryRun = true,
+                    includeCover = includeCover,
+                    includeLyrics = includeLyrics
+                )
+            }.onSuccess { scrapePreview = it }
+                .onFailure { scrapeError = it.message ?: "刮削匹配失败" }
+            scraping = false
+        }
+    }
+
     AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("修改元数据", fontWeight = FontWeight.Bold) },
+        onDismissRequest = { if (!busy && !scraping) onDismiss() },
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("编辑元数据", fontWeight = FontWeight.Bold)
+                FilledTonalButton(
+                    onClick = {
+                        showScrapePanel = !showScrapePanel
+                        if (showScrapePanel && scrapePreview == null) runScrapePreview()
+                    },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.height(32.dp)
+                ) {
+                    Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("智能刮削", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (showScrapePanel) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = colors.chipBackground.copy(alpha = 0.72f),
+                        border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.28f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                FilterChip(
+                                    selected = scrapeMode == "fill_missing",
+                                    onClick = { scrapeMode = "fill_missing"; runScrapePreview() },
+                                    label = { Text("仅补全缺失", fontSize = 11.sp) }
+                                )
+                                FilterChip(
+                                    selected = scrapeMode == "overwrite",
+                                    onClick = { scrapeMode = "overwrite"; runScrapePreview() },
+                                    label = { Text("覆盖填充", fontSize = 11.sp) }
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(checked = includeCover, onCheckedChange = { includeCover = it })
+                                    Text("封面", fontSize = 11.5.sp)
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(checked = includeLyrics, onCheckedChange = { includeLyrics = it })
+                                    Text("歌词", fontSize = 11.5.sp)
+                                }
+                            }
+                            when {
+                                scraping -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                                    Text("正在从酷狗匹配...", fontSize = 12.sp, color = colors.textSecondary)
+                                }
+                                scrapeError != null -> Text(scrapeError!!, color = colors.danger, fontSize = 11.5.sp)
+                                scrapePreview?.status == "not_found" -> Text("未找到高置信度匹配", color = colors.textSecondary, fontSize = 12.sp)
+                                scrapePreview != null -> {
+                                    val p = scrapePreview!!
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        MuseArtwork(
+                                            url = p.previewCoverUrl,
+                                            seed = "scrape:${song.id}",
+                                            contentDescription = null,
+                                            modifier = Modifier.size(44.dp).clip(RoundedCornerShape(9.dp))
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(p.matchedTitle ?: song.displayTitle, fontWeight = FontWeight.Bold, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("${p.matchedArtist ?: "--"} · ${p.matchedAlbum ?: "--"}", fontSize = 11.sp, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("匹配度 ${p.matchScore.toInt()}%${if (p.matchedYear != null) " · ${p.matchedYear}" else ""}", fontSize = 10.5.sp, color = colors.accent, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                    Button(
+                                        enabled = !busy,
+                                        onClick = {
+                                            scope.launch {
+                                                busy = true
+                                                runCatching {
+                                                    repo.api.scrapeSingleSong(
+                                                        songId = song.id,
+                                                        mode = scrapeMode,
+                                                        dryRun = false,
+                                                        includeCover = includeCover,
+                                                        includeLyrics = includeLyrics
+                                                    )
+                                                }.onSuccess { res ->
+                                                    val updated = res.song
+                                                    if (updated != null) {
+                                                        title = updated.title
+                                                        artist = updated.artist
+                                                        album = updated.album
+                                                        genre = updated.genre.orEmpty()
+                                                        year = updated.year.orEmpty()
+                                                        expectedVersion = updated.coverVersion
+                                                        repo.emitToast("智能刮削已应用", ToastStyle.SUCCESS)
+                                                        onSaved(updated, includeLyrics || res.lyricsUpdated)
+                                                    } else {
+                                                        repo.emitToast("歌曲信息已是最新", ToastStyle.INFO)
+                                                    }
+                                                }.onFailure {
+                                                    repo.emitToast(it.message ?: "应用刮削失败", ToastStyle.ERROR)
+                                                }
+                                                busy = false
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.fillMaxWidth().height(38.dp)
+                                    ) {
+                                        Text(if (busy) "正在应用..." else "一键应用刮削结果", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("歌曲名") }, singleLine = true)
                 OutlinedTextField(value = artist, onValueChange = { artist = it }, label = { Text("歌手") }, singleLine = true)
                 OutlinedTextField(value = album, onValueChange = { album = it }, label = { Text("专辑") }, singleLine = true)
@@ -445,7 +581,7 @@ private fun MetadataEditorDialog(
                             )
                         }.onSuccess { updated ->
                             repo.emitToast("元数据已保存", ToastStyle.SUCCESS)
-                            onSaved(updated)
+                            onSaved(updated, false)
                         }.onFailure {
                             repo.emitToast(it.message ?: "保存失败", ToastStyle.ERROR)
                         }

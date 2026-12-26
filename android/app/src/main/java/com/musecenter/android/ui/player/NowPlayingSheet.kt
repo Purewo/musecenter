@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.musecenter.android.data.model.*
 import com.musecenter.android.data.repository.MuseRepository
+import com.musecenter.android.player.AccompanimentState
 import com.musecenter.android.player.PlaybackUiState
 import com.musecenter.android.ui.components.*
 import com.musecenter.android.ui.theme.LocalAdaptiveLayout
@@ -81,7 +82,12 @@ fun NowPlayingFullScreen(
     onClearQueue: () -> Unit,
     onSetSleepMinutes: (Int) -> Unit,
     onSetSleepEndOfTrack: () -> Unit,
-    onCancelSleepTimer: () -> Unit
+    onCancelSleepTimer: () -> Unit,
+    openAccompanimentSignal: Int = 0,
+    onEnableAccompaniment: (KugouSongItem?) -> Unit,
+    onDisableAccompaniment: () -> Unit,
+    onSetVocalRatio: (Float) -> Unit,
+    onSetPureVocalOnly: (Boolean) -> Unit
 ) {
     val song = playback.currentSong ?: return
     val coverUrl = remember(song.coverUrl) { coverResolver(song.coverUrl) }
@@ -94,8 +100,18 @@ fun NowPlayingFullScreen(
     var showModeSheet by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
     var showSleepSheet by remember { mutableStateOf(false) }
+    var showAccompanimentSheet by remember { mutableStateOf(false) }
     var showLyricSearchSidebar by remember(song.id) { mutableStateOf(false) }
     var showTransferDialog by remember(song.id) { mutableStateOf(false) }
+
+    LaunchedEffect(openAccompanimentSignal) {
+        if (openAccompanimentSignal > 0) {
+            showAccompanimentSheet = true
+            if (!playback.accompaniment.enabled && !playback.accompaniment.isLoading) {
+                onEnableAccompaniment(null)
+            }
+        }
+    }
 
     // Layered step-back: Queue -> Lyric Search -> Portrait Full Lyrics (back to Disc Stage) -> Collapse to previous page
     val canStepBackInsidePlayer = showQueueSheet || showLyricSearchSidebar || (!layout.useTheaterPlayer && showLyrics)
@@ -183,6 +199,12 @@ fun NowPlayingFullScreen(
                 onCollapse = onCollapse,
                 onOpenModeSheet = { showModeSheet = true },
                 onSelectBackgroundMode = onSelectBackgroundMode,
+                onOpenAccompanimentSheet = {
+                    showAccompanimentSheet = true
+                    if (!playback.accompaniment.enabled && !playback.accompaniment.isLoading) {
+                        onEnableAccompaniment(null)
+                    }
+                },
                 onOpenSleepSheet = { showSleepSheet = true },
                 onOpenSongActions = { onOpenSongActions(song) },
                 onOpenQueue = { showQueueSheet = !showQueueSheet },
@@ -325,14 +347,42 @@ fun NowPlayingFullScreen(
                         }
                     }
 
-                    IconButton(
-                        onClick = { onOpenSongActions(song) },
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.1f))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.MoreHoriz, contentDescription = "歌曲菜单", tint = Color.White, modifier = Modifier.size(22.dp))
+                        val accActive = playback.accompaniment.enabled
+                        IconButton(
+                            onClick = {
+                                showAccompanimentSheet = true
+                                if (!playback.accompaniment.enabled && !playback.accompaniment.isLoading) {
+                                    onEnableAccompaniment(null)
+                                }
+                            },
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(if (accActive) Color(0x44F43F5E) else Color.White.copy(alpha = 0.1f))
+                                .then(
+                                    if (accActive) Modifier.border(1.dp, Color(0xAAFB7185), CircleShape) else Modifier
+                                )
+                        ) {
+                            Icon(
+                                Icons.Rounded.Mic,
+                                contentDescription = "伴奏模式",
+                                tint = if (accActive) Color(0xFFFDA4AF) else Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = { onOpenSongActions(song) },
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.1f))
+                        ) {
+                            Icon(Icons.Rounded.MoreHoriz, contentDescription = "歌曲菜单", tint = Color.White, modifier = Modifier.size(22.dp))
+                        }
                     }
                 }
             }
@@ -867,6 +917,20 @@ fun NowPlayingFullScreen(
         }
     }
 
+    // --- Accompaniment / Karaoke Control Sheet (Dual-Track MKV + Keyword Search + Vocal Slider) ---
+    if (showAccompanimentSheet) {
+        AccompanimentControlSheet(
+            song = song,
+            repo = repo,
+            accompaniment = playback.accompaniment,
+            onEnable = { candidate -> onEnableAccompaniment(candidate) },
+            onDisable = onDisableAccompaniment,
+            onSetVocalRatio = onSetVocalRatio,
+            onSetPureVocalOnly = onSetPureVocalOnly,
+            onDismiss = { showAccompanimentSheet = false }
+        )
+    }
+
     // --- Sleep Timer Bottom Sheet ---
     if (showSleepSheet) {
         var customMinutes by remember { mutableStateOf("") }
@@ -1065,6 +1129,7 @@ private fun TheaterNowPlayingLayout(
     onCollapse: () -> Unit,
     onOpenModeSheet: () -> Unit,
     onSelectBackgroundMode: (BackgroundMode) -> Unit,
+    onOpenAccompanimentSheet: () -> Unit,
     onOpenSleepSheet: () -> Unit,
     onOpenSongActions: () -> Unit,
     onOpenQueue: () -> Unit,
@@ -1152,12 +1217,26 @@ private fun TheaterNowPlayingLayout(
                 }
             }
 
-            // Top-right: Icon-only Visual Stage Mode Picker + Sleep Timer + Song Menu
+            // Top-right: Icon-only Accompaniment Mic + Visual Stage Mode Picker + Sleep Timer + Song Menu
             Row(
                 modifier = Modifier.align(Alignment.CenterEnd),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                SculptedGlassIconButton(
+                    onClick = onOpenAccompanimentSheet,
+                    size = if (compact) 34.dp else 38.dp,
+                    highlighted = playback.accompaniment.enabled,
+                    highlightColor = Color(0xFFF43F5E)
+                ) {
+                    Icon(
+                        Icons.Rounded.Mic,
+                        contentDescription = "伴奏模式",
+                        tint = if (playback.accompaniment.enabled) Color(0xFFFDA4AF) else Color.White.copy(alpha = 0.85f),
+                        modifier = Modifier.size(if (compact) 17.dp else 18.dp)
+                    )
+                }
+
                 SculptedGlassIconButton(onClick = onOpenModeSheet, size = if (compact) 34.dp else 38.dp) {
                     Icon(Icons.Rounded.AutoAwesome, contentDescription = "切换播放样式", tint = Color(0xFF93C5FD), modifier = Modifier.size(if (compact) 17.dp else 18.dp))
                 }
@@ -2266,6 +2345,372 @@ private fun LyricSearchSidebar(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Accompaniment / Karaoke Control Bottom Sheet:
+ * - Master toggle + engine badge (KuGou VIP Dual-Track MKV / Official Backing / Real-Time DSP)
+ * - Continuous 0%–100% Vocal Ratio slider + quick presets (纯伴奏 / 轻伴唱 25% / 半原唱 50% / 原唱 / 纯清唱)
+ * - Keyword search for alternate KuGou versions so users can swap accompaniment in 1 tap.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AccompanimentControlSheet(
+    song: Song,
+    repo: MuseRepository,
+    accompaniment: AccompanimentState,
+    onEnable: (KugouSongItem?) -> Unit,
+    onDisable: () -> Unit,
+    onSetVocalRatio: (Float) -> Unit,
+    onSetPureVocalOnly: (Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var query by remember(song.id) { mutableStateOf("${song.displayTitle} ${song.displayArtist}".trim()) }
+    var searching by remember { mutableStateOf(false) }
+    var candidates by remember(song.id) { mutableStateOf<List<KugouSongItem>>(emptyList()) }
+    var searchError by remember { mutableStateOf<String?>(null) }
+    var showSearchBox by remember(song.id) { mutableStateOf(false) }
+
+    fun runSearch(keyword: String) {
+        val kw = keyword.trim()
+        if (kw.isEmpty()) return
+        scope.launch {
+            searching = true
+            searchError = null
+            runCatching { repo.api.searchKugou(kw, page = 1, pageSize = 12) }
+                .onSuccess { res -> candidates = res.list }
+                .onFailure { err -> searchError = err.message ?: "搜索失败" }
+            searching = false
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF0F172A),
+        contentColor = Color.White,
+        shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Header + Master Toggle
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (accompaniment.enabled) Color(0x38F43F5E) else Color.White.copy(alpha = 0.08f)
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (accompaniment.isLoading) {
+                            CircularProgressIndicator(color = Color(0xFFFDA4AF), strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                        } else {
+                            Icon(
+                                Icons.Rounded.Mic,
+                                contentDescription = null,
+                                tint = if (accompaniment.enabled) Color(0xFFFDA4AF) else Color.White.copy(alpha = 0.72f),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("伴奏模式", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                            if (accompaniment.enabled && accompaniment.engineLabel.isNotBlank()) {
+                                val badgeBg = when (accompaniment.mode) {
+                                    "dual_mkv" -> Color(0x3310B981)
+                                    "accompany_only" -> Color(0x3338BDF8)
+                                    else -> Color(0x33F59E0B)
+                                }
+                                val badgeFg = when (accompaniment.mode) {
+                                    "dual_mkv" -> Color(0xFF6EE7B7)
+                                    "accompany_only" -> Color(0xFF7DD3FC)
+                                    else -> Color(0xFFFCD34D)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(badgeBg)
+                                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                                ) {
+                                    Text(accompaniment.engineLabel, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = badgeFg)
+                                }
+                            }
+                        }
+                        val sub = when {
+                            accompaniment.isLoading -> "正在匹配酷狗原厂伴奏分轨..."
+                            accompaniment.enabled && !accompaniment.matchedTitle.isNullOrBlank() ->
+                                "当前伴奏：${accompaniment.matchedTitle}${if (!accompaniment.matchedArtist.isNullOrBlank()) " · ${accompaniment.matchedArtist}" else ""}"
+                            else -> "人声比例无级调节 · 支持酷狗分轨与关键词换源"
+                        }
+                        Text(sub, fontSize = 11.5.sp, color = Color(0xFF94A3B8), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                Switch(
+                    checked = accompaniment.enabled,
+                    enabled = !accompaniment.isLoading,
+                    onCheckedChange = { checked ->
+                        if (checked) onEnable(null) else onDisable()
+                    }
+                )
+            }
+
+            // Vocal Ratio Slider + Quick Presets
+            if (accompaniment.enabled && accompaniment.mode != "accompany_only") {
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = Color(0xFF1E293B),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("人声比例", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            val pct = (accompaniment.vocalRatio * 100).roundToInt()
+                            val statusText = when {
+                                accompaniment.pureVocalOnly -> "纯清唱（仅人声）"
+                                pct == 0 -> "纯伴奏 · 0%"
+                                pct == 100 -> "原唱 · 100%"
+                                else -> "伴唱导唱 · $pct%"
+                            }
+                            Text(
+                                text = statusText,
+                                style = MonoNumberStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold),
+                                color = if (accompaniment.pureVocalOnly) Color(0xFFFDA4AF) else Color(0xFF93C5FD)
+                            )
+                        }
+
+                        Slider(
+                            value = accompaniment.vocalRatio,
+                            onValueChange = { onSetVocalRatio(it) },
+                            valueRange = 0f..1f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = Color.White,
+                                activeTrackColor = Color(0xFFF43F5E),
+                                inactiveTrackColor = Color.White.copy(alpha = 0.18f)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("纯伴奏", fontSize = 10.5.sp, color = Color(0xFF94A3B8))
+                            Text("原唱", fontSize = 10.5.sp, color = Color(0xFF94A3B8))
+                        }
+
+                        // Quick Preset Pills
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(
+                                "纯伴奏" to 0f,
+                                "轻伴唱" to 0.25f,
+                                "半原唱" to 0.50f,
+                                "原唱" to 1f
+                            ).forEach { (label, ratio) ->
+                                val active = !accompaniment.pureVocalOnly && kotlin.math.abs(accompaniment.vocalRatio - ratio) < 0.04f
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(CircleShape)
+                                        .background(if (active) Color(0xFF2563EB) else Color.White.copy(alpha = 0.08f))
+                                        .border(
+                                            1.dp,
+                                            if (active) Color(0xFF93C5FD) else Color.White.copy(alpha = 0.1f),
+                                            CircleShape
+                                        )
+                                        .clickable { onSetVocalRatio(ratio) }
+                                        .padding(vertical = 7.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = label,
+                                        color = if (active) Color.White else Color(0xFFCBD5E1),
+                                        fontSize = 11.5.sp,
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                }
+                            }
+                            if (accompaniment.mode == "dual_mkv") {
+                                val pure = accompaniment.pureVocalOnly
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(CircleShape)
+                                        .background(if (pure) Color(0xFFE11D48) else Color(0x22F43F5E))
+                                        .border(
+                                            1.dp,
+                                            if (pure) Color(0xFFFDA4AF) else Color(0x55FB7185),
+                                            CircleShape
+                                        )
+                                        .clickable { onSetPureVocalOnly(!pure) }
+                                        .padding(vertical = 7.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "纯清唱",
+                                        color = if (pure) Color.White else Color(0xFFFDA4AF),
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Expandable Keyword Search for Alternate KuGou Accompaniment Versions
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color.White.copy(alpha = 0.06f))
+                    .clickable {
+                        showSearchBox = !showSearchBox
+                        if (showSearchBox && candidates.isEmpty()) runSearch(query)
+                    }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Rounded.Search, contentDescription = null, tint = Color(0xFF93C5FD), modifier = Modifier.size(18.dp))
+                    Text("搜索换一个伴奏版本（关键词备选）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                }
+                Icon(
+                    if (showSearchBox) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    tint = Color(0xFF94A3B8)
+                )
+            }
+
+            if (showSearchBox) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        placeholder = { Text("输入歌名或歌手搜索备选伴奏...", color = Color(0xFF64748B), fontSize = 13.sp) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { runSearch(query) }),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            focusedBorderColor = Color(0xFF60A5FA),
+                            unfocusedBorderColor = Color(0xFF334155),
+                            cursorColor = Color(0xFF93C5FD)
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        enabled = !searching && query.isNotBlank(),
+                        onClick = { runSearch(query) },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.height(52.dp)
+                    ) {
+                        Text(if (searching) "..." else "搜索")
+                    }
+                }
+
+                when {
+                    searching -> Box(
+                        modifier = Modifier.fillMaxWidth().height(90.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(color = Color(0xFF93C5FD), strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+                    }
+                    searchError != null -> Text(searchError!!, color = Color(0xFFFB7185), fontSize = 12.sp)
+                    candidates.isNotEmpty() -> {
+                        LazyColumn(
+                            modifier = Modifier.heightIn(max = 230.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(candidates, key = { it.hash }) { item ->
+                                val isCurrent = !accompaniment.matchedHash.isNullOrBlank() &&
+                                    accompaniment.matchedHash.equals(item.hash, ignoreCase = true)
+                                Surface(
+                                    onClick = { onEnable(item) },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (isCurrent) Color(0x2E2563EB) else Color(0xFF1E293B),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isCurrent) Color(0xFF60A5FA) else Color.White.copy(alpha = 0.06f)
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        MuseArtwork(
+                                            url = item.coverUrl,
+                                            seed = "acc:${item.hash}",
+                                            contentDescription = item.title,
+                                            modifier = Modifier.size(40.dp).clip(RoundedCornerShape(9.dp))
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(item.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(
+                                                text = buildString {
+                                                    append(item.artist)
+                                                    if (item.album.isNotBlank()) append(" · ${item.album}")
+                                                    if (item.duration > 0) append(" · ${formatDuration(item.duration)}")
+                                                },
+                                                color = Color(0xFF94A3B8),
+                                                fontSize = 11.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (isCurrent) {
+                                            Icon(Icons.Rounded.CheckCircle, contentDescription = "当前使用", tint = Color(0xFF34D399), modifier = Modifier.size(18.dp))
+                                        } else {
+                                            Icon(Icons.Rounded.Mic, contentDescription = "切换此伴奏", tint = Color(0xFFFDA4AF), modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
         }
     }
 }

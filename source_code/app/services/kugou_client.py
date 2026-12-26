@@ -480,3 +480,144 @@ def download_image_bytes(url: str | None) -> tuple[bytes, str] | None:
         return raw, ctype
     except Exception:
         return None
+
+
+def resolve_accompaniment(
+    *,
+    song_hash: str | None = None,
+    album_id: str | None = None,
+    album_audio_id: str | None = None,
+    title: str = "",
+    artist: str = "",
+    query: str = "",
+    expected_duration: int = 0,
+) -> dict:
+    """Resolve KuGou VIP dual-track (伴奏 + 纯人声) MKV or official accompaniment MP3.
+
+    Priority:
+      1. `dual_mkv`: KuGou `quality=acappella` Matroska container with 2 aligned MP3 tracks
+         (Track 0 = 伴奏, Track 1 = 人声). Enables studio-grade 0%..100% vocal ratio & pure acappella!
+      2. `accompany_only`: KuGou `/audio/accompany/matching` -> `/song/url` official pure backing MP3.
+      3. `dsp_only`: Graceful client-side real-time DSP vocal suppressor fallback.
+    """
+    h = (song_hash or "").strip()
+    aid = (album_id or "").strip() or None
+    aaid = (album_audio_id or "").strip() or None
+    matched = None
+    fname = f"{artist} - {title}".strip(" -")
+
+    if not h:
+        kw = (query or "").strip() or f"{title} {artist}".strip()
+        if kw:
+            try:
+                sr = search_songs(kw, page=1, page_size=8)
+                candidates = sr.get("list") or []
+                if candidates:
+                    # Prefer closest duration match when expected_duration is known
+                    if expected_duration > 0:
+                        candidates.sort(
+                            key=lambda c: abs(int(c.get("duration") or 0) - expected_duration)
+                            if int(c.get("duration") or 0) > 0
+                            else 9999
+                        )
+                    best = candidates[0]
+                    h = (best.get("hash") or "").strip()
+                    aid = str(best.get("albumId") or "").strip() or None
+                    aaid = str(best.get("albumAudioId") or "").strip() or None
+                    fname = f"{best.get('artist') or ''} - {best.get('title') or ''}".strip(" -") or fname
+                    matched = {
+                        "hash": h,
+                        "albumId": aid,
+                        "albumAudioId": aaid,
+                        "title": best.get("title") or title,
+                        "artist": best.get("artist") or artist,
+                        "album": best.get("album") or "",
+                        "duration": int(best.get("duration") or 0),
+                        "coverUrl": best.get("coverUrl"),
+                    }
+            except Exception:
+                pass
+    else:
+        matched = {
+            "hash": h,
+            "albumId": aid,
+            "albumAudioId": aaid,
+            "title": title,
+            "artist": artist,
+            "album": "",
+            "duration": expected_duration,
+            "coverUrl": None,
+        }
+
+    if not h:
+        return {
+            "mode": "dsp_only",
+            "url": None,
+            "backupUrls": [],
+            "label": "实时伴唱引擎",
+            "matched": None,
+        }
+
+    # Priority 1: KuGou VIP magic_acappella dual-track MKV (Track 0 = 伴奏, Track 1 = 人声)
+    try:
+        params = {"hash": h, "quality": "acappella"}
+        if aid and aid != "0":
+            params["album_id"] = aid
+        if aaid and aaid != "0":
+            params["album_audio_id"] = aaid
+        res = _kugou_get("/song/url", params, timeout=14, with_cookie=True)
+        urls = [u for u in (res.get("url") or []) if isinstance(u, str) and u.startswith(("http://", "https://"))]
+        backups = [u for u in (res.get("backupUrl") or []) if isinstance(u, str) and u.startswith(("http://", "https://"))]
+        ext = (res.get("extName") or "").strip().lower()
+        time_len = int(res.get("timeLength") or 0)
+        is_trial = expected_duration >= 90 and 0 < time_len <= 65
+        if int(res.get("status") or 0) == 1 and urls and ext == "mkv" and not is_trial:
+            return {
+                "mode": "dual_mkv",
+                "url": urls[0],
+                "backupUrls": urls[1:] + backups,
+                "ext": "mkv",
+                "duration": time_len,
+                "fileSize": int(res.get("fileSize") or 0),
+                "accompanyTrackIndex": 0,
+                "vocalTrackIndex": 1,
+                "label": "酷狗原厂分轨",
+                "matched": matched,
+            }
+    except Exception:
+        pass
+
+    # Priority 2: KuGou official accompany matching (/audio/accompany/matching -> /song/url)
+    try:
+        acc_params = {"hash": h, "fileName": fname or "song"}
+        if aaid and aaid.isdigit():
+            acc_params["mixId"] = aaid
+        acc = _kugou_get("/audio/accompany/matching", acc_params, timeout=12, with_cookie=True)
+        ad = acc.get("data") or {}
+        ah = (ad.get("hash") or "").strip()
+        if ah:
+            u = _kugou_get("/song/url", {"hash": ah, "quality": "128"}, timeout=14, with_cookie=True)
+            urls = [x for x in (u.get("url") or []) if isinstance(x, str) and x.startswith(("http://", "https://"))]
+            backups = [x for x in (u.get("backupUrl") or []) if isinstance(x, str) and x.startswith(("http://", "https://"))]
+            if int(u.get("status") or 0) == 1 and urls:
+                remark = (ad.get("remark") or "官方伴奏").strip()
+                return {
+                    "mode": "accompany_only",
+                    "url": urls[0],
+                    "backupUrls": urls[1:] + backups,
+                    "ext": (u.get("extName") or "mp3").strip().lower(),
+                    "duration": int(u.get("timeLength") or 0),
+                    "fileSize": int(u.get("fileSize") or 0),
+                    "label": f"酷狗{remark}",
+                    "matched": matched,
+                }
+    except Exception:
+        pass
+
+    return {
+        "mode": "dsp_only",
+        "url": None,
+        "backupUrls": [],
+        "label": "实时伴唱引擎",
+        "matched": matched,
+    }

@@ -123,6 +123,7 @@ private fun MuseCenterRoot(
 
     var currentTab by remember { mutableStateOf(MainTab.HOME) }
     var libraryInitialTab by remember { mutableStateOf(LibraryTab.PLAYLISTS) }
+    var openAccompanimentSignal by remember { mutableIntStateOf(0) }
     var themeEffectTarget by remember { mutableStateOf<ThemeMode?>(null) }
     var themeEffectTick by remember { mutableIntStateOf(0) }
     fun selectThemeWithEffect(mode: ThemeMode) {
@@ -499,7 +500,12 @@ private fun MuseCenterRoot(
                             onClearQueue = { player.clearQueueKeepCurrent() },
                             onSetSleepMinutes = { m -> player.setSleepTimerMinutes(m) },
                             onSetSleepEndOfTrack = { player.setSleepTimerEndOfTrack() },
-                            onCancelSleepTimer = { player.cancelSleepTimer() }
+                            onCancelSleepTimer = { player.cancelSleepTimer() },
+                            openAccompanimentSignal = openAccompanimentSignal,
+                            onEnableAccompaniment = { candidate -> player.enableAccompaniment(candidate) },
+                            onDisableAccompaniment = { player.disableAccompaniment() },
+                            onSetVocalRatio = { ratio -> player.setVocalRatio(ratio) },
+                            onSetPureVocalOnly = { pure -> player.setPureVocalOnly(pure) }
                         )
                     }
                 }
@@ -527,6 +533,13 @@ private fun MuseCenterRoot(
                 onPlayNext = { player.enqueuePlayNext(song) },
                 onAddToQueue = { player.addToQueue(listOf(song)) },
                 onToggleFavorite = { scope.launch { repo.toggleFavorite(song) } },
+                onOpenAccompaniment = {
+                    if (playback.currentSong?.id != song.id) {
+                        player.playSong(song)
+                    }
+                    onSetPlayerExpanded(true)
+                    openAccompanimentSignal += 1
+                },
                 onRemoveFromPlaylist = if (plId != null) {
                     {
                         scope.launch {

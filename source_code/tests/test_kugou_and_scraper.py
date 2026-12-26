@@ -283,3 +283,49 @@ def test_webdav_directory_and_target_path_sanitization(app):
         assert kugou_transfer_service._sanitize_target_path(
             "/webdav://gameuniverse.top/天翼铂金18T/我的音乐/酷狗音乐/华语", src
         ) == "/华语"
+
+
+def test_kugou_accompany_dual_mkv_and_fallback(client, monkeypatch):
+    def fake_search(q, page=1, page_size=8):
+        return {
+            "list": [{
+                "hash": "HASH_DEMO_01",
+                "albumId": "493001",
+                "albumAudioId": "40290044",
+                "title": "忘记时间",
+                "artist": "胡歌",
+                "album": "蓝光",
+                "duration": 272,
+                "coverUrl": "https://img.example/cover.jpg",
+            }]
+        }
+
+    def fake_get(path, params=None, timeout=15, with_cookie=True):
+        if path == "/song/url" and (params or {}).get("quality") == "acappella":
+            return {
+                "status": 1,
+                "url": ["https://cdn.example/dual.mkv"],
+                "backupUrl": [],
+                "extName": "mkv",
+                "timeLength": 272,
+                "fileSize": 13212788,
+            }
+        return {"status": 0}
+
+    monkeypatch.setattr(kugou_client, "search_songs", fake_search)
+    monkeypatch.setattr(kugou_client, "_kugou_get", fake_get)
+
+    r = client.get("/api/kugou/accompany?title=忘记时间&artist=胡歌&duration=272")
+    assert r.status_code == 200
+    d = r.get_json()["data"]
+    assert d["mode"] == "dual_mkv"
+    assert d["url"] == "https://cdn.example/dual.mkv"
+    assert d["accompanyTrackIndex"] == 0
+    assert d["vocalTrackIndex"] == 1
+    assert d["matched"]["hash"] == "HASH_DEMO_01"
+
+    # Fallback to dsp_only when KuGou returns no stream
+    monkeypatch.setattr(kugou_client, "_kugou_get", lambda *a, **kw: {"status": 0})
+    r2 = client.get("/api/kugou/accompany?hash=UNKNOWN_HASH")
+    assert r2.status_code == 200
+    assert r2.get_json()["data"]["mode"] == "dsp_only"
