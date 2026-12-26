@@ -1,5 +1,6 @@
 package com.musecenter.android.ui.components
 
+import android.view.HapticFeedbackConstants
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
@@ -7,7 +8,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.snapping.SnapLayoutInfoProvider
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.foundation.gestures.snapping.snapFlingBehavior
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -36,6 +39,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -47,6 +51,7 @@ import com.musecenter.android.data.model.Song
 import com.musecenter.android.data.model.formatDuration
 import com.musecenter.android.ui.theme.LocalMuseColors
 import com.musecenter.android.ui.theme.MonoNumberStyle
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
@@ -175,6 +180,7 @@ fun CoverFlowSongsGallery(
 ) {
     val colors = LocalMuseColors.current
     val scope = rememberCoroutineScope()
+    val view = LocalView.current
     val initialIndex = remember(songs.size, currentSongId) {
         songs.indexOfFirst { it.id == currentSongId }.coerceAtLeast(0)
     }
@@ -188,6 +194,13 @@ fun CoverFlowSongsGallery(
             info.visibleItemsInfo.minByOrNull { item ->
                 abs((item.offset + item.size / 2) - viewportCenter)
             }?.index ?: 0
+        }
+    }
+    var lastHapticIndex by remember(songs.size) { mutableIntStateOf(initialIndex) }
+    LaunchedEffect(focusedIndex) {
+        if (focusedIndex != lastHapticIndex) {
+            lastHapticIndex = focusedIndex
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
         }
     }
     val focusedSong = songs.getOrNull(focusedIndex) ?: songs.firstOrNull()
@@ -417,12 +430,13 @@ fun CoverFlowSongsGallery(
     }
 }
 
+private val VINTAGE_TAPE_EASING = CubicBezierEasing(0.22f, 0.82f, 0.28f, 1f)
+
 /**
  * 3D Translucent Cassette Tape Rack ("立体磁带墙") inspired by KuGou 22 frames 0:20-0:21:
- * - Unfocused songs stack as sleek 3D tinted translucent acrylic cassette spines
- * - Scrolling a song into the focal slot smoothly unfurls it flat into a full-size physical cassette
- *   with blurred cover-tinted acrylic shell, top printed label, transparent tape window,
- *   and dual spoked reels that actually spin while that song is playing!
+ * - Weighted, serene analog tape-rack glide with subtle mechanical detent click ("咯噔") on each crossing
+ * - Fast flicks keep tapes sleekly stacked; settling onto a cassette slowly unfurls it with vintage weight
+ * - Pure gallery aesthetic (zero cluttered bottom buttons): tap any cassette to center & play directly!
  */
 @Composable
 fun CassetteRackSongsGallery(
@@ -439,14 +453,24 @@ fun CassetteRackSongsGallery(
 ) {
     val colors = LocalMuseColors.current
     val scope = rememberCoroutineScope()
-    val haptic = LocalHapticFeedback.current
+    val view = LocalView.current
     val initialIndex = remember(songs.size, currentSongId) {
         songs.indexOfFirst { it.id == currentSongId }.coerceAtLeast(0)
     }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
-    val snapBehavior = rememberSnapFlingBehavior(lazyListState = listState)
 
-    val focusedIndex by remember(songs.size) {
+    // Weighted serene snap fling: gentler glide & soft analog settle into center slot
+    val snapLayoutInfoProvider = remember(listState) { SnapLayoutInfoProvider(listState) }
+    val weightedDecay = remember { exponentialDecay<Float>(frictionMultiplier = 2.8f) }
+    val snapBehavior = remember(snapLayoutInfoProvider, weightedDecay) {
+        snapFlingBehavior(
+            snapLayoutInfoProvider = snapLayoutInfoProvider,
+            decayAnimationSpec = weightedDecay,
+            snapAnimationSpec = tween(durationMillis = 540, easing = VINTAGE_TAPE_EASING)
+        )
+    }
+
+    val rawFocusedIndex by remember(songs.size) {
         derivedStateOf {
             val info = listState.layoutInfo
             val viewportCenter = (info.viewportStartOffset + info.viewportEndOffset) / 2
@@ -455,7 +479,26 @@ fun CassetteRackSongsGallery(
             }?.index ?: 0
         }
     }
-    val focusedSong = songs.getOrNull(focusedIndex) ?: songs.firstOrNull()
+
+    // Crisp, delicate mechanical detent click ("轻轻咯噔一下") as each cassette crosses center
+    var lastDetentIndex by remember(songs.size) { mutableIntStateOf(initialIndex) }
+    LaunchedEffect(rawFocusedIndex) {
+        if (rawFocusedIndex != lastDetentIndex) {
+            lastDetentIndex = rawFocusedIndex
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        }
+    }
+
+    // Gentle dwell before unfurling so fast swipes stay calm & serene instead of snapping rapidly
+    var settledFocusedIndex by remember(songs.size) { mutableIntStateOf(initialIndex) }
+    LaunchedEffect(rawFocusedIndex, listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) {
+            delay(130L)
+        }
+        settledFocusedIndex = rawFocusedIndex
+    }
+
+    val focusedSong = songs.getOrNull(settledFocusedIndex) ?: songs.firstOrNull()
     val focusedCover = remember(focusedSong?.coverUrl) { coverResolver(focusedSong?.coverUrl) }
 
     // Continuous smooth tape-reel rotation shared by the currently playing cassette
@@ -463,13 +506,13 @@ fun CassetteRackSongsGallery(
     val reelSpin by infinite.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(3800, easing = LinearEasing)),
+        animationSpec = infiniteRepeatable(tween(4200, easing = LinearEasing)),
         label = "reel_angle"
     )
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val cassetteWidth = minOf(maxWidth - 36.dp, 356.dp)
-        val verticalCenterPad = ((maxHeight - 230.dp) / 2f).coerceAtLeast(24.dp)
+        val verticalCenterPad = ((maxHeight - 216.dp) / 2f).coerceAtLeast(24.dp)
 
         // Atmospheric cover glow matching the pulled-out center cassette
         if (focusedSong != null) {
@@ -509,25 +552,28 @@ fun CassetteRackSongsGallery(
             modifier = Modifier.fillMaxSize()
         ) {
             itemsIndexed(songs, key = { idx, s -> "cas_${s.id}_$idx" }) { idx, song ->
-                val isFocused = idx == focusedIndex
+                val isExpanded = idx == settledFocusedIndex
                 val isCurrent = song.id == currentSongId
-                val isFav = song.id in favoriteIds
                 val itemCover = remember(song.coverUrl) { coverResolver(song.coverUrl) }
                 val palette = remember(song.id) { generativePaletteFor("${song.id}:${song.title}") }
 
+                // Unhurried, nostalgic vintage unfurl & fold (~720ms)
                 val expandProgress by animateFloatAsState(
-                    targetValue = if (isFocused) 1f else 0f,
-                    animationSpec = spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMediumLow),
+                    targetValue = if (isExpanded) 1f else 0f,
+                    animationSpec = tween(
+                        durationMillis = if (isExpanded) 740 else 580,
+                        easing = VINTAGE_TAPE_EASING
+                    ),
                     label = "cas_expand_$idx"
                 )
-                val shellHeight = (62f + 142f * expandProgress).dp
+                val shellHeight = (62f + 144f * expandProgress).dp
                 val tiltX by animateFloatAsState(
                     targetValue = when {
-                        isFocused -> 0f
-                        idx < focusedIndex -> 24f
-                        else -> -24f
+                        isExpanded -> 0f
+                        idx < rawFocusedIndex -> 22f
+                        else -> -22f
                     },
-                    animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow),
+                    animationSpec = tween(durationMillis = 680, easing = VINTAGE_TAPE_EASING),
                     label = "cas_tilt_$idx"
                 )
                 val shellScale = 0.90f + 0.10f * expandProgress
@@ -536,7 +582,7 @@ fun CassetteRackSongsGallery(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .zIndex(if (isFocused) 10f else 1f)
+                        .zIndex(if (isExpanded) 10f else 1f)
                 ) {
                     // Physical Translucent Acrylic Cassette Shell (Spine <-> Unfurled Full Cassette)
                     Box(
@@ -569,8 +615,9 @@ fun CassetteRackSongsGallery(
                                 shape = RoundedCornerShape(16.dp)
                             )
                             .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                if (!isFocused) {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                if (!isExpanded) {
+                                    settledFocusedIndex = idx
                                     scope.launch { listState.animateScrollToItem(idx) }
                                 }
                                 onPlaySong(song)
@@ -748,64 +795,6 @@ fun CassetteRackSongsGallery(
                                     end = Offset(size.width * 0.55f, size.height * 0.65f)
                                 )
                             )
-                        }
-                    }
-
-                    // Quick Action Strip under the focused unfurled cassette
-                    if (expandProgress > 0.55f) {
-                        val barAlpha = ((expandProgress - 0.55f) / 0.45f).coerceIn(0f, 1f)
-                        Row(
-                            modifier = Modifier
-                                .width(cassetteWidth)
-                                .padding(top = 8.dp)
-                                .alpha(barAlpha),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Surface(
-                                onClick = { onPlaySong(song) },
-                                shape = CircleShape,
-                                color = colors.accent,
-                                shadowElevation = 6.dp
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Icon(
-                                        if (isCurrent && isPlaying) Icons.Rounded.GraphicEq else Icons.Rounded.PlayArrow,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Text(
-                                        text = if (isCurrent && isPlaying) "正在播放" else "播放此盘磁带",
-                                        color = Color.White,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(onClick = { onToggleFavorite(song) }, modifier = Modifier.size(34.dp)) {
-                                    Icon(
-                                        if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                        contentDescription = "喜欢",
-                                        tint = if (isFav) colors.love else colors.textSecondary,
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                }
-                                IconButton(onClick = { onMoreClick(song) }, modifier = Modifier.size(34.dp)) {
-                                    Icon(
-                                        Icons.Rounded.MoreHoriz,
-                                        contentDescription = "更多",
-                                        tint = colors.textSecondary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
                         }
                     }
                 }
