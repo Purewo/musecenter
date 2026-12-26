@@ -212,6 +212,38 @@ class MuseApiClient(
         )
     }
 
+    suspend fun updateProfile(nickname: String): UserProfile {
+        val res = executeJson(
+            "PUT",
+            "/api/user/profile",
+            jsonBody = JSONObject().apply {
+                put("nickname", nickname.trim())
+            }
+        )
+        val data = res.getJSONObject("data")
+        val userObj = data.optJSONObject("user") ?: data
+        return UserProfile.fromJson(userObj)
+    }
+
+    suspend fun uploadAvatar(bytes: ByteArray, fileName: String = "avatar.jpg", mimeType: String = "image/jpeg"): UserProfile {
+        val multipart = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart(
+                "file",
+                fileName,
+                bytes.toRequestBody(mimeType.toMediaType())
+            )
+            .build()
+        val res = executeJson(
+            "POST",
+            "/api/user/avatar",
+            multipartBody = multipart
+        )
+        val data = res.getJSONObject("data")
+        val userObj = data.optJSONObject("user") ?: data
+        return UserProfile.fromJson(userObj)
+    }
+
     // --- Home ---
 
     suspend fun getHomeStats(): HomeStats {

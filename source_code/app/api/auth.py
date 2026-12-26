@@ -45,12 +45,13 @@ def _is_testing() -> bool:
 
 
 def _serialize_user(user: User) -> dict:
+    from app.api.user import public_avatar_url
     return {
         'id': user.id,
         'username': user.username,
         'nickname': user.nickname,
         'role': user.role or 'user',
-        'avatarUrl': user.avatar_url,
+        'avatarUrl': public_avatar_url(user.avatar_url),
         'vipLevel': user.vip_level or 0,
     }
 

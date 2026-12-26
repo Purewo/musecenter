@@ -198,6 +198,34 @@ class MuseRepository(
         _isGuestMode.value = false
     }
 
+    suspend fun updateNickname(nickname: String): Result<UserProfile> = runCatching {
+        val updated = api.updateProfile(nickname)
+        val merged = _currentUser.value?.copy(
+            nickname = updated.nickname,
+            avatarUrl = updated.avatarUrl ?: _currentUser.value?.avatarUrl
+        ) ?: updated
+        _currentUser.value = merged
+        prefs.getAuthToken()?.let { token -> prefs.setSession(token, merged) }
+        emitToast("昵称已更新", ToastStyle.SUCCESS)
+        merged
+    }.onFailure { err ->
+        emitToast(err.message ?: "昵称更新失败", ToastStyle.ERROR)
+    }
+
+    suspend fun uploadAvatar(bytes: ByteArray, fileName: String = "avatar.jpg", mimeType: String = "image/jpeg"): Result<UserProfile> = runCatching {
+        val updated = api.uploadAvatar(bytes, fileName, mimeType)
+        val merged = _currentUser.value?.copy(
+            nickname = updated.nickname.ifBlank { _currentUser.value?.nickname ?: "净界听众" },
+            avatarUrl = updated.avatarUrl
+        ) ?: updated
+        _currentUser.value = merged
+        prefs.getAuthToken()?.let { token -> prefs.setSession(token, merged) }
+        emitToast("头像已更新，分享页同步生效", ToastStyle.SUCCESS)
+        merged
+    }.onFailure { err ->
+        emitToast(err.message ?: "头像上传失败", ToastStyle.ERROR)
+    }
+
     private fun clearAccountCaches() {
         accountEpoch++
         _playlists.value = emptyList()

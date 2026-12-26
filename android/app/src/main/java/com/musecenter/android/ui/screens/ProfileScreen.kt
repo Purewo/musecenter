@@ -1,7 +1,15 @@
 package com.musecenter.android.ui.screens
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -21,6 +29,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -28,6 +37,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.musecenter.android.BuildConfig
 import com.musecenter.android.data.model.ThemeMode
+import com.musecenter.android.data.model.ToastStyle
 import com.musecenter.android.data.model.TransportMode
 import com.musecenter.android.data.repository.MuseRepository
 import com.musecenter.android.player.PlaybackUiState
@@ -35,7 +45,11 @@ import com.musecenter.android.ui.components.MuseArtwork
 import com.musecenter.android.ui.components.bouncyClickable
 import com.musecenter.android.ui.theme.LocalMuseColors
 import com.musecenter.android.ui.theme.MuseGradients
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import kotlin.math.min
 
 @Composable
 fun ProfileScreen(
@@ -55,7 +69,6 @@ fun ProfileScreen(
     val colors = LocalMuseColors.current
     val scope = rememberCoroutineScope()
     val user by repo.currentUser.collectAsStateWithLifecycle()
-    val serverUrl by repo.serverUrl.collectAsStateWithLifecycle()
     val summary by repo.collectionSummary.collectAsStateWithLifecycle()
     val favIds by repo.favoriteIds.collectAsStateWithLifecycle()
     val playlists by repo.playlists.collectAsStateWithLifecycle()
@@ -63,6 +76,7 @@ fun ProfileScreen(
     val downloads by repo.downloads.tasks.collectAsStateWithLifecycle()
 
     val offlineCount = remember(downloads) { downloads.values.count { it.localPath != null } }
+    var showEditProfile by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier
@@ -85,38 +99,64 @@ fun ProfileScreen(
             }
         }
 
-        // Authentic User Identity Card (zero fake social stats!)
+        // Authentic User Identity Card (displays only public nickname & avatar; login account hidden!)
         item {
             Surface(
                 shape = RoundedCornerShape(28.dp),
                 color = colors.surface,
                 border = BorderStroke(1.dp, colors.borderSubtle),
                 shadowElevation = 6.dp,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (user != null) {
+                            Modifier.bouncyClickable(pressedScale = 0.99f) { showEditProfile = true }
+                        } else Modifier
+                    )
             ) {
                 Row(
                     modifier = Modifier.padding(20.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(64.dp)
-                            .shadow(10.dp, CircleShape)
-                            .clip(CircleShape)
-                            .background(MuseGradients.BrandBlue),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        val avatar = repo.api.resolveUrl(user?.avatarUrl)
-                        if (!avatar.isNullOrBlank()) {
-                            MuseArtwork(url = avatar, seed = user?.id ?: "guest", contentDescription = "头像", modifier = Modifier.fillMaxSize())
-                        } else {
-                            Text(
-                                text = (user?.nickname?.firstOrNull() ?: '净').uppercase(),
-                                color = Color.White,
-                                fontSize = 24.sp,
-                                fontWeight = FontWeight.Black
-                            )
+                    Box(modifier = Modifier.size(66.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .size(64.dp)
+                                .shadow(10.dp, CircleShape)
+                                .clip(CircleShape)
+                                .background(MuseGradients.BrandBlue),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val avatar = repo.api.resolveUrl(user?.avatarUrl)
+                            if (!avatar.isNullOrBlank()) {
+                                MuseArtwork(url = avatar, seed = user?.id ?: "guest", contentDescription = "头像", modifier = Modifier.fillMaxSize())
+                            } else {
+                                Text(
+                                    text = (user?.nickname?.firstOrNull() ?: '净').uppercase(),
+                                    color = Color.White,
+                                    fontSize = 24.sp,
+                                    fontWeight = FontWeight.Black
+                                )
+                            }
+                        }
+                        if (user != null) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .size(22.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.accent)
+                                    .border(2.dp, colors.surface, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Rounded.CameraAlt,
+                                    contentDescription = "更换头像",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                            }
                         }
                     }
 
@@ -127,7 +167,8 @@ fun ProfileScreen(
                                 style = MaterialTheme.typography.titleLarge,
                                 color = colors.textPrimary,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
                             )
                             Box(
                                 modifier = Modifier
@@ -149,12 +190,21 @@ fun ProfileScreen(
                         }
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = serverUrl.removePrefix("https://").removePrefix("http://").ifBlank { "未连接服务器" },
+                            text = if (user != null) "分享歌曲时向好友展示此头像与昵称 · 登录账号已隐藏" else "登录后可自定义分享头像与昵称",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.textSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                    }
+
+                    if (user != null) {
+                        FilledTonalIconButton(
+                            onClick = { showEditProfile = true },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(Icons.Rounded.Edit, contentDescription = "编辑资料", modifier = Modifier.size(17.dp))
+                        }
                     }
                 }
             }
@@ -323,6 +373,249 @@ fun ProfileScreen(
             )
         }
     }
+
+    if (showEditProfile && user != null) {
+        EditProfileModalSheet(
+            repo = repo,
+            currentNickname = user!!.nickname,
+            currentAvatarUrl = repo.api.resolveUrl(user!!.avatarUrl),
+            userSeed = user!!.id,
+            onDismiss = { showEditProfile = false }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun EditProfileModalSheet(
+    repo: MuseRepository,
+    currentNickname: String,
+    currentAvatarUrl: String?,
+    userSeed: String,
+    onDismiss: () -> Unit
+) {
+    val colors = LocalMuseColors.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var nickname by remember(currentNickname) { mutableStateOf(currentNickname) }
+    var savingNickname by remember { mutableStateOf(false) }
+    var uploadingAvatar by remember { mutableStateOf(false) }
+    val liveUser by repo.currentUser.collectAsStateWithLifecycle()
+    val liveAvatarUrl = repo.api.resolveUrl(liveUser?.avatarUrl) ?: currentAvatarUrl
+
+    val photoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            uploadingAvatar = true
+            try {
+                val compressed = withContext(Dispatchers.IO) {
+                    compressAvatarUri(context, uri)
+                }
+                if (compressed == null) {
+                    repo.emitToast("无法读取所选图片，请换一张试试", ToastStyle.ERROR)
+                } else {
+                    repo.uploadAvatar(compressed, "avatar.jpg", "image/jpeg")
+                }
+            } finally {
+                uploadingAvatar = false
+            }
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = { if (!savingNickname && !uploadingAvatar) onDismiss() },
+        containerColor = colors.surface,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 24.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text("编辑个人资料", style = MaterialTheme.typography.titleLarge, color = colors.textPrimary)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "仅对外展示此头像与昵称（分享页同步生效），登录账号已隐藏",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary
+            )
+
+            Spacer(Modifier.height(22.dp))
+
+            // Tappable Large Avatar Picker
+            Box(
+                modifier = Modifier
+                    .size(96.dp)
+                    .bouncyClickable(pressedScale = 0.94f) {
+                        if (!uploadingAvatar) {
+                            photoPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(92.dp)
+                        .shadow(14.dp, CircleShape)
+                        .clip(CircleShape)
+                        .background(MuseGradients.BrandBlue),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (!liveAvatarUrl.isNullOrBlank()) {
+                        MuseArtwork(
+                            url = liveAvatarUrl,
+                            seed = userSeed,
+                            contentDescription = "头像",
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Text(
+                            text = (nickname.firstOrNull() ?: '净').uppercase(),
+                            color = Color.White,
+                            fontSize = 34.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                    }
+                    if (uploadingAvatar) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = 0.45f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp, modifier = Modifier.size(28.dp))
+                        }
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(colors.accent)
+                        .border(2.5.dp, colors.surface, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.CameraAlt, contentDescription = "选择头像", tint = Color.White, modifier = Modifier.size(15.dp))
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+            TextButton(
+                enabled = !uploadingAvatar,
+                onClick = {
+                    photoPicker.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                }
+            ) {
+                Text(if (uploadingAvatar) "正在上传头像..." else "从相册更换头像", fontWeight = FontWeight.SemiBold)
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            OutlinedTextField(
+                value = nickname,
+                onValueChange = { if (it.length <= 32) nickname = it },
+                label = { Text("公开昵称") },
+                placeholder = { Text("输入你想展示的昵称") },
+                singleLine = true,
+                supportingText = {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("好友打开你分享的歌曲时会看到此昵称", fontSize = 11.sp)
+                        Text("${nickname.trim().length}/32", fontSize = 11.sp)
+                    }
+                },
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(Modifier.height(18.dp))
+
+            val trimmed = nickname.trim()
+            val canSave = trimmed.isNotEmpty() && !savingNickname && !uploadingAvatar
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    enabled = !savingNickname && !uploadingAvatar,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.weight(1f).height(48.dp)
+                ) {
+                    Text("取消")
+                }
+                Button(
+                    onClick = {
+                        if (trimmed == currentNickname.trim()) {
+                            onDismiss()
+                            return@Button
+                        }
+                        scope.launch {
+                            savingNickname = true
+                            val result = repo.updateNickname(trimmed)
+                            savingNickname = false
+                            if (result.isSuccess) onDismiss()
+                        }
+                    },
+                    enabled = canSave,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.weight(1.4f).height(48.dp)
+                ) {
+                    if (savingNickname) {
+                        CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                    } else {
+                        Text("保存资料", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+            Spacer(Modifier.height(22.dp))
+        }
+    }
+}
+
+private fun compressAvatarUri(context: Context, uri: Uri): ByteArray? {
+    return runCatching {
+        val raw = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+        var sample = 1
+        while (bounds.outWidth / sample > 1024 && bounds.outHeight / sample > 1024) {
+            sample *= 2
+        }
+        val decoded = BitmapFactory.decodeByteArray(
+            raw,
+            0,
+            raw.size,
+            BitmapFactory.Options().apply { inSampleSize = sample }
+        ) ?: return null
+
+        val side = min(decoded.width, decoded.height)
+        val x = (decoded.width - side) / 2
+        val y = (decoded.height - side) / 2
+        val cropped = Bitmap.createBitmap(decoded, x, y, side, side)
+        val finalBmp = if (side > 512) {
+            Bitmap.createScaledBitmap(cropped, 512, 512, true)
+        } else {
+            cropped
+        }
+        val out = ByteArrayOutputStream()
+        finalBmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
+        if (finalBmp !== cropped) finalBmp.recycle()
+        if (cropped !== decoded) cropped.recycle()
+        decoded.recycle()
+        out.toByteArray()
+    }.getOrNull()
 }
 
 @Composable
