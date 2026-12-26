@@ -6,8 +6,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -18,11 +21,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.musecenter.android.data.model.*
+import com.musecenter.android.data.network.MuseApiClient
 import com.musecenter.android.data.repository.MuseRepository
 import com.musecenter.android.player.PlaybackUiState
 import com.musecenter.android.ui.components.SongListRow
@@ -716,79 +722,627 @@ private fun OfflineStatTile(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AddStorageSourceDialog(
     repo: MuseRepository,
     onDismiss: () -> Unit
 ) {
+    val colors = LocalMuseColors.current
     val scope = rememberCoroutineScope()
+
+    val protocols = remember {
+        listOf(
+            Triple("webdav", "WebDAV", Icons.Rounded.Cloud),
+            Triple("smb", "SMB", Icons.Rounded.Dns),
+            Triple("sftp", "SFTP", Icons.Rounded.Security),
+            Triple("ftp", "FTP", Icons.Rounded.Lan),
+            Triple("local", "本地", Icons.Rounded.Folder)
+        )
+    }
+
     var name by remember { mutableStateOf("") }
     var type by remember { mutableStateOf("webdav") }
-    var hostOrPath by remember { mutableStateOf("") }
+    var host by remember { mutableStateOf("") }
+    var port by remember { mutableStateOf("5005") }
+    var rootMount by remember { mutableStateOf("/dav") }
+    var shareName by remember { mutableStateOf("") }
+    var path by remember { mutableStateOf("/") }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    var testResult by remember { mutableStateOf<String?>(null) }
+    var workgroup by remember { mutableStateOf("") }
+    var useHttps by remember { mutableStateOf(false) }
+    var skipCertVerify by remember { mutableStateOf(false) }
+    var showAdvanced by remember { mutableStateOf(false) }
+    var showBrowser by remember { mutableStateOf(false) }
+
+    var testResult by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var busy by remember { mutableStateOf(false) }
 
-    fun buildConfig(): JSONObject = if (type == "local") {
-        JSONObject().put("path", hostOrPath.trim())
-    } else {
-        JSONObject().apply {
-            put("host", hostOrPath.trim())
+    fun selectProtocol(nextType: String) {
+        if (nextType == type) return
+        type = nextType
+        testResult = null
+        showAdvanced = false
+        when (nextType) {
+            "webdav" -> {
+                port = if (useHttps) "443" else "5005"
+                if (rootMount.isBlank()) rootMount = "/dav"
+                if (path.isBlank()) path = "/"
+            }
+            "smb" -> {
+                port = "445"
+                if (path.isBlank()) path = "/"
+            }
+            "sftp" -> {
+                port = "22"
+                if (path.isBlank()) path = "/"
+            }
+            "ftp" -> {
+                port = "21"
+                if (path.isBlank()) path = "/"
+            }
+            "local" -> {
+                if (path == "/") path = ""
+            }
+        }
+    }
+
+    fun buildConfig(): JSONObject {
+        if (type == "local") {
+            return JSONObject().put("path", path.trim())
+        }
+        // Gracefully parse if the user pasted a full URL (e.g. https://host:5244/dav) into host
+        var cleanHost = host.trim()
+        var effectiveHttps = useHttps
+        var effectivePort = port.trim().toIntOrNull()
+        var effectiveRoot = rootMount.trim()
+        if (type == "webdav" && (cleanHost.startsWith("http://", true) || cleanHost.startsWith("https://", true))) {
+            runCatching {
+                val uri = java.net.URI(cleanHost)
+                effectiveHttps = uri.scheme.equals("https", true)
+                if (!uri.host.isNullOrBlank()) cleanHost = uri.host
+                if (uri.port > 0) effectivePort = uri.port
+                if (!uri.path.isNullOrBlank() && uri.path != "/") effectiveRoot = uri.path
+            }
+        } else {
+            cleanHost = cleanHost.removePrefix("\\\\").removePrefix("//").trimEnd('/')
+        }
+
+        return JSONObject().apply {
+            put("host", cleanHost)
+            when (type) {
+                "webdav" -> {
+                    put("port", effectivePort ?: if (effectiveHttps) 443 else 5005)
+                    put("secure", effectiveHttps)
+                    put("skipCertVerify", skipCertVerify)
+                    put("root", effectiveRoot.ifBlank { "/dav" })
+                    put("path", path.trim().ifBlank { "/" })
+                }
+                "smb" -> {
+                    put("port", effectivePort ?: 445)
+                    if (shareName.isNotBlank()) put("share", shareName.trim())
+                    put("path", path.trim().ifBlank { "/" })
+                    if (workgroup.isNotBlank()) put("workgroup", workgroup.trim())
+                }
+                "sftp" -> {
+                    put("port", effectivePort ?: 22)
+                    put("path", path.trim().ifBlank { "/" })
+                }
+                "ftp" -> {
+                    put("port", effectivePort ?: 21)
+                    put("path", path.trim().ifBlank { "/" })
+                }
+            }
             if (username.isNotBlank()) put("username", username.trim())
             if (password.isNotBlank()) put("password", password)
         }
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("添加存储源", fontWeight = FontWeight.Bold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("webdav" to "WebDAV", "local" to "本地目录").forEach { (id, label) ->
-                        FilterChip(selected = type == id, onClick = { type = id }, label = { Text(label) })
-                    }
-                }
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("名称") }, singleLine = true)
-                OutlinedTextField(
-                    value = hostOrPath,
-                    onValueChange = { hostOrPath = it },
-                    label = { Text(if (type == "local") "服务器本地路径" else "WebDAV URL") },
-                    singleLine = true
-                )
-                if (type == "webdav") {
-                    OutlinedTextField(value = username, onValueChange = { username = it }, label = { Text("用户名（可选）") }, singleLine = true)
-                    OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("密码（可选）") }, singleLine = true)
-                }
-                testResult?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary) }
+    val canTest = !busy && when (type) {
+        "local" -> path.isNotBlank()
+        "smb" -> host.isNotBlank() && shareName.isNotBlank()
+        else -> host.isNotBlank()
+    }
+    val canBrowse = !busy && when (type) {
+        "local" -> true
+        else -> host.isNotBlank()
+    }
+    val canSave = !busy && name.isNotBlank() && canTest
+
+    ModalBottomSheet(
+        onDismissRequest = { if (!busy) onDismiss() },
+        containerColor = colors.surface,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("添加存储源", style = MaterialTheme.typography.titleLarge, color = colors.textPrimary)
+                Text("支持 5 种协议", fontSize = 11.sp, color = colors.textSecondary)
             }
-        },
-        confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                TextButton(
-                    enabled = !busy && hostOrPath.isNotBlank(),
-                    onClick = {
-                        scope.launch {
-                            busy = true
-                            runCatching { repo.api.testStorageSource(type, buildConfig()) }
-                                .onSuccess { (ok, msg) -> testResult = if (ok) "✓ $msg" else "✗ $msg" }
-                                .onFailure { testResult = "✗ ${it.message}" }
-                            busy = false
+
+            // 5-protocol selector row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                protocols.forEach { (id, label, icon) ->
+                    val selected = type == id
+                    Surface(
+                        onClick = { selectProtocol(id) },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (selected) colors.accent.copy(alpha = 0.14f) else colors.chipBackground.copy(alpha = 0.7f),
+                        border = BorderStroke(
+                            width = if (selected) 1.5.dp else 1.dp,
+                            color = if (selected) colors.accent else colors.borderSubtle
+                        ),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(vertical = 9.dp, horizontal = 2.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                icon,
+                                contentDescription = label,
+                                tint = if (selected) colors.accent else colors.textSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = label,
+                                fontSize = 10.5.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) colors.accent else colors.textSecondary,
+                                maxLines = 1
+                            )
                         }
                     }
-                ) { Text("测试") }
-                Button(
-                    enabled = !busy && name.isNotBlank() && hostOrPath.isNotBlank(),
+                }
+            }
+
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text("存储源名称") },
+                placeholder = { Text("例如：家庭 NAS / Alist 云盘") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            if (type == "local") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = path,
+                        onValueChange = { path = it },
+                        label = { Text("服务器本地路径") },
+                        placeholder = { Text("/var/media/music") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilledTonalButton(
+                        enabled = canBrowse,
+                        onClick = { showBrowser = true },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.height(54.dp)
+                    ) {
+                        Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
+                }
+            } else {
+                // Host + Port row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedTextField(
+                        value = host,
+                        onValueChange = { host = it },
+                        label = { Text("主机 / IP") },
+                        placeholder = { Text(if (type == "smb") "192.168.1.100" else "example.com") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1.9f)
+                    )
+                    OutlinedTextField(
+                        value = port,
+                        onValueChange = { if (it.all(Char::isDigit) && it.length <= 5) port = it },
+                        label = { Text("端口") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                // Username + Password row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedTextField(
+                        value = username,
+                        onValueChange = { username = it },
+                        label = { Text("用户名") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        label = { Text("密码") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                if (type == "webdav") {
+                    OutlinedTextField(
+                        value = rootMount,
+                        onValueChange = { rootMount = it },
+                        label = { Text("挂载根路径") },
+                        placeholder = { Text("/dav 或 /remote.php/webdav") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                if (type == "smb") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = shareName,
+                            onValueChange = { shareName = it },
+                            label = { Text("共享名 (Share)") },
+                            placeholder = { Text("点右侧可自动发现共享") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilledTonalButton(
+                            enabled = canBrowse,
+                            onClick = { showBrowser = true },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.height(54.dp)
+                        ) {
+                            Icon(Icons.Rounded.TravelExplore, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("发现", fontSize = 12.sp)
+                        }
+                    }
+                }
+
+                // Remote Path + Browse button
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = path,
+                        onValueChange = { path = it },
+                        label = { Text(if (type == "smb") "共享子路径" else "目录路径") },
+                        placeholder = { Text("/") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilledTonalButton(
+                        enabled = canBrowse,
+                        onClick = { showBrowser = true },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.height(54.dp)
+                    ) {
+                        Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("浏览", fontSize = 12.sp)
+                    }
+                }
+
+                // Collapsible Advanced Options for WebDAV & SMB
+                if (type == "webdav" || type == "smb") {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { showAdvanced = !showAdvanced }
+                            .padding(vertical = 4.dp, horizontal = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            if (showAdvanced) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = null,
+                            tint = colors.accent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text("高级选项", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colors.accent)
+                    }
+
+                    if (showAdvanced) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = colors.chipBackground.copy(alpha = 0.65f),
+                            border = BorderStroke(1.dp, colors.borderSubtle),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (type == "webdav") {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("使用 HTTPS 加密连接", fontSize = 13.sp, color = colors.textPrimary)
+                                        Switch(
+                                            checked = useHttps,
+                                            onCheckedChange = { checked ->
+                                                useHttps = checked
+                                                if (checked && port == "5005") port = "443"
+                                                else if (!checked && port == "443") port = "5005"
+                                            }
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("忽略自签名证书校验", fontSize = 13.sp, color = colors.textSecondary)
+                                        Switch(checked = skipCertVerify, onCheckedChange = { skipCertVerify = it })
+                                    }
+                                } else if (type == "smb") {
+                                    OutlinedTextField(
+                                        value = workgroup,
+                                        onValueChange = { workgroup = it },
+                                        label = { Text("Workgroup / 域（可选）") },
+                                        placeholder = { Text("WORKGROUP") },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            testResult?.let { (ok, msg) ->
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (ok) colors.success.copy(alpha = 0.12f) else colors.danger.copy(alpha = 0.12f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (ok) "✓ $msg" else "✗ $msg",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (ok) colors.success else colors.danger,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    enabled = canTest,
                     onClick = {
                         scope.launch {
                             busy = true
-                            val res = repo.addStorageSource(name, type, buildConfig())
+                            testResult = null
+                            runCatching { repo.api.testStorageSource(type, buildConfig()) }
+                                .onSuccess { (ok, msg) -> testResult = ok to msg }
+                                .onFailure { testResult = false to (it.message ?: "连接失败") }
+                            busy = false
+                        }
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.weight(1f).height(48.dp)
+                ) {
+                    Text("测试连接", fontWeight = FontWeight.SemiBold)
+                }
+                Button(
+                    enabled = canSave,
+                    onClick = {
+                        scope.launch {
+                            busy = true
+                            val res = repo.addStorageSource(name.trim(), type, buildConfig())
                             busy = false
                             if (res.isSuccess) onDismiss()
                         }
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.weight(1.3f).height(48.dp)
+                ) {
+                    if (busy) {
+                        CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                    } else {
+                        Text("添加存储源", fontWeight = FontWeight.Bold)
                     }
-                ) { Text("添加") }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+        }
+    }
+
+    if (showBrowser) {
+        RemoteStorageBrowseDialog(
+            repo = repo,
+            type = type,
+            baseConfig = buildConfig(),
+            initialShare = shareName,
+            initialPath = path.ifBlank { "/" },
+            onSelect = { pickedShare, pickedPath ->
+                if (!pickedShare.isNullOrBlank()) shareName = pickedShare
+                path = pickedPath
+                showBrowser = false
+            },
+            onDismiss = { showBrowser = false }
+        )
+    }
+}
+
+@Composable
+private fun RemoteStorageBrowseDialog(
+    repo: MuseRepository,
+    type: String,
+    baseConfig: JSONObject,
+    initialShare: String,
+    initialPath: String,
+    onSelect: (share: String?, path: String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = LocalMuseColors.current
+    val scope = rememberCoroutineScope()
+    var currentShare by remember { mutableStateOf(initialShare) }
+    var currentPath by remember { mutableStateOf(if (type == "smb" && initialShare.isBlank()) "/" else initialPath) }
+    var entries by remember { mutableStateOf<List<MuseApiClient.RemoteBrowseEntry>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    fun loadDir(share: String, target: String) {
+        scope.launch {
+            loading = true
+            errorMsg = null
+            val cfg = JSONObject(baseConfig.toString()).apply {
+                if (type == "smb") {
+                    if (share.isBlank()) remove("share") else put("share", share)
+                }
+                put("path", "/")
+            }
+            runCatching { repo.api.browseStorage(type, cfg, target) }
+                .onSuccess { list ->
+                    entries = list.filter { it.type == "dir" || it.type == "share" }
+                }
+                .onFailure { err ->
+                    entries = emptyList()
+                    errorMsg = err.message ?: "无法读取远程目录"
+                }
+            loading = false
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        loadDir(currentShare, currentPath)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column {
+                Text(
+                    text = if (type == "smb" && currentShare.isBlank()) "选择 SMB 共享" else "选择远程目录",
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = if (type == "smb" && currentShare.isNotBlank()) "共享: $currentShare · $currentPath" else currentPath,
+                    fontSize = 11.sp,
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val canGoUp = currentPath != "/" || (type == "smb" && currentShare.isNotBlank())
+                if (canGoUp) {
+                    TextButton(
+                        onClick = {
+                            if (currentPath == "/" && type == "smb" && currentShare.isNotBlank()) {
+                                currentShare = ""
+                                loadDir("", "/")
+                            } else {
+                                val parent = currentPath.trimEnd('/').substringBeforeLast('/', "").ifBlank { "/" }
+                                currentPath = parent
+                                loadDir(currentShare, parent)
+                            }
+                        }
+                    ) {
+                        Icon(Icons.Rounded.ArrowUpward, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("返回上一级")
+                    }
+                }
+                when {
+                    loading -> Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
+                    }
+                    errorMsg != null -> Text(errorMsg!!, color = colors.danger, fontSize = 12.sp)
+                    entries.isEmpty() -> Text("当前目录下没有子文件夹", color = colors.textSecondary, fontSize = 12.sp)
+                    else -> LazyColumn(modifier = Modifier.heightIn(max = 260.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        items(entries, key = { "${it.type}:${it.path}:${it.name}" }) { item ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        if (item.type == "share") {
+                                            currentShare = item.name
+                                            currentPath = "/"
+                                            loadDir(item.name, "/")
+                                        } else {
+                                            val next = if (type == "local") {
+                                                item.path
+                                            } else {
+                                                val base = currentPath.trimEnd('/')
+                                                "$base/${item.name}".replace("//", "/")
+                                            }
+                                            currentPath = next
+                                            loadDir(currentShare, next)
+                                        }
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    if (item.type == "share") Icons.Rounded.Dns else Icons.Rounded.Folder,
+                                    contentDescription = null,
+                                    tint = colors.accent,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(item.name, fontSize = 13.5.sp, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !(type == "smb" && currentShare.isBlank()),
+                onClick = { onSelect(currentShare.ifBlank { null }, currentPath) }
+            ) {
+                Text("选择此目录")
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }

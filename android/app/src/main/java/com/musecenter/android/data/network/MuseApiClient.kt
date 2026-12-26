@@ -849,6 +849,37 @@ class MuseApiClient(
         )
     }
 
+    data class RemoteBrowseEntry(
+        val name: String,
+        val path: String,
+        val type: String // "dir", "share", "file"
+    )
+
+    suspend fun browseStorage(
+        type: String,
+        config: JSONObject,
+        targetPath: String = "/"
+    ): List<RemoteBrowseEntry> {
+        val res = executeJson(
+            "POST",
+            "/api/storage/browse",
+            jsonBody = JSONObject().apply {
+                put("type", type)
+                put("config", config)
+                put("targetPath", targetPath)
+            }
+        )
+        val arr = res.optJSONArray("data") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            val obj = arr.optJSONObject(i) ?: return@mapNotNull null
+            RemoteBrowseEntry(
+                name = obj.optString("name"),
+                path = obj.optString("path"),
+                type = obj.optString("type", "dir")
+            )
+        }
+    }
+
     // --- Kugou Online Search & Cloud Transfer ---
 
     suspend fun searchKugou(query: String, page: Int = 1, pageSize: Int = 20): PagedList<KugouSongItem> {
