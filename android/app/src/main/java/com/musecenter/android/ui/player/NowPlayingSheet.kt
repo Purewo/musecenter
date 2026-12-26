@@ -320,15 +320,22 @@ fun NowPlayingFullScreen(
                     transitionSpec = { fadeIn(tween(280)) togetherWith fadeOut(tween(220)) },
                     label = "stage_or_lyrics"
                 ) { lyricsMode ->
-                    if (lyricsMode) {
+                    if (lyricsMode || showLyricSearchSidebar) {
                         FullLyricsView(
                             lyrics = playback.lyrics,
                             isLoading = playback.isLyricsLoading,
                             positionMs = playback.positionMs,
+                            compact = showLyricSearchSidebar,
                             onSeekToMs = onSeekTo,
                             onRetry = { onRetryLyrics(song.id) },
-                            onOpenLyricSearch = { showLyricSearchSidebar = true },
-                            onTapBackground = { showLyrics = false }
+                            onOpenLyricSearch = {
+                                showLyrics = true
+                                showLyricSearchSidebar = true
+                            },
+                            onTapBackground = {
+                                if (showLyricSearchSidebar) showLyricSearchSidebar = false
+                                else showLyrics = false
+                            }
                         )
                     } else {
                         Column(
@@ -389,6 +396,33 @@ fun NowPlayingFullScreen(
                 }
             }
 
+            // Bottom Section: Either Playback Controls OR Half-Screen Bottom Lyric Search Panel (top half keeps live centered lyrics!)
+            if (showLyricSearchSidebar) {
+                Box(
+                    modifier = Modifier
+                        .weight(1.22f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    LyricSearchSidebar(
+                        song = song,
+                        repo = repo,
+                        isAdmin = isAdmin,
+                        isSongLyricsManuallySaved = isSongLyricsManuallySaved,
+                        persistedSavedHash = persistedSavedLyricHash,
+                        currentLyricLine = null,
+                        showPreviewStrip = false,
+                        onSelectLyrics = { result ->
+                            onPreviewLyrics(song.id, result)
+                            showLyrics = true
+                        },
+                        onLyricsSaved = { lrc -> onLyricsSaved(song.id, lrc) },
+                        onLyricsDeleted = { onLyricsDeleted(song.id) },
+                        onClose = { showLyricSearchSidebar = false },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            } else {
             // Song Metadata Row + Sleep Timer + Favorite + Lyrics Toggle (elegantly width-capped on Portrait Tablet)
             Column(
                 modifier = Modifier
@@ -638,51 +672,8 @@ fun NowPlayingFullScreen(
                 }
             }
             }
-        }
-        }
-
-        // Phone Portrait Slide-Over Lyric Search Sidebar (Theater mode renders it inline beside shifted lyrics!)
-        if (!layout.useTheaterPlayer) {
-            AnimatedVisibility(
-                visible = showLyricSearchSidebar,
-                enter = fadeIn(tween(220)),
-                exit = fadeOut(tween(180))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.56f))
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = { showLyricSearchSidebar = false }
-                        )
-                )
             }
-            AnimatedVisibility(
-                visible = showLyricSearchSidebar,
-                enter = slideInHorizontally(initialOffsetX = { it }, animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
-                exit = slideOutHorizontally(targetOffsetX = { it }, animationSpec = tween(220)) + fadeOut(),
-                modifier = Modifier.align(Alignment.CenterEnd)
-            ) {
-                LyricSearchSidebar(
-                    song = song,
-                    repo = repo,
-                    isAdmin = isAdmin,
-                    isSongLyricsManuallySaved = isSongLyricsManuallySaved,
-                    persistedSavedHash = persistedSavedLyricHash,
-                    currentLyricLine = currentLyricLine,
-                    showPreviewStrip = true,
-                    onSelectLyrics = { result ->
-                        onPreviewLyrics(song.id, result)
-                        showLyrics = true
-                    },
-                    onLyricsSaved = { lrc -> onLyricsSaved(song.id, lrc) },
-                    onLyricsDeleted = { onLyricsDeleted(song.id) },
-                    onClose = { showLyricSearchSidebar = false },
-                    modifier = Modifier.fillMaxWidth(0.90f).fillMaxHeight()
-                )
-            }
+        }
         }
 
         // Web-Inspired Floating Frosted Obsidian Playback Queue Overlay

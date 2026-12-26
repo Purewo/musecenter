@@ -222,18 +222,18 @@ private fun SyncedLyricsList(
         }
     }
 
-    val topPadDp = if (compact) 36.dp else 56.dp
-    val bottomPadDp = if (compact) 72.dp else 180.dp
+    val topPadDp = if (compact) 22.dp else 56.dp
+    val bottomPadDp = if (compact) 48.dp else 180.dp
     val topPadPx = with(LocalDensity.current) { topPadDp.roundToPx() }
 
-    // Gently return to active line at optical vertical center (~42% top -> ~45% center, level with Vinyl stage)
+    // Gently return to active line at optical vertical center (~40% top -> ~45% center, always visible in half-screen!)
     LaunchedEffect(userScrollUntilMs, activeIdx, viewportHeightPx, topPadPx) {
         if (activeIdx < 0 || viewportHeightPx <= 0) return@LaunchedEffect
         val waitMs = userScrollUntilMs - System.currentTimeMillis()
         if (waitMs > 0L) {
             delay(waitMs)
         }
-        val targetTopPx = (viewportHeightPx * 0.42f).toInt()
+        val targetTopPx = (viewportHeightPx * (if (compact) 0.38f else 0.42f)).toInt()
         val focalOffset = -(targetTopPx - topPadPx).coerceAtLeast(0)
         if (!hasInitialPainted) {
             hasInitialPainted = true
