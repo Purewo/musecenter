@@ -9,6 +9,7 @@ import android.os.Looper
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackParameters
@@ -17,9 +18,11 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -66,17 +69,47 @@ object AudioCacheHolder {
             }
         }
     }
+
+    /**
+     * Pre-warms the first [maxBytes] (default 384 KB: container header + ~8s audio) of a remote URL
+     * directly into ExoPlayer's shared SimpleCache so mode switches & track transitions feel instant.
+     */
+    fun prewarmUrl(context: Context, url: String, maxBytes: Long = 384L * 1024L) {
+        if (url.isBlank() || url.startsWith("file://")) return
+        runCatching {
+            val httpFactory = DefaultHttpDataSource.Factory()
+                .setAllowCrossProtocolRedirects(true)
+                .setConnectTimeoutMs(10_000)
+                .setReadTimeoutMs(15_000)
+                .setUserAgent("MuseCenter-Android/4.0")
+            val cacheDs = CacheDataSource.Factory()
+                .setCache(get(context))
+                .setUpstreamDataSourceFactory(DefaultDataSource.Factory(context, httpFactory))
+                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+                .createDataSource()
+            val spec = DataSpec.Builder()
+                .setUri(Uri.parse(url))
+                .setPosition(0L)
+                .setLength(maxBytes)
+                .build()
+            CacheWriter(cacheDs, spec, null, null).cache()
+        }
+    }
 }
 
 /**
- * In-process bridge to the live MusePlaybackService dual-track audio engine.
- * Running both the backing ExoPlayer and vocal ExoPlayer on the SAME Looper with
- * zero IPC jitter, separate HTTP streams (zero SimpleCache lock contention), and
- * smooth PLL playback-speed nudging eliminates vocal stuttering completely.
+ * In-process bridge to the live MusePlaybackService dual-track audio engine
+ * and external MediaSession Next/Previous transport commands (system notification, lock screen, Bluetooth).
  */
 object DualTrackBridge {
     @Volatile
     internal var service: MusePlaybackService? = null
+
+    @Volatile
+    var onExternalNext: (() -> Unit)? = null
+
+    @Volatile
+    var onExternalPrevious: (() -> Unit)? = null
 
     fun startDualMkv(
         mediaId: String,
@@ -132,6 +165,7 @@ class MusePlaybackService : MediaSessionService() {
     private var dualVocalRatio = 0.25f
     private var dualPureVocalOnly = false
     private var dualSleepFactor = 1f
+    private var dualFadeFactor = 1f
     private var lastHardSyncMs = 0L
 
     private val pllSyncRunnable = object : Runnable {
@@ -140,6 +174,31 @@ class MusePlaybackService : MediaSessionService() {
             syncVocalPll()
             mainHandler.postDelayed(this, 250L)
         }
+    }
+
+    private var fadeStepRunnable: Runnable? = null
+
+    private fun startSmoothFadeIn(durationMs: Long = 220L) {
+        fadeStepRunnable?.let { mainHandler.removeCallbacks(it) }
+        val steps = 11
+        val stepMs = (durationMs / steps).coerceAtLeast(12L)
+        var step = 0
+        dualFadeFactor = 0.05f
+        applyVolumesLocked()
+        val r = object : Runnable {
+            override fun run() {
+                step += 1
+                dualFadeFactor = (step.toFloat() / steps.toFloat()).coerceIn(0.05f, 1f)
+                applyVolumesLocked()
+                if (step < steps) {
+                    mainHandler.postDelayed(this, stepMs)
+                } else {
+                    fadeStepRunnable = null
+                }
+            }
+        }
+        fadeStepRunnable = r
+        mainHandler.postDelayed(r, stepMs)
     }
 
     override fun onCreate() {
@@ -252,8 +311,52 @@ class MusePlaybackService : MediaSessionService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        // Wrap ExoPlayer in a ForwardingPlayer so Android's top media notification, lock screen,
+        // and Bluetooth headsets ALWAYS expose both Previous & Next controls wired to our queue!
+        val sessionPlayer = object : ForwardingPlayer(player) {
+            override fun getAvailableCommands(): Player.Commands {
+                return super.getAvailableCommands().buildUpon()
+                    .addAll(
+                        Player.COMMAND_SEEK_TO_NEXT,
+                        Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                        Player.COMMAND_SEEK_TO_PREVIOUS,
+                        Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM
+                    )
+                    .build()
+            }
+
+            override fun isCommandAvailable(command: Int): Boolean {
+                return when (command) {
+                    Player.COMMAND_SEEK_TO_NEXT,
+                    Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                    Player.COMMAND_SEEK_TO_PREVIOUS,
+                    Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> true
+                    else -> super.isCommandAvailable(command)
+                }
+            }
+
+            override fun hasNextMediaItem(): Boolean = true
+            override fun hasPreviousMediaItem(): Boolean = true
+
+            override fun seekToNext() {
+                DualTrackBridge.onExternalNext?.invoke() ?: super.seekToNext()
+            }
+
+            override fun seekToNextMediaItem() {
+                DualTrackBridge.onExternalNext?.invoke() ?: super.seekToNextMediaItem()
+            }
+
+            override fun seekToPrevious() {
+                DualTrackBridge.onExternalPrevious?.invoke() ?: super.seekToPrevious()
+            }
+
+            override fun seekToPreviousMediaItem() {
+                DualTrackBridge.onExternalPrevious?.invoke() ?: super.seekToPreviousMediaItem()
+            }
+        }
+
         exoPlayer = player
-        mediaSession = MediaSession.Builder(this, player)
+        mediaSession = MediaSession.Builder(this, sessionPlayer)
             .setSessionActivity(sessionActivity)
             .build()
     }
@@ -395,9 +498,9 @@ class MusePlaybackService : MediaSessionService() {
                 vp.seekTo(pos)
             }
             vp.playbackParameters = PlaybackParameters.DEFAULT
-            applyVolumesLocked()
             main.play()
             vp.play()
+            startSmoothFadeIn(220L)
             lastHardSyncMs = System.currentTimeMillis()
         }
     }
@@ -448,7 +551,7 @@ class MusePlaybackService : MediaSessionService() {
     private fun applyVolumesLocked() {
         val main = exoPlayer ?: return
         val vp = vocalPlayer
-        val factor = dualSleepFactor.coerceIn(0.02f, 1f)
+        val factor = (dualSleepFactor * dualFadeFactor).coerceIn(0.01f, 1f)
         if (dualActive) {
             val backingVol = if (dualPureVocalOnly) 0.001f else 1f
             val vocalVol = if (dualPureVocalOnly) 1f else dualVocalRatio.coerceIn(0f, 1f)
@@ -475,6 +578,9 @@ class MusePlaybackService : MediaSessionService() {
             dualAutoPlayPending = false
             dualMainTrackPinned = false
             dualVocalTrackPinned = false
+            dualFadeFactor = 1f
+            fadeStepRunnable?.let { mainHandler.removeCallbacks(it) }
+            fadeStepRunnable = null
             mainHandler.removeCallbacks(pllSyncRunnable)
             vocalPlayer?.let { vp ->
                 vp.pause()
@@ -502,6 +608,8 @@ class MusePlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         DualTrackBridge.service = null
+        fadeStepRunnable?.let { mainHandler.removeCallbacks(it) }
+        fadeStepRunnable = null
         mainHandler.removeCallbacks(pllSyncRunnable)
         vocalPlayer?.release()
         vocalPlayer = null

@@ -64,7 +64,10 @@ class PlayerController(
     private var sleepVolumeFactor: Float = 1f
 
     private val lyricsCache = LinkedHashMap<String, LyricsResult>(24, 0.75f, true)
+    private val accompanyCache = LinkedHashMap<String, com.musecenter.android.data.network.MuseApiClient.AccompanyResolveResult>(24, 0.75f, true)
+    private val originalUriCache = LinkedHashMap<String, Uri>(24, 0.75f, true)
     private var prefetchedSongId: String? = null
+    private var prefetchedAccompanySongId: String? = null
     private var nextRandomSongId: String? = null
     private var lyricsLoadJob: Job? = null
 
@@ -83,6 +86,8 @@ class PlayerController(
     private var retriedProxyForSongId: String? = null
 
     init {
+        DualTrackBridge.onExternalNext = { scope.launch { playNextTrack(manual = true) } }
+        DualTrackBridge.onExternalPrevious = { scope.launch { playPreviousTrack() } }
         connectService()
         observePreferences()
         startTickerLoop()
@@ -226,6 +231,15 @@ class PlayerController(
                         }
                     }
 
+                    // Proactively pre-resolve & pre-buffer next track's accompaniment at T-18s so track-to-track switching is silky smooth!
+                    if (!sleepEndOfTrack && st.accompaniment.enabled && dur > 20_000L && dur - pos in 2_000L..18_000L) {
+                        val upcoming = peekNextSong()
+                        if (upcoming != null && upcoming.id != prefetchedAccompanySongId) {
+                            prefetchedAccompanySongId = upcoming.id
+                            prewarmAccompanimentForSong(upcoming)
+                        }
+                    }
+
                     // Sleep timer tick & 5-second smooth volume fade-out
                     tickSleepTimer(ctrl, now, pos, dur)
                 } else {
@@ -312,6 +326,7 @@ class PlayerController(
             else -> listOf(song) + _state.value.queue
         }
         nextRandomSongId = null
+        prefetchedAccompanySongId = null
         retriedProxyForSongId = null
         _state.update {
             it.copy(
@@ -354,32 +369,93 @@ class PlayerController(
         playSong(songs[safeIdx], songs)
     }
 
-    private fun loadAndPlaySong(song: Song, forceProxy: Boolean, startPositionMs: Long = 0L, autoPlay: Boolean = true) {
+    private suspend fun resolveOriginalSongUri(song: Song, forceProxy: Boolean): Uri? {
+        if (!forceProxy) {
+            originalUriCache[song.id]?.let { return it }
+        }
+        val uri: Uri? = if (song.isKugouOnline) {
+            val directUrl = withContext(Dispatchers.IO) {
+                runCatching { repo.api.getKugouDirectUrl(song, "viper_clear") }.getOrNull()
+            }
+            directUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse)
+        } else {
+            val localFile = repo.downloads.getLocalFile(song.id)
+            if (localFile != null) {
+                Uri.fromFile(localFile)
+            } else {
+                val mode = if (forceProxy) TransportMode.PROXY else _state.value.transportMode
+                val resolvedUrl = withContext(Dispatchers.IO) {
+                    runCatching { repo.api.getPlaybackTransport(song.id, mode).playbackUrl }
+                        .getOrElse { repo.api.buildDirectStreamUrl(song.id, mode, false) }
+                }
+                Uri.parse(resolvedUrl)
+            }
+        }
+        if (uri != null && !forceProxy) {
+            originalUriCache[song.id] = uri
+        }
+        return uri
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun prewarmOriginalForSong(song: Song) {
+        scope.launch(Dispatchers.IO) {
+            val uri = resolveOriginalSongUri(song, forceProxy = false) ?: return@launch
+            AudioCacheHolder.prewarmUrl(context, uri.toString(), maxBytes = 320L * 1024L)
+        }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun prewarmAccompanimentForSong(song: Song) {
+        scope.launch(Dispatchers.IO) {
+            val resolved = accompanyCache[song.id] ?: runCatching {
+                repo.api.resolveAccompaniment(
+                    hash = song.kugouHash,
+                    albumId = song.kugouAlbumId,
+                    albumAudioId = song.kugouAlbumAudioId,
+                    title = song.displayTitle,
+                    artist = song.displayArtist,
+                    duration = song.duration
+                )
+            }.getOrNull() ?: return@launch
+            withContext(Dispatchers.Main) {
+                accompanyCache[song.id] = resolved
+            }
+            val url = resolved.url
+            if (!url.isNullOrBlank()) {
+                AudioCacheHolder.prewarmUrl(context, url, maxBytes = 384L * 1024L)
+            } else {
+                // DSP fallback: pre-warm original stream so next track starts instantaneously
+                prewarmOriginalForSong(song)
+            }
+        }
+    }
+
+    private suspend fun smoothFadeCtrlVolume(ctrl: MediaController?, from: Float, to: Float, durationMs: Long) {
+        if (ctrl == null) return
+        val steps = 7
+        val stepMs = (durationMs / steps).coerceAtLeast(12L)
+        for (i in 1..steps) {
+            val frac = i.toFloat() / steps.toFloat()
+            ctrl.volume = (from + (to - from) * frac).coerceIn(0.01f, 1f)
+            delay(stepMs)
+        }
+    }
+
+    private fun loadAndPlaySong(
+        song: Song,
+        forceProxy: Boolean,
+        startPositionMs: Long = 0L,
+        autoPlay: Boolean = true,
+        smoothFadeIn: Boolean = false
+    ) {
         scope.launch {
             _state.update { it.copy(isBuffering = true, isAudiblyReady = false, playbackError = null) }
-            val uri: Uri = if (song.isKugouOnline) {
-                // Kugou online tracks ALWAYS stream directly via Kugou CDN URL (never proxied through our server!)
-                val directUrl = withContext(Dispatchers.IO) {
-                    runCatching { repo.api.getKugouDirectUrl(song, "viper_clear") }.getOrNull()
-                }
-                if (directUrl.isNullOrBlank()) {
-                    _state.update { it.copy(isBuffering = false, playbackError = "无法获取酷狗直链") }
-                    repo.emitToast("无法获取酷狗直链，请稍后重试", ToastStyle.ERROR)
-                    return@launch
-                }
-                Uri.parse(directUrl)
-            } else {
-                val localFile = repo.downloads.getLocalFile(song.id)
-                if (localFile != null) {
-                    Uri.fromFile(localFile)
-                } else {
-                    val mode = if (forceProxy) TransportMode.PROXY else _state.value.transportMode
-                    val resolvedUrl = withContext(Dispatchers.IO) {
-                        runCatching { repo.api.getPlaybackTransport(song.id, mode).playbackUrl }
-                            .getOrElse { repo.api.buildDirectStreamUrl(song.id, mode, false) }
-                    }
-                    Uri.parse(resolvedUrl)
-                }
+            val uri = resolveOriginalSongUri(song, forceProxy = forceProxy)
+            if (uri == null) {
+                _state.update { it.copy(isBuffering = false, playbackError = "无法获取播放地址") }
+                repo.emitToast("无法获取播放地址，请稍后重试", ToastStyle.ERROR)
+                return@launch
             }
 
             // Ensure song wasn't switched while transport was resolving
@@ -403,9 +479,16 @@ class PlayerController(
 
             val ctrl = mediaController
             if (ctrl != null) {
+                if (smoothFadeIn) ctrl.volume = 0.05f
                 ctrl.setMediaItem(mediaItem, startPositionMs.coerceAtLeast(0L))
                 ctrl.prepare()
-                if (autoPlay) ctrl.play() else ctrl.pause()
+                if (autoPlay) {
+                    ctrl.play()
+                    if (smoothFadeIn) smoothFadeCtrlVolume(ctrl, 0.05f, sleepVolumeFactor.coerceIn(0.02f, 1f), 200L)
+                } else {
+                    ctrl.pause()
+                    if (smoothFadeIn) ctrl.volume = sleepVolumeFactor.coerceIn(0.02f, 1f)
+                }
             } else {
                 // Retry once shortly if MediaController is still connecting
                 delay(350L)
@@ -786,7 +869,9 @@ class PlayerController(
             )
         }
         accompanyJob = scope.launch {
-            val resolved = withContext(Dispatchers.IO) {
+            val useCache = candidate == null && customQuery.isNullOrBlank()
+            val cached = if (useCache) accompanyCache[song.id] else null
+            val resolved = cached ?: withContext(Dispatchers.IO) {
                 runCatching {
                     repo.api.resolveAccompaniment(
                         hash = candidate?.hash ?: song.kugouHash,
@@ -798,12 +883,22 @@ class PlayerController(
                         duration = candidate?.duration ?: song.duration
                     )
                 }.getOrNull()
+            }?.also {
+                if (useCache) accompanyCache[song.id] = it
             }
             if (!isActive || _state.value.currentSong?.id != song.id) return@launch
+
+            // Pre-buffer original song stream in background so exiting Accompaniment Mode later is instant & seamless!
+            prewarmOriginalForSong(song)
 
             val ctrl = mediaController
             val resumePosMs = if (startAtZero) 0L else (ctrl?.currentPosition ?: _state.value.positionMs).coerceAtLeast(0L)
             val wasPlaying = if (startAtZero) true else (ctrl?.isPlaying == true || _state.value.isPlaying)
+
+            // Gentle quick fade-out before swapping streams when toggling mid-song
+            if (!startAtZero && wasPlaying && ctrl != null && resolved?.url != null) {
+                smoothFadeCtrlVolume(ctrl, ctrl.volume, 0.04f, 110L)
+            }
 
             if (resolved != null && resolved.mode == "dual_mkv" && !resolved.url.isNullOrBlank()) {
                 resetAccompanimentInternal(clearUi = false)
@@ -913,16 +1008,40 @@ class PlayerController(
         val song = _state.value.currentSong
         val prevMode = _state.value.accompaniment.mode
         val ctrl = mediaController
-        val resumePosMs = (ctrl?.currentPosition ?: _state.value.positionMs).coerceAtLeast(0L)
         val wasPlaying = ctrl?.isPlaying == true || _state.value.isPlaying
+        val needStreamSwap = song != null && (prevMode == "dual_mkv" || prevMode == "accompany_only")
 
-        resetAccompanimentInternal(clearUi = true)
-        applyEffectiveVolumes()
-
-        if (song != null && (prevMode == "dual_mkv" || prevMode == "accompany_only")) {
-            loadAndPlaySong(song, forceProxy = false, startPositionMs = resumePosMs, autoPlay = wasPlaying)
+        if (!needStreamSwap) {
+            resetAccompanimentInternal(clearUi = true)
+            applyEffectiveVolumes()
+            repo.emitToast("已恢复原唱模式", ToastStyle.INFO)
+            return
         }
-        repo.emitToast("已恢复原唱模式", ToastStyle.INFO)
+
+        // Smooth fade-out -> instant swap to pre-buffered original stream -> smooth fade-in!
+        accompanyJob?.cancel()
+        accompanyJob = scope.launch {
+            if (wasPlaying) {
+                val startRatio = _state.value.accompaniment.vocalRatio
+                val startPure = _state.value.accompaniment.pureVocalOnly
+                for (i in 5 downTo 1) {
+                    val f = (i / 6f) * sleepVolumeFactor
+                    DualTrackBridge.updateMix(startRatio, startPure, f)
+                    delay(20L)
+                }
+            }
+            val resumePosMs = (ctrl?.currentPosition ?: _state.value.positionMs).coerceAtLeast(0L)
+            resetAccompanimentInternal(clearUi = true)
+            applyEffectiveVolumes()
+            loadAndPlaySong(
+                song = song!!,
+                forceProxy = false,
+                startPositionMs = resumePosMs,
+                autoPlay = wasPlaying,
+                smoothFadeIn = wasPlaying
+            )
+            repo.emitToast("已恢复原唱模式", ToastStyle.INFO)
+        }
     }
 
     fun setVocalRatio(ratio: Float) {
