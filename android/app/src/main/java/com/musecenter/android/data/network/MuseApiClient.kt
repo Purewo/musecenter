@@ -1,5 +1,7 @@
 package com.musecenter.android.data.network
 
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
 import com.musecenter.android.data.model.*
 import com.musecenter.android.data.preferences.AppPreferences
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +28,7 @@ class ApiException(
     val httpStatus: Int = 200
 ) : IOException(message)
 
+@Stable
 class MuseApiClient(
     val okHttpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -1013,6 +1016,7 @@ class MuseApiClient(
         )
     }
 
+    @Immutable
     data class SongCommentItem(
         val id: String,
         val specialChildId: String = "",
@@ -1029,6 +1033,7 @@ class MuseApiClient(
         val replyToContent: String = ""
     )
 
+    @Immutable
     data class SongCommentsPage(
         val count: Int = 0,
         val strCount: String = "0",

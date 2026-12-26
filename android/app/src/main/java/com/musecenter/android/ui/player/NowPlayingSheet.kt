@@ -21,8 +21,11 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.window.Dialog
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -197,11 +200,14 @@ fun NowPlayingFullScreen(
     val currentFraction = if (isSeeking) seekFraction else (playback.positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
     val displayPositionMs = if (isSeeking) (seekFraction * durationMs).toLong() else playback.positionMs
 
-    val fadePulse = rememberInfiniteTransition(label = "sleep_btn_pulse").animateFloat(
-        initialValue = 0.5f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(550), RepeatMode.Reverse),
-        label = "sleep_alpha"
-    )
+    val fadePulseAlpha = if (playback.sleepTimer.isFadingOut) {
+        val pulse by rememberInfiniteTransition(label = "sleep_btn_pulse").animateFloat(
+            initialValue = 0.5f, targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(550), RepeatMode.Reverse),
+            label = "sleep_alpha"
+        )
+        pulse
+    } else 1f
 
     Box(
         modifier = Modifier
@@ -236,7 +242,7 @@ fun NowPlayingFullScreen(
                 currentFraction = currentFraction,
                 displayPositionMs = displayPositionMs,
                 durationMs = durationMs,
-                fadePulseAlpha = fadePulse.value,
+                fadePulseAlpha = fadePulseAlpha,
                 commentBadge = commentBadgeText,
                 onOpenModeSheet = { showModeSheet = true },
                 onSelectBackgroundMode = onSelectBackgroundMode,
@@ -333,7 +339,7 @@ fun NowPlayingFullScreen(
                             playback.sleepTimer.isActive -> {
                                 Row(
                                     modifier = Modifier
-                                        .alpha(if (playback.sleepTimer.isFadingOut) fadePulse.value else 1f)
+                                        .alpha(if (playback.sleepTimer.isFadingOut) fadePulseAlpha else 1f)
                                         .shadow(10.dp, CircleShape, spotColor = Color(0xFF3B82F6))
                                         .clip(CircleShape)
                                         .background(Brush.verticalGradient(listOf(Color(0xFF3B82F6), Color(0xFF1D4ED8))))
@@ -937,14 +943,22 @@ fun NowPlayingFullScreen(
         )
     }
 
-    // --- KuGou Song Comments Sheet (Hot / Top Liked / Newest + Avatars + Photos + Pagination) ---
+    // --- KuGou Song Comments Sheet (Hot / Top Liked / Newest + Floor Replies + Zero-Jank Scroll) ---
     if (showCommentsSheet) {
+        val onHotPageLoadedStable = remember(song.id) { { page: MuseApiClient.SongCommentsPage -> prefetchedComments = page } }
+        val onDismissCommentsStable = remember(song.id) { { showCommentsSheet = false } }
+        val onCommentErrorToast = remember(repo) { { msg: String -> repo.emitToast(msg, ToastStyle.ERROR) } }
         SongCommentsSheet(
-            song = song,
-            repo = repo,
+            songId = song.id,
+            songTitle = song.displayTitle,
+            songArtist = song.displayArtist,
+            kugouHash = song.kugouHash,
+            kugouAlbumAudioId = song.kugouAlbumAudioId,
+            api = repo.api,
             initialHotPage = prefetchedComments,
-            onHotPageLoaded = { page -> prefetchedComments = page },
-            onDismiss = { showCommentsSheet = false }
+            onHotPageLoaded = onHotPageLoadedStable,
+            onErrorToast = onCommentErrorToast,
+            onDismiss = onDismissCommentsStable
         )
     }
 
@@ -2884,10 +2898,15 @@ private fun CommentCountGlassButton(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SongCommentsSheet(
-    song: Song,
-    repo: MuseRepository,
+    songId: String,
+    songTitle: String,
+    songArtist: String,
+    kugouHash: String?,
+    kugouAlbumAudioId: String?,
+    api: MuseApiClient,
     initialHotPage: MuseApiClient.SongCommentsPage?,
     onHotPageLoaded: (MuseApiClient.SongCommentsPage) -> Unit,
+    onErrorToast: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -2895,17 +2914,20 @@ private fun SongCommentsSheet(
     val isDark = colors.isDark
     val sheetBg = if (isDark) Color(0xFF0F172A) else colors.canvas
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var sort by remember(song.id) { mutableStateOf("hot") }
-    var comments by remember(song.id) { mutableStateOf(initialHotPage?.list ?: emptyList()) }
-    var totalCount by remember(song.id) { mutableIntStateOf(initialHotPage?.count ?: 0) }
-    var totalStr by remember(song.id) { mutableStateOf(initialHotPage?.strCount ?: "0") }
-    var page by remember(song.id) { mutableIntStateOf(initialHotPage?.page ?: 1) }
-    var hasMore by remember(song.id) { mutableStateOf(initialHotPage?.hasMore ?: false) }
-    var isLoading by remember(song.id) { mutableStateOf(initialHotPage == null) }
-    var isLoadingMore by remember(song.id) { mutableStateOf(false) }
-    var errorMsg by remember(song.id) { mutableStateOf<String?>(null) }
+    var sort by remember(songId) { mutableStateOf("hot") }
+    var comments by remember(songId) { mutableStateOf(initialHotPage?.list ?: emptyList()) }
+    var totalCount by remember(songId) { mutableIntStateOf(initialHotPage?.count ?: 0) }
+    var totalStr by remember(songId) { mutableStateOf(initialHotPage?.strCount ?: "0") }
+    var page by remember(songId) { mutableIntStateOf(initialHotPage?.page ?: 1) }
+    var hasMore by remember(songId) { mutableStateOf(initialHotPage?.hasMore ?: false) }
+    var isLoading by remember(songId) { mutableStateOf(initialHotPage == null) }
+    var isLoadingMore by remember(songId) { mutableStateOf(false) }
+    var errorMsg by remember(songId) { mutableStateOf<String?>(null) }
     var previewImageUrl by remember { mutableStateOf<String?>(null) }
-    var activeReplyParent by remember(song.id) { mutableStateOf<MuseApiClient.SongCommentItem?>(null) }
+    var activeReplyParent by remember(songId) { mutableStateOf<MuseApiClient.SongCommentItem?>(null) }
+    val commentsListState = remember(songId, sort) { androidx.compose.foundation.lazy.LazyListState() }
+
+    val onTapImageStable = remember { { url: String -> previewImageUrl = url } }
 
     fun loadPage(targetSort: String, targetPage: Int, append: Boolean) {
         scope.launch {
@@ -2914,11 +2936,11 @@ private fun SongCommentsSheet(
                 errorMsg = null
             }
             runCatching {
-                repo.api.getSongComments(
-                    hash = song.kugouHash,
-                    albumAudioId = song.kugouAlbumAudioId,
-                    title = song.displayTitle,
-                    artist = song.displayArtist,
+                api.getSongComments(
+                    hash = kugouHash,
+                    albumAudioId = kugouAlbumAudioId,
+                    title = songTitle,
+                    artist = songArtist,
                     sort = targetSort,
                     page = targetPage,
                     pageSize = 20
@@ -2941,14 +2963,14 @@ private fun SongCommentsSheet(
                 hasMore = res.hasMore
             }.onFailure { err ->
                 if (!append) errorMsg = err.message ?: "评论加载失败"
-                else repo.emitToast(err.message ?: "加载更多评论失败", ToastStyle.ERROR)
+                else onErrorToast(err.message ?: "加载更多评论失败")
             }
             isLoading = false
             isLoadingMore = false
         }
     }
 
-    LaunchedEffect(song.id, sort) {
+    LaunchedEffect(songId, sort) {
         if (sort == "hot" && initialHotPage != null && comments.isEmpty() && errorMsg == null) {
             comments = initialHotPage.list
             totalCount = initialHotPage.count
@@ -2972,11 +2994,11 @@ private fun SongCommentsSheet(
             targetState = activeReplyParent,
             transitionSpec = {
                 if (targetState != null) {
-                    (slideInHorizontally(tween(240)) { it / 3 } + fadeIn(tween(220))) togetherWith
-                        (slideOutHorizontally(tween(200)) { -it / 4 } + fadeOut(tween(180)))
+                    (slideInHorizontally(tween(220)) { it / 3 } + fadeIn(tween(200))) togetherWith
+                        (slideOutHorizontally(tween(180)) { -it / 4 } + fadeOut(tween(160)))
                 } else {
-                    (slideInHorizontally(tween(240)) { -it / 3 } + fadeIn(tween(220))) togetherWith
-                        (slideOutHorizontally(tween(200)) { it / 3 } + fadeOut(tween(180)))
+                    (slideInHorizontally(tween(220)) { -it / 3 } + fadeIn(tween(200))) togetherWith
+                        (slideOutHorizontally(tween(180)) { it / 3 } + fadeOut(tween(160)))
                 }
             },
             label = "comments_vs_replies",
@@ -2987,11 +3009,12 @@ private fun SongCommentsSheet(
         ) { replyParent ->
             if (replyParent != null) {
                 CommentRepliesThreadPane(
-                    song = song,
+                    kugouAlbumAudioId = kugouAlbumAudioId,
                     parent = replyParent,
-                    repo = repo,
+                    api = api,
+                    onErrorToast = onErrorToast,
                     onBack = { activeReplyParent = null },
-                    onTapImage = { url -> previewImageUrl = url }
+                    onTapImage = onTapImageStable
                 )
             } else {
                 Column(
@@ -3030,7 +3053,7 @@ private fun SongCommentsSheet(
                             }
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = "${song.displayTitle} · ${song.displayArtist}",
+                                text = "$songTitle · $songArtist",
                                 color = colors.textSecondary,
                                 fontSize = 12.sp,
                                 maxLines = 1,
@@ -3118,21 +3141,26 @@ private fun SongCommentsSheet(
                             }
                             else -> {
                                 LazyColumn(
+                                    state = commentsListState,
                                     contentPadding = PaddingValues(top = 12.dp, bottom = 22.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp),
                                     modifier = Modifier.fillMaxSize()
                                 ) {
-                                    items(comments, key = { "${sort}_${it.id}" }) { item ->
+                                    items(
+                                        items = comments,
+                                        key = { "${sort}_${it.id}" },
+                                        contentType = { "comment_card" }
+                                    ) { item ->
                                         SongCommentCard(
                                             item = item,
-                                            onTapImage = { url -> previewImageUrl = url },
+                                            onTapImage = onTapImageStable,
                                             onTapReplies = if (item.replyCount > 0 && item.specialChildId.isNotBlank()) {
                                                 { activeReplyParent = item }
                                             } else null
                                         )
                                     }
                                     if (hasMore) {
-                                        item(key = "load_more_$sort") {
+                                        item(key = "load_more_$sort", contentType = "footer") {
                                             Box(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
@@ -3201,9 +3229,10 @@ private fun SongCommentsSheet(
 
 @Composable
 private fun CommentRepliesThreadPane(
-    song: Song,
+    kugouAlbumAudioId: String?,
     parent: MuseApiClient.SongCommentItem,
-    repo: MuseRepository,
+    api: MuseApiClient,
+    onErrorToast: (String) -> Unit,
     onBack: () -> Unit,
     onTapImage: (String) -> Unit
 ) {
@@ -3217,6 +3246,7 @@ private fun CommentRepliesThreadPane(
     var isLoading by remember(parent.id) { mutableStateOf(true) }
     var isLoadingMore by remember(parent.id) { mutableStateOf(false) }
     var errorMsg by remember(parent.id) { mutableStateOf<String?>(null) }
+    val repliesListState = remember(parent.id) { androidx.compose.foundation.lazy.LazyListState() }
 
     fun fetchReplies(targetPage: Int, append: Boolean) {
         scope.launch {
@@ -3225,10 +3255,10 @@ private fun CommentRepliesThreadPane(
                 errorMsg = null
             }
             runCatching {
-                repo.api.getCommentReplies(
+                api.getCommentReplies(
                     specialId = parent.specialChildId,
                     tid = parent.id,
-                    albumAudioId = song.kugouAlbumAudioId,
+                    albumAudioId = kugouAlbumAudioId,
                     code = parent.commentCode.ifBlank { null },
                     page = targetPage,
                     pageSize = 20
@@ -3245,7 +3275,7 @@ private fun CommentRepliesThreadPane(
                 hasMore = res.hasMore
             }.onFailure { err ->
                 if (!append) errorMsg = err.message ?: "回复加载失败"
-                else repo.emitToast(err.message ?: "加载更多回复失败", ToastStyle.ERROR)
+                else onErrorToast(err.message ?: "加载更多回复失败")
             }
             isLoading = false
             isLoadingMore = false
@@ -3292,6 +3322,7 @@ private fun CommentRepliesThreadPane(
         HorizontalDivider(color = if (isDark) Color.White.copy(alpha = 0.08f) else colors.borderSubtle)
 
         LazyColumn(
+            state = repliesListState,
             contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier
@@ -3299,7 +3330,7 @@ private fun CommentRepliesThreadPane(
                 .fillMaxWidth()
         ) {
             // Pinned Parent Comment Card
-            item(key = "parent_${parent.id}") {
+            item(key = "parent_${parent.id}", contentType = "parent") {
                 SongCommentCard(
                     item = parent,
                     onTapImage = onTapImage,
@@ -3308,7 +3339,7 @@ private fun CommentRepliesThreadPane(
                 )
             }
 
-            item(key = "replies_divider") {
+            item(key = "replies_divider", contentType = "divider") {
                 Row(
                     modifier = Modifier.padding(top = 4.dp, bottom = 2.dp, start = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -3372,7 +3403,11 @@ private fun CommentRepliesThreadPane(
                     }
                 }
                 else -> {
-                    items(replies, key = { "rep_${it.id}" }) { rep ->
+                    items(
+                        items = replies,
+                        key = { "rep_${it.id}" },
+                        contentType = { "comment_card" }
+                    ) { rep ->
                         SongCommentCard(
                             item = rep,
                             onTapImage = onTapImage,
@@ -3380,7 +3415,7 @@ private fun CommentRepliesThreadPane(
                         )
                     }
                     if (hasMore) {
-                        item(key = "load_more_replies") {
+                        item(key = "load_more_replies", contentType = "footer") {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -3429,6 +3464,7 @@ private fun SongCommentCard(
     onTapReplies: (() -> Unit)? = null,
     isPinnedParent: Boolean = false
 ) {
+    val context = LocalContext.current
     val colors = LocalMuseColors.current
     val isDark = colors.isDark
     val cardBg = when {
@@ -3442,13 +3478,31 @@ private fun SongCommentCard(
         isDark -> Color.White.copy(alpha = 0.06f)
         else -> colors.borderSubtle
     }
+    val avatarReq = remember(item.userAvatar) {
+        item.userAvatar?.takeIf { it.isNotBlank() }?.let { url ->
+            ImageRequest.Builder(context)
+                .data(url)
+                .size(96, 96)
+                .crossfade(false)
+                .build()
+        }
+    }
+    val metaText = remember(item.addTime, item.location) {
+        val t = item.addTime.trim()
+        val loc = item.location.trim()
+        when {
+            t.isNotEmpty() && loc.isNotEmpty() -> "$t · $loc"
+            t.isNotEmpty() -> t
+            else -> loc
+        }
+    }
 
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = cardBg,
-        border = BorderStroke(1.dp, cardBorder),
-        shadowElevation = if (!isDark && !isPinnedParent) 1.dp else 0.dp,
-        modifier = Modifier.fillMaxWidth()
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(cardBg)
+            .border(1.dp, cardBorder, RoundedCornerShape(18.dp))
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -3459,14 +3513,29 @@ private fun SongCommentCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                MuseArtwork(
-                    url = item.userAvatar,
-                    seed = "cmt:${item.userName}:${item.id}",
-                    contentDescription = item.userName,
+                Box(
                     modifier = Modifier
                         .size(34.dp)
                         .clip(CircleShape)
-                )
+                        .background(colors.chipBackground),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (avatarReq != null) {
+                        AsyncImage(
+                            model = avatarReq,
+                            contentDescription = item.userName,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Text(
+                            text = item.userName.trim().take(1).ifEmpty { "乐" },
+                            color = colors.accent,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = item.userName.ifBlank { "乐迷" },
@@ -3476,12 +3545,9 @@ private fun SongCommentCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    val meta = listOf(item.addTime.trim(), item.location.trim())
-                        .filter { it.isNotEmpty() }
-                        .joinToString(" · ")
-                    if (meta.isNotEmpty()) {
+                    if (metaText.isNotEmpty()) {
                         Text(
-                            text = meta,
+                            text = metaText,
                             color = colors.textMuted,
                             fontSize = 10.5.sp,
                             maxLines = 1,
@@ -3539,15 +3605,23 @@ private fun SongCommentCard(
             }
 
             if (item.images.isNotEmpty()) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(item.images) { imgUrl ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item.images.take(4).forEach { imgUrl ->
+                        val thumbReq = remember(imgUrl) {
+                            ImageRequest.Builder(context)
+                                .data(imgUrl)
+                                .size(228, 228)
+                                .crossfade(false)
+                                .build()
+                        }
                         AsyncImage(
-                            model = imgUrl,
+                            model = thumbReq,
                             contentDescription = "评论图片",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
-                                .size(76.dp)
+                                .size(74.dp)
                                 .clip(RoundedCornerShape(12.dp))
+                                .background(colors.chipBackground)
                                 .border(1.dp, cardBorder, RoundedCornerShape(12.dp))
                                 .clickable { onTapImage(imgUrl) }
                         )
