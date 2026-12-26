@@ -58,7 +58,7 @@ export const PublicShareView: React.FC<PublicShareViewProps> = ({ state, audioRe
             <div className="public-share-details min-w-0 pt-7 md:pt-0">
                 <div className="public-share-sharer flex items-center gap-2.5 min-w-0 mb-5 text-xs text-slate-500">
                     <ShareArtwork src={data.sharer.avatarUrl} alt="分享人头像" avatar className="w-9 h-9 rounded-full shrink-0 border border-white shadow-sm" />
-                    {data.sharer.nickname && <span className="break-words min-w-0">{data.sharer.nickname}</span>}
+                    {data.sharer.nickname && <span className="break-words min-w-0">{data.sharer.nickname} 分享</span>}
                 </div>
                 <h1 className="public-share-title font-black tracking-tight text-2xl sm:text-3xl leading-tight break-words [overflow-wrap:anywhere]">{data.song.title}</h1>
                 <p className="public-share-artist mt-2 text-sm text-slate-500 break-words [overflow-wrap:anywhere]">{data.song.artist}</p>

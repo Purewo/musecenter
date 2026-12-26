@@ -125,11 +125,12 @@ fun SongActionBottomSheet(
                     }
                     runCatching { repo.api.createShare(song.id) }
                         .onSuccess { share ->
+                            val sharerName = user.nickname.trim().ifBlank { "好友" }
                             val shareUrl = "${repo.api.baseUrl}/${share.pagePath.trimStart('/')}"
                             val intent = Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"
-                                putExtra(Intent.EXTRA_SUBJECT, "${song.displayTitle} - ${song.displayArtist}")
-                                putExtra(Intent.EXTRA_TEXT, "分享一首歌给你：《${song.displayTitle}》- ${song.displayArtist}\n$shareUrl")
+                                putExtra(Intent.EXTRA_SUBJECT, "${sharerName}分享：《${song.displayTitle}》- ${song.displayArtist}")
+                                putExtra(Intent.EXTRA_TEXT, "${sharerName}分享：《${song.displayTitle}》- ${song.displayArtist}\n$shareUrl")
                             }
                             context.startActivity(Intent.createChooser(intent, "分享到"))
                             onDismiss()
