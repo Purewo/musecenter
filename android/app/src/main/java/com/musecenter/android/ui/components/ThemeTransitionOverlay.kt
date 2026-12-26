@@ -73,9 +73,12 @@ fun ThemeTransitionOverlay(
         progress.snapTo(0f)
         progress.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 820, easing = FastOutSlowInEasing)
+            animationSpec = tween(
+                durationMillis = 1550,
+                easing = CubicBezierEasing(0.32f, 0f, 0.20f, 1f)
+            )
         ) {
-            if (!committed && value >= 0.38f) {
+            if (!committed && value >= 0.46f) {
                 committed = true
                 onCommitTheme(targetMode)
             }
@@ -87,20 +90,20 @@ fun ThemeTransitionOverlay(
     }
 
     val p = progress.value
-    // Veil rises smoothly 0..0.38, holds briefly, then dissolves gracefully 0.45..1.0
+    // Serene unhurried veil: blooms 0..0.42, rests gracefully at peak 0.42..0.58, melts away 0.58..1.0
     val veilAlpha = when {
-        p < 0.36f -> (p / 0.36f).coerceIn(0f, 1f)
-        p < 0.50f -> 1f
-        else -> (1f - (p - 0.50f) / 0.50f).coerceIn(0f, 1f)
-    }
-    val emblemScale = when {
-        p < 0.38f -> 0.58f + (p / 0.38f) * 0.46f
-        else -> 1.04f + ((p - 0.38f) / 0.62f) * 0.18f
-    }
-    val emblemAlpha = when {
-        p < 0.24f -> (p / 0.24f).coerceIn(0f, 1f)
+        p < 0.42f -> (p / 0.42f).coerceIn(0f, 1f)
         p < 0.58f -> 1f
         else -> (1f - (p - 0.58f) / 0.42f).coerceIn(0f, 1f)
+    }
+    val emblemScale = when {
+        p < 0.44f -> 0.66f + (p / 0.44f) * 0.36f
+        else -> 1.02f + ((p - 0.44f) / 0.56f) * 0.14f
+    }
+    val emblemAlpha = when {
+        p < 0.28f -> (p / 0.28f).coerceIn(0f, 1f)
+        p < 0.64f -> 1f
+        else -> (1f - (p - 0.64f) / 0.36f).coerceIn(0f, 1f)
     }
 
     Box(
@@ -196,8 +199,8 @@ fun ThemeTransitionOverlay(
                             center = Offset(size.width * pt[0], size.height * pt[1])
                         )
                     }
-                    // Diagonal shooting meteor streaking across top-right to mid-left
-                    val meteorT = ((p - 0.08f) / 0.62f).coerceIn(0f, 1f)
+                    // Diagonal shooting meteor streaking gently across top-right to mid-left
+                    val meteorT = ((p - 0.14f) / 0.68f).coerceIn(0f, 1f)
                     if (meteorT in 0.01f..0.99f) {
                         val headX = size.width * (0.95f - meteorT * 0.9f)
                         val headY = size.height * (0.14f + meteorT * 0.32f)
