@@ -562,6 +562,14 @@ class MuseApiClient(
         executeJson("DELETE", "/api/playlists/$playlistId")
     }
 
+    suspend fun reorderPlaylists(playlistIds: List<String>) {
+        executeJson(
+            "POST",
+            "/api/playlists/actions/reorder",
+            jsonBody = JSONObject().put("ids", JSONArray(playlistIds))
+        )
+    }
+
     suspend fun addTracksToPlaylist(playlistId: String, songIds: List<String>) {
         executeJson(
             "POST",

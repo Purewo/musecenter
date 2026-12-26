@@ -2,8 +2,14 @@ package com.musecenter.android.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,8 +24,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -328,40 +336,8 @@ fun CollectionDetailScreen(
                                     }
                                 }
 
-                                Box {
-                                    FilledTonalIconButton(onClick = { showMoreMenu = true }, modifier = Modifier.size(40.dp)) {
-                                        Icon(Icons.Rounded.MoreHoriz, contentDescription = "更多", modifier = Modifier.size(19.dp))
-                                    }
-                                    DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
-                                        DropdownMenuItem(
-                                            text = { Text("下一首播放全部") },
-                                            leadingIcon = { Icon(Icons.Rounded.QueuePlayNext, contentDescription = null) },
-                                            onClick = { showMoreMenu = false; onEnqueueNextAll(displayedSongs) }
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text("全部加入播放队列") },
-                                            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null) },
-                                            onClick = { showMoreMenu = false; onAddAllToQueue(displayedSongs) }
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text("刷新列表") },
-                                            leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
-                                            onClick = { showMoreMenu = false; load(1, false) }
-                                        )
-                                        if (activePlaylistId != null) {
-                                            HorizontalDivider()
-                                            DropdownMenuItem(
-                                                text = { Text("编辑歌单信息") },
-                                                leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
-                                                onClick = { showMoreMenu = false; showEditPlaylist = true }
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text("删除歌单", color = colors.danger) },
-                                                leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = colors.danger) },
-                                                onClick = { showMoreMenu = false; showDeleteConfirm = true }
-                                            )
-                                        }
-                                    }
+                                FilledTonalIconButton(onClick = { showMoreMenu = true }, modifier = Modifier.size(40.dp)) {
+                                    Icon(Icons.Rounded.MoreHoriz, contentDescription = "更多", modifier = Modifier.size(19.dp))
                                 }
                             }
                         }
@@ -509,61 +485,14 @@ fun CollectionDetailScreen(
                         }
                     }
 
-                    Box {
-                        Surface(
-                            onClick = { showMoreMenu = true },
-                            shape = CircleShape,
-                            color = Color.Black.copy(alpha = 0.28f),
-                            modifier = Modifier.size(40.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Rounded.MoreHoriz, contentDescription = "更多", tint = Color.White, modifier = Modifier.size(20.dp))
-                            }
-                        }
-                        DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
-                            DropdownMenuItem(
-                                text = { Text("下一首播放全部") },
-                                leadingIcon = { Icon(Icons.Rounded.QueuePlayNext, contentDescription = null) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    onEnqueueNextAll(displayedSongs)
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("全部加入播放队列") },
-                                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    onAddAllToQueue(displayedSongs)
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("刷新列表") },
-                                leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    load(1, false)
-                                }
-                            )
-                            if (activePlaylistId != null) {
-                                HorizontalDivider()
-                                DropdownMenuItem(
-                                    text = { Text("编辑歌单信息") },
-                                    leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
-                                    onClick = {
-                                        showMoreMenu = false
-                                        showEditPlaylist = true
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("删除歌单", color = colors.danger) },
-                                    leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = colors.danger) },
-                                    onClick = {
-                                        showMoreMenu = false
-                                        showDeleteConfirm = true
-                                    }
-                                )
-                            }
+                    Surface(
+                        onClick = { showMoreMenu = true },
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.28f),
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.MoreHoriz, contentDescription = "更多", tint = Color.White, modifier = Modifier.size(20.dp))
                         }
                     }
                 }
@@ -745,35 +674,78 @@ fun CollectionDetailScreen(
     }
     }
 
-    // Edit Playlist Dialog
-    if (showEditPlaylist && activePlaylistId != null) {
-        var editName by remember { mutableStateOf(title) }
-        var editDesc by remember { mutableStateOf(subtitle) }
-        AlertDialog(
-            onDismissRequest = { showEditPlaylist = false },
-            title = { Text("编辑歌单", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(value = editName, onValueChange = { editName = it }, label = { Text("歌单名称") }, singleLine = true)
-                    OutlinedTextField(value = editDesc, onValueChange = { editDesc = it }, label = { Text("歌单简介") }, maxLines = 3)
+    // Web-inspired Frosted Glass Playlist / Collection Action Sheet (replaces raw stock DropdownMenu!)
+    if (showMoreMenu) {
+        CollectionActionSheet(
+            title = title,
+            subtitle = subtitle.ifBlank { "${songs.size} 首曲目" },
+            coverUrl = resolvedHeroCover,
+            heroGradient = heroGradient,
+            isPlaylist = activePlaylistId != null,
+            hasSongs = displayedSongs.isNotEmpty(),
+            onDismiss = { showMoreMenu = false },
+            onPlayAll = {
+                showMoreMenu = false
+                if (displayedSongs.isNotEmpty()) onPlayAll(displayedSongs)
+            },
+            onPlayNextAll = {
+                showMoreMenu = false
+                onEnqueueNextAll(displayedSongs)
+            },
+            onAddToQueueAll = {
+                showMoreMenu = false
+                onAddAllToQueue(displayedSongs)
+            },
+            onRefresh = {
+                showMoreMenu = false
+                load(1, false)
+            },
+            onEditPlaylist = if (activePlaylistId != null) {
+                {
+                    showMoreMenu = false
+                    showEditPlaylist = true
                 }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    scope.launch {
-                        runCatching { repo.api.updatePlaylist(activePlaylistId, name = editName, description = editDesc) }
-                            .onSuccess { updated ->
-                                title = updated.name
-                                subtitle = updated.description
-                                repo.refreshPlaylists()
-                                repo.emitToast("歌单已更新", ToastStyle.SUCCESS)
-                            }
-                            .onFailure { repo.emitToast(it.message ?: "更新失败", ToastStyle.ERROR) }
+            } else null,
+            onDeletePlaylist = if (activePlaylistId != null) {
+                {
+                    showMoreMenu = false
+                    showDeleteConfirm = true
+                }
+            } else null
+        )
+    }
+
+    // Web-inspired Polished Edit Playlist Sheet (with song cover picker & character counters!)
+    if (showEditPlaylist && activePlaylistId != null) {
+        EditPlaylistSheet(
+            initialName = title,
+            initialDescription = subtitle,
+            currentCoverUrl = resolvedHeroCover,
+            songs = songs,
+            coverResolver = { repo.api.resolveUrl(it) },
+            onDismiss = { showEditPlaylist = false },
+            onSave = { newName, newDesc, coverSource, coverSongId ->
+                scope.launch {
+                    runCatching {
+                        repo.api.updatePlaylist(
+                            playlistId = activePlaylistId,
+                            name = newName,
+                            description = newDesc,
+                            coverSource = coverSource,
+                            coverSongId = coverSongId
+                        )
+                    }.onSuccess { updated ->
+                        title = updated.name
+                        subtitle = updated.description.ifBlank { "${songs.size} 首曲目" }
+                        coverUrl = updated.coverUrl
+                        repo.refreshPlaylists()
+                        repo.emitToast("歌单已更新", ToastStyle.SUCCESS)
                         showEditPlaylist = false
+                    }.onFailure {
+                        repo.emitToast(it.message ?: "更新失败", ToastStyle.ERROR)
                     }
-                }) { Text("保存") }
-            },
-            dismissButton = { TextButton(onClick = { showEditPlaylist = false }) { Text("取消") } }
+                }
+            }
         )
     }
 
@@ -797,5 +769,429 @@ fun CollectionDetailScreen(
             },
             dismissButton = { TextButton(onClick = { showDeleteConfirm = false }) { Text("取消") } }
         )
+    }
+}
+
+private data class CollectionActionTile(
+    val label: String,
+    val icon: ImageVector,
+    val tint: Color,
+    val bg: Color,
+    val onClick: () -> Unit
+)
+
+/**
+ * Web-inspired Playlist / Collection Action Sheet (modeled on frontend/components/common/PlaylistContextMenu.tsx):
+ * Atmospheric blurred cover header + 4-column pastel rounded-20dp icon tile grid + soft rounded Close button.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CollectionActionSheet(
+    title: String,
+    subtitle: String,
+    coverUrl: String?,
+    heroGradient: Brush,
+    isPlaylist: Boolean,
+    hasSongs: Boolean,
+    onDismiss: () -> Unit,
+    onPlayAll: () -> Unit,
+    onPlayNextAll: () -> Unit,
+    onAddToQueueAll: () -> Unit,
+    onRefresh: () -> Unit,
+    onEditPlaylist: (() -> Unit)?,
+    onDeletePlaylist: (() -> Unit)?
+) {
+    val colors = LocalMuseColors.current
+
+    val tiles = buildList {
+        if (hasSongs) {
+            add(CollectionActionTile("播放全部", Icons.Rounded.PlayArrow, Color(0xFF2563EB), Color(0x222563EB), onPlayAll))
+            add(CollectionActionTile("下一首播放", Icons.Rounded.QueuePlayNext, Color(0xFF6366F1), Color(0x226366F1), onPlayNextAll))
+            add(CollectionActionTile("添加到队尾", Icons.AutoMirrored.Rounded.PlaylistAdd, Color(0xFF8B5CF6), Color(0x228B5CF6), onAddToQueueAll))
+        }
+        add(CollectionActionTile("刷新列表", Icons.Rounded.Refresh, Color(0xFF10B981), Color(0x2210B981), onRefresh))
+        if (isPlaylist && onEditPlaylist != null) {
+            add(CollectionActionTile("编辑歌单", Icons.Rounded.Edit, Color(0xFF0891B2), Color(0x220891B2), onEditPlaylist))
+        }
+        if (isPlaylist && onDeletePlaylist != null) {
+            add(CollectionActionTile("删除歌单", Icons.Rounded.DeleteOutline, Color(0xFFEF4444), Color(0x22EF4444), onDeletePlaylist))
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surface,
+        contentColor = colors.textPrimary,
+        dragHandle = null,
+        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+        ) {
+            // Atmospheric Blurred Cover Header (matching web PlaylistContextMenu!)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(132.dp)
+            ) {
+                if (!coverUrl.isNullOrBlank()) {
+                    MuseArtwork(
+                        url = coverUrl,
+                        seed = "sheet_bg:$title",
+                        contentDescription = null,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .alpha(if (colors.isDark) 0.35f else 0.42f)
+                            .blur(26.dp)
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(heroGradient)
+                            .alpha(if (colors.isDark) 0.32f else 0.28f)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    colors.surface.copy(alpha = 0.25f),
+                                    colors.surface.copy(alpha = 0.78f),
+                                    colors.surface
+                                )
+                            )
+                        )
+                )
+
+                // Soft drag handle pill
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 12.dp)
+                        .width(40.dp)
+                        .height(5.dp)
+                        .clip(CircleShape)
+                        .background(colors.textMuted.copy(alpha = 0.32f))
+                )
+
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .padding(horizontal = 22.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(72.dp)
+                            .shadow(12.dp, RoundedCornerShape(20.dp), ambientColor = Color(0x330F172A))
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(heroGradient),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (!coverUrl.isNullOrBlank()) {
+                            MuseArtwork(
+                                url = coverUrl,
+                                seed = "sheet_thumb:$title",
+                                contentDescription = title,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = Color.White, modifier = Modifier.size(32.dp))
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black),
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            // 4-Column Pastel Rounded-20dp Icon Tile Grid
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(4),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+                modifier = Modifier.heightIn(max = 260.dp)
+            ) {
+                items(tiles) { tile ->
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable(onClick = tile.onClick)
+                            .padding(vertical = 6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(tile.bg),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(tile.icon, contentDescription = tile.label, tint = tile.tint, modifier = Modifier.size(25.dp))
+                        }
+                        Spacer(Modifier.height(7.dp))
+                        Text(
+                            text = tile.label,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            // Soft Rounded Close Button
+            HorizontalDivider(color = colors.borderSubtle)
+            Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp)) {
+                Surface(
+                    onClick = onDismiss,
+                    shape = RoundedCornerShape(18.dp),
+                    color = colors.chipBackground,
+                    border = BorderStroke(1.dp, colors.borderSubtle),
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text("关闭", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = colors.textSecondary)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Web-inspired Polished Edit Playlist Sheet (modeled on frontend/components/PlaylistEditModal.tsx):
+ * Supports editing name/description AND picking any track cover from the playlist (or resetting to auto cover).
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun EditPlaylistSheet(
+    initialName: String,
+    initialDescription: String,
+    currentCoverUrl: String?,
+    songs: List<Song>,
+    coverResolver: (String?) -> String?,
+    onDismiss: () -> Unit,
+    onSave: (name: String, description: String, coverSource: String?, coverSongId: String?) -> Unit
+) {
+    val colors = LocalMuseColors.current
+    var name by remember { mutableStateOf(initialName) }
+    var desc by remember { mutableStateOf(if (initialDescription.endsWith("首曲目")) "" else initialDescription) }
+    var pickerOpen by remember { mutableStateOf(false) }
+    var selectedCoverSource by remember { mutableStateOf<String?>(null) } // null=keep, "song", "auto"
+    var selectedSongId by remember { mutableStateOf<String?>(null) }
+
+    val coverSongs = remember(songs) { songs.filter { !it.coverUrl.isNullOrBlank() } }
+    val previewCoverUrl = remember(selectedCoverSource, selectedSongId, currentCoverUrl, coverSongs) {
+        when (selectedCoverSource) {
+            "song" -> coverSongs.firstOrNull { it.id == selectedSongId }?.let { coverResolver(it.coverUrl) } ?: currentCoverUrl
+            "auto" -> coverSongs.firstOrNull()?.let { coverResolver(it.coverUrl) }
+            else -> currentCoverUrl
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surface,
+        contentColor = colors.textPrimary,
+        shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 22.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Header
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(Color(0x1E2563EB)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Edit, contentDescription = null, tint = Color(0xFF2563EB), modifier = Modifier.size(21.dp))
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("编辑歌单", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black), color = colors.textPrimary)
+                    Text("给喜欢的旋律，一个新的模样", style = MaterialTheme.typography.bodySmall, color = colors.textMuted)
+                }
+            }
+
+            // Cover Preview & Song Cover Picker Trigger
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(82.dp)
+                        .shadow(8.dp, RoundedCornerShape(20.dp))
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(MuseGradients.Playlists),
+                    contentAlignment = Alignment.Center
+                ) {
+                    MuseArtwork(
+                        url = previewCoverUrl,
+                        seed = "edit_pl:$initialName",
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = when (selectedCoverSource) {
+                            "song" -> "已选歌曲封面"
+                            "auto" -> "已恢复自动封面"
+                            else -> "当前歌单封面"
+                        },
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textSecondary
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton(
+                            onClick = { pickerOpen = !pickerOpen },
+                            enabled = coverSongs.isNotEmpty(),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("从歌单选取", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        if (selectedCoverSource != null) {
+                            TextButton(onClick = { selectedCoverSource = null; selectedSongId = null }) {
+                                Text("撤销", fontSize = 12.sp)
+                            }
+                        } else {
+                            TextButton(onClick = { selectedCoverSource = "auto"; selectedSongId = null }) {
+                                Text("自动", fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Expandable Song Cover Picker
+            if (pickerOpen && coverSongs.isNotEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = colors.chipBackground,
+                    border = BorderStroke(1.dp, colors.borderSubtle),
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 170.dp)
+                ) {
+                    LazyColumn(
+                        contentPadding = PaddingValues(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        items(coverSongs, key = { "cov_${it.id}" }) { s ->
+                            val isSel = selectedCoverSource == "song" && selectedSongId == s.id
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (isSel) colors.accentSoft else Color.Transparent)
+                                    .clickable {
+                                        selectedCoverSource = "song"
+                                        selectedSongId = s.id
+                                    }
+                                    .padding(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                MuseArtwork(
+                                    url = coverResolver(s.coverUrl),
+                                    seed = "cov_t:${s.id}",
+                                    contentDescription = s.displayTitle,
+                                    modifier = Modifier.size(38.dp).clip(RoundedCornerShape(9.dp))
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(s.displayTitle, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.textPrimary)
+                                    Text(s.displayArtist, fontSize = 11.sp, color = colors.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                if (isSel) {
+                                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = colors.accent, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Name & Description Inputs
+            OutlinedTextField(
+                value = name,
+                onValueChange = { if (it.length <= 100) name = it },
+                label = { Text("歌单名称 (${name.length}/100)") },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = desc,
+                onValueChange = { if (it.length <= 255) desc = it },
+                label = { Text("歌单描述（可选 ${desc.length}/255）") },
+                placeholder = { Text("写下这张歌单的小小心情…") },
+                maxLines = 3,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            // Action Buttons
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.weight(1f).height(48.dp)
+                ) {
+                    Text("取消", fontWeight = FontWeight.SemiBold)
+                }
+                Button(
+                    onClick = { onSave(name.trim(), desc.trim(), selectedCoverSource, selectedSongId) },
+                    enabled = name.isNotBlank(),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.weight(1.4f).height(48.dp)
+                ) {
+                    Text("保存更改", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
     }
 }

@@ -5,10 +5,12 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -24,13 +26,17 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.musecenter.android.data.model.PlayMode
 import com.musecenter.android.data.model.Playlist
 import com.musecenter.android.data.model.SleepTimerState
@@ -58,11 +64,26 @@ fun MuseExpandedSidebar(
     onOpenHistory: () -> Unit,
     onOpenOffline: () -> Unit,
     onOpenPlaylist: (Playlist) -> Unit,
+    onReorderPlaylists: (List<String>) -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = LocalMuseColors.current
     val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val rowStepPx = with(density) { 48.dp.toPx() }
+
+    // Local mutable drag order synced with repository playlists
+    val dragPlaylists = remember { mutableStateListOf<Playlist>() }
+    var draggingPlaylistId by remember { mutableStateOf<String?>(null) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(playlists) {
+        if (draggingPlaylistId == null) {
+            dragPlaylists.clear()
+            dragPlaylists.addAll(playlists)
+        }
+    }
 
     Surface(
         modifier = modifier
@@ -179,25 +200,101 @@ fun MuseExpandedSidebar(
                         )
                     }
 
-                    if (playlists.isNotEmpty()) {
+                    if (dragPlaylists.isNotEmpty()) {
                         item {
                             Spacer(Modifier.height(8.dp))
-                            Text(
-                                text = "我的歌单 (${playlists.size})",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = colors.textMuted,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-                        items(playlists.take(8), key = { "sb_pl_${it.id}" }) { pl ->
-                            val plSelected = activeShortcutKey == "pl:${pl.id}"
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "我的歌单 (${dragPlaylists.size})",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.textMuted
+                                )
+                                if (dragPlaylists.size > 1) {
+                                    Text(
+                                        text = "长按拖动",
+                                        fontSize = 10.sp,
+                                        color = colors.textMuted.copy(alpha = 0.7f)
+                                    )
+                                }
+                            }
+                        }
+                        itemsIndexed(dragPlaylists, key = { _, it -> "sb_pl_${it.id}" }) { index, pl ->
+                            val plSelected = activeShortcutKey == "pl:${pl.id}"
+                            val isDragging = draggingPlaylistId == pl.id
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .zIndex(if (isDragging) 10f else 0f)
+                                    .graphicsLayer {
+                                        translationY = if (isDragging) dragOffsetY else 0f
+                                        scaleX = if (isDragging) 1.03f else 1f
+                                        scaleY = if (isDragging) 1.03f else 1f
+                                    }
+                                    .then(
+                                        if (isDragging) Modifier.shadow(10.dp, RoundedCornerShape(13.dp))
+                                        else Modifier
+                                    )
                                     .clip(RoundedCornerShape(13.dp))
-                                    .background(if (plSelected) Color(0x227C3AED) else Color.Transparent)
-                                    .clickable { onOpenPlaylist(pl) }
+                                    .background(
+                                        when {
+                                            isDragging -> colors.surface
+                                            plSelected -> Color(0x227C3AED)
+                                            else -> Color.Transparent
+                                        }
+                                    )
+                                    .then(
+                                        if (isDragging) Modifier.border(1.dp, Color(0x887C3AED), RoundedCornerShape(13.dp))
+                                        else Modifier
+                                    )
+                                    .pointerInput(pl.id) {
+                                        detectDragGesturesAfterLongPress(
+                                            onDragStart = {
+                                                draggingPlaylistId = pl.id
+                                                dragOffsetY = 0f
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            },
+                                            onDragEnd = {
+                                                val ids = dragPlaylists.map { it.id }
+                                                draggingPlaylistId = null
+                                                dragOffsetY = 0f
+                                                onReorderPlaylists(ids)
+                                            },
+                                            onDragCancel = {
+                                                draggingPlaylistId = null
+                                                dragOffsetY = 0f
+                                                dragPlaylists.clear()
+                                                dragPlaylists.addAll(playlists)
+                                            },
+                                            onDrag = { change, dragAmount ->
+                                                change.consume()
+                                                dragOffsetY += dragAmount.y
+                                                val curIdx = dragPlaylists.indexOfFirst { it.id == pl.id }
+                                                if (curIdx >= 0) {
+                                                    if (dragOffsetY > rowStepPx * 0.65f && curIdx < dragPlaylists.lastIndex) {
+                                                        val item = dragPlaylists.removeAt(curIdx)
+                                                        dragPlaylists.add(curIdx + 1, item)
+                                                        dragOffsetY -= rowStepPx
+                                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    } else if (dragOffsetY < -rowStepPx * 0.65f && curIdx > 0) {
+                                                        val item = dragPlaylists.removeAt(curIdx)
+                                                        dragPlaylists.add(curIdx - 1, item)
+                                                        dragOffsetY += rowStepPx
+                                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    }
+                                                }
+                                            }
+                                        )
+                                    }
+                                    .clickable {
+                                        if (draggingPlaylistId == null) onOpenPlaylist(pl)
+                                    }
                                     .padding(horizontal = 8.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -212,8 +309,8 @@ fun MuseExpandedSidebar(
                                     Text(
                                         text = pl.name,
                                         fontSize = 12.sp,
-                                        fontWeight = if (plSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                        color = if (plSelected) Color(0xFF7C3AED) else colors.textPrimary,
+                                        fontWeight = if (plSelected || isDragging) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                        color = if (plSelected || isDragging) Color(0xFF7C3AED) else colors.textPrimary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -221,6 +318,14 @@ fun MuseExpandedSidebar(
                                         text = "${pl.trackCount} 首",
                                         fontSize = 10.sp,
                                         color = colors.textMuted
+                                    )
+                                }
+                                if (isDragging) {
+                                    Icon(
+                                        Icons.Rounded.DragIndicator,
+                                        contentDescription = null,
+                                        tint = Color(0xFF7C3AED),
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
                             }

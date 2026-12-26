@@ -404,6 +404,9 @@ private fun MuseCenterRoot(
                                         backStack.clear()
                                         backStack.add(AppOverlayRoute.Collection(CollectionRequest.PlaylistReq(pl.id, pl.name)))
                                     },
+                                    onReorderPlaylists = { ids ->
+                                        scope.launch { repo.reorderPlaylists(ids) }
+                                    },
                                     onOpenSettings = {
                                         if (topOverlay != AppOverlayRoute.Settings) {
                                             backStack.clear()

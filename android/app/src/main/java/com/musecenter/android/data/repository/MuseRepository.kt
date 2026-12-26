@@ -247,6 +247,26 @@ class MuseRepository(
         }
     }
 
+    suspend fun reorderPlaylists(orderedIds: List<String>) {
+        val current = _playlists.value
+        if (current.size < 2) return
+        val byId = current.associateBy { it.id }
+        val reordered = orderedIds.mapNotNull { byId[it] } + current.filterNot { it.id in orderedIds.toSet() }
+        if (reordered.map { it.id } == current.map { it.id }) return
+
+        // Optimistic immediate UI update across Library & Sidebar
+        _playlists.value = reordered
+        runCatching { api.reorderPlaylists(reordered.map { it.id }) }
+            .onSuccess {
+                emitToast("歌单顺序已保存", ToastStyle.SUCCESS)
+            }
+            .onFailure { err ->
+                // Rollback on failure
+                _playlists.value = current
+                emitToast(err.message ?: "歌单排序保存失败", ToastStyle.ERROR)
+            }
+    }
+
     suspend fun refreshFavoriteIds(expectedEpoch: Long = accountEpoch) {
         if (_currentUser.value == null || _isGuestMode.value) return
         val ids = mutableSetOf<String>()

@@ -1,14 +1,20 @@
 package com.musecenter.android.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -21,10 +27,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.musecenter.android.data.model.CollectionCard
 import com.musecenter.android.data.model.Playlist
@@ -76,6 +88,8 @@ fun LibraryScreen(
     var isLoadingTab by remember { mutableStateOf(false) }
 
     var showCreatePlaylist by remember { mutableStateOf(false) }
+    var isReorderingPlaylists by remember { mutableStateOf(false) }
+    val haptics = LocalHapticFeedback.current
 
     LaunchedEffect(Unit) {
         repo.songUpdated.collect { updated ->
@@ -122,6 +136,22 @@ fun LibraryScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (activeTab == LibraryTab.PLAYLISTS && playlists.size > 1 && user != null) {
+                    FilledTonalIconButton(
+                        onClick = { isReorderingPlaylists = !isReorderingPlaylists },
+                        colors = if (isReorderingPlaylists) {
+                            IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = Color(0xFF7C3AED),
+                                contentColor = Color.White
+                            )
+                        } else IconButtonDefaults.filledTonalIconButtonColors()
+                    ) {
+                        Icon(
+                            imageVector = if (isReorderingPlaylists) Icons.Rounded.Check else Icons.Rounded.SwapVert,
+                            contentDescription = if (isReorderingPlaylists) "完成排序" else "歌单排序"
+                        )
+                    }
+                }
                 if (layout.useExpandedSidebar) {
                     Surface(
                         onClick = onOpenSearch,
@@ -219,6 +249,15 @@ fun LibraryScreen(
                             actionLabel = if (user != null) "立即创建" else null,
                             onAction = { showCreatePlaylist = true }
                         )
+                    } else if (isReorderingPlaylists) {
+                        PlaylistReorderList(
+                            playlists = playlists,
+                            coverResolver = { repo.api.resolveUrl(it) },
+                            horizontalPadding = layout.horizontalPadding,
+                            bottomPadding = layout.bottomContentPadding,
+                            onSaveOrder = { ids -> scope.launch { repo.reorderPlaylists(ids) } },
+                            onDone = { isReorderingPlaylists = false }
+                        )
                     } else {
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(layout.gridColumns),
@@ -233,7 +272,13 @@ fun LibraryScreen(
                                     coverUrl = repo.api.resolveUrl(pl.coverUrl),
                                     seed = "pl:${pl.id}:${pl.name}",
                                     isCircle = false,
-                                    onClick = { onOpenPlaylist(pl) }
+                                    onClick = { onOpenPlaylist(pl) },
+                                    onLongClick = if (playlists.size > 1 && user != null) {
+                                        {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            isReorderingPlaylists = true
+                                        }
+                                    } else null
                                 )
                             }
                         }
@@ -342,6 +387,7 @@ fun LibraryScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun CollectionGridCard(
     title: String,
@@ -349,13 +395,20 @@ private fun CollectionGridCard(
     coverUrl: String?,
     seed: String,
     isCircle: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null
 ) {
     val colors = LocalMuseColors.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .bouncyClickable(pressedScale = 0.96f, onClick = onClick),
+            .then(
+                if (onLongClick != null) {
+                    Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                } else {
+                    Modifier.bouncyClickable(pressedScale = 0.96f, onClick = onClick)
+                }
+            ),
         horizontalAlignment = if (isCircle) Alignment.CenterHorizontally else Alignment.Start
     ) {
         val shape = if (isCircle) CircleShape else RoundedCornerShape(24.dp)
@@ -388,6 +441,225 @@ private fun CollectionGridCard(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+@Composable
+private fun PlaylistReorderList(
+    playlists: List<Playlist>,
+    coverResolver: (String?) -> String?,
+    horizontalPadding: androidx.compose.ui.unit.Dp,
+    bottomPadding: androidx.compose.ui.unit.Dp,
+    onSaveOrder: (List<String>) -> Unit,
+    onDone: () -> Unit
+) {
+    val colors = LocalMuseColors.current
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val rowStepPx = with(density) { 78.dp.toPx() }
+
+    val itemsList = remember { mutableStateListOf<Playlist>() }
+    var draggingId by remember { mutableStateOf<String?>(null) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(playlists) {
+        if (draggingId == null) {
+            itemsList.clear()
+            itemsList.addAll(playlists)
+        }
+    }
+
+    fun swapAndPersist(fromIdx: Int, toIdx: Int) {
+        if (fromIdx !in itemsList.indices || toIdx !in itemsList.indices || fromIdx == toIdx) return
+        val item = itemsList.removeAt(fromIdx)
+        itemsList.add(toIdx, item)
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        onSaveOrder(itemsList.map { it.id })
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Sleek reorder guidance bar
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = Color(0x1E7C3AED),
+            border = BorderStroke(1.dp, Color(0x447C3AED)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = horizontalPadding, vertical = 4.dp)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Rounded.DragIndicator, contentDescription = null, tint = Color(0xFF7C3AED), modifier = Modifier.size(18.dp))
+                    Text("按住右侧手柄或长按卡片拖动排序", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF7C3AED))
+                }
+                TextButton(
+                    onClick = onDone,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                ) {
+                    Text("完成", fontWeight = FontWeight.ExtraBold, color = Color(0xFF7C3AED))
+                }
+            }
+        }
+
+        Spacer(Modifier.height(6.dp))
+
+        LazyColumn(
+            contentPadding = PaddingValues(start = horizontalPadding, end = horizontalPadding, top = 4.dp, bottom = bottomPadding),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.weight(1f)
+        ) {
+            itemsIndexed(itemsList, key = { _, it -> "re_${it.id}" }) { index, pl ->
+                val isDragging = draggingId == pl.id
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = colors.surface,
+                    border = BorderStroke(
+                        width = if (isDragging) 1.5.dp else 1.dp,
+                        color = if (isDragging) Color(0xFF7C3AED) else colors.borderSubtle
+                    ),
+                    shadowElevation = if (isDragging) 14.dp else 2.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .zIndex(if (isDragging) 10f else 0f)
+                        .graphicsLayer {
+                            translationY = if (isDragging) dragOffsetY else 0f
+                            scaleX = if (isDragging) 1.02f else 1f
+                            scaleY = if (isDragging) 1.02f else 1f
+                        }
+                        .pointerInput(pl.id) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = {
+                                    draggingId = pl.id
+                                    dragOffsetY = 0f
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                },
+                                onDragEnd = {
+                                    val ids = itemsList.map { it.id }
+                                    draggingId = null
+                                    dragOffsetY = 0f
+                                    onSaveOrder(ids)
+                                },
+                                onDragCancel = {
+                                    draggingId = null
+                                    dragOffsetY = 0f
+                                    itemsList.clear()
+                                    itemsList.addAll(playlists)
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    dragOffsetY += dragAmount.y
+                                    val curIdx = itemsList.indexOfFirst { it.id == pl.id }
+                                    if (curIdx >= 0) {
+                                        if (dragOffsetY > rowStepPx * 0.6f && curIdx < itemsList.lastIndex) {
+                                            val moved = itemsList.removeAt(curIdx)
+                                            itemsList.add(curIdx + 1, moved)
+                                            dragOffsetY -= rowStepPx
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        } else if (dragOffsetY < -rowStepPx * 0.6f && curIdx > 0) {
+                                            val moved = itemsList.removeAt(curIdx)
+                                            itemsList.add(curIdx - 1, moved)
+                                            dragOffsetY += rowStepPx
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        MuseArtwork(
+                            url = coverResolver(pl.coverUrl),
+                            seed = "pl:${pl.id}:${pl.name}",
+                            contentDescription = pl.name,
+                            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(14.dp))
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(pl.name, fontWeight = FontWeight.Bold, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${pl.trackCount} 首曲目", fontSize = 12.sp, color = colors.textSecondary)
+                        }
+                        IconButton(
+                            onClick = { swapAndPersist(index, index - 1) },
+                            enabled = index > 0,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "上移", modifier = Modifier.size(20.dp))
+                        }
+                        IconButton(
+                            onClick = { swapAndPersist(index, index + 1) },
+                            enabled = index < itemsList.lastIndex,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "下移", modifier = Modifier.size(20.dp))
+                        }
+                        // Direct drag handle (starts immediately on drag without waiting for long-press!)
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isDragging) Color(0x227C3AED) else Color.Transparent)
+                                .pointerInput(pl.id) {
+                                    detectDragGestures(
+                                        onDragStart = {
+                                            draggingId = pl.id
+                                            dragOffsetY = 0f
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        },
+                                        onDragEnd = {
+                                            val ids = itemsList.map { it.id }
+                                            draggingId = null
+                                            dragOffsetY = 0f
+                                            onSaveOrder(ids)
+                                        },
+                                        onDragCancel = {
+                                            draggingId = null
+                                            dragOffsetY = 0f
+                                            itemsList.clear()
+                                            itemsList.addAll(playlists)
+                                        },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            dragOffsetY += dragAmount.y
+                                            val curIdx = itemsList.indexOfFirst { it.id == pl.id }
+                                            if (curIdx >= 0) {
+                                                if (dragOffsetY > rowStepPx * 0.6f && curIdx < itemsList.lastIndex) {
+                                                    val moved = itemsList.removeAt(curIdx)
+                                                    itemsList.add(curIdx + 1, moved)
+                                                    dragOffsetY -= rowStepPx
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                } else if (dragOffsetY < -rowStepPx * 0.6f && curIdx > 0) {
+                                                    val moved = itemsList.removeAt(curIdx)
+                                                    itemsList.add(curIdx - 1, moved)
+                                                    dragOffsetY += rowStepPx
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                }
+                                            }
+                                        }
+                                    )
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Rounded.DragHandle,
+                                contentDescription = "拖动排序",
+                                tint = if (isDragging) Color(0xFF7C3AED) else colors.textMuted,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
