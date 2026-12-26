@@ -28,21 +28,114 @@ QUALITY_LABELS = {
 _cookie_lock = threading.Lock()
 _cookie_cache = {"path": None, "mtime": None, "header": ""}
 
+_cfg_lock = threading.Lock()
+_cfg_cache = {"ts": 0.0, "val": None}
+_CFG_TTL_SEC = 5.0
 
-def _kugou_config():
+DEFAULT_KUGOU_URL = "http://127.0.0.1:13500"
+DEFAULT_KUGOU_COOKIE_FILE = "/home/pureworld/KuGouMusicApi/.kugou_cookies.txt"
+DEFAULT_KUGOU_REAL_IP = "114.114.114.114"
+
+
+def invalidate_kugou_config_cache() -> None:
+    with _cfg_lock:
+        _cfg_cache["ts"] = 0.0
+        _cfg_cache["val"] = None
+
+
+def get_kugou_binding(*, use_cache: bool = True) -> dict:
+    """Resolve effective KuGou external-source binding (DB config > env/fallback)."""
+    now = time.monotonic()
+    if use_cache:
+        with _cfg_lock:
+            if _cfg_cache["val"] is not None and (now - _cfg_cache["ts"]) < _CFG_TTL_SEC:
+                return dict(_cfg_cache["val"])
+
+    env_url = (os.environ.get("KUGOU_API_BASE_URL") or "").strip().rstrip("/")
+    env_cookie = (os.environ.get("KUGOU_COOKIES_FILE") or "").strip()
+    env_ip = (os.environ.get("KUGOU_REAL_IP") or "").strip()
+    env_enabled_raw = (os.environ.get("KUGOU_ENABLED") or "").strip().lower()
+
+    cfg_url = env_url
+    cfg_cookie = env_cookie
+    cfg_ip = env_ip
+    is_testing = False
     try:
         cfg = current_app.config
-        return (
-            (cfg.get("KUGOU_API_BASE_URL") or "http://127.0.0.1:13500").rstrip("/"),
-            cfg.get("KUGOU_COOKIES_FILE") or "/home/pureworld/KuGouMusicApi/.kugou_cookies.txt",
-            cfg.get("KUGOU_REAL_IP") or "114.114.114.114",
-        )
+        is_testing = bool(cfg.get("TESTING"))
+        cfg_url = (cfg.get("KUGOU_API_BASE_URL") or cfg_url or "").strip().rstrip("/")
+        cfg_cookie = (cfg.get("KUGOU_COOKIES_FILE") or cfg_cookie or "").strip()
+        cfg_ip = (cfg.get("KUGOU_REAL_IP") or cfg_ip or "").strip()
     except RuntimeError:
-        return (
-            (os.environ.get("KUGOU_API_BASE_URL") or "http://127.0.0.1:13500").rstrip("/"),
-            os.environ.get("KUGOU_COOKIES_FILE") or "/home/pureworld/KuGouMusicApi/.kugou_cookies.txt",
-            os.environ.get("KUGOU_REAL_IP") or "114.114.114.114",
-        )
+        pass
+
+    result = None
+    # 1. Check persistent DB binding first (allows live admin bind/unbind from Settings UI)
+    try:
+        from app.extensions import db
+        from app.models.external_source import ExternalSourceConfig
+
+        row = db.session.get(ExternalSourceConfig, "kugou")
+        if row is not None:
+            extra = row.extra_dict()
+            db_url = (row.base_url or "").strip().rstrip("/")
+            db_cookie = (extra.get("cookiesFile") or "").strip() or cfg_cookie or DEFAULT_KUGOU_COOKIE_FILE
+            db_ip = (extra.get("realIp") or "").strip() or cfg_ip or DEFAULT_KUGOU_REAL_IP
+            enabled = bool(row.enabled and db_url)
+            result = {
+                "enabled": enabled,
+                "bound": enabled,
+                "source": "db",
+                "baseUrl": db_url,
+                "cookiesFile": db_cookie,
+                "realIp": db_ip,
+            }
+    except Exception:
+        result = None
+
+    # 2. Fallback when no DB row has been saved yet:
+    #    - Explicit KUGOU_ENABLED=false disables immediately
+    #    - Testing or explicit KUGOU_API_BASE_URL or existing local cookie jar stays seamlessly enabled
+    #    - Clean open-source install with neither env var nor cookie jar defaults cleanly to unbound (enabled=False)
+    if result is None:
+        resolved_cookie = cfg_cookie or DEFAULT_KUGOU_COOKIE_FILE
+        resolved_ip = cfg_ip or DEFAULT_KUGOU_REAL_IP
+        has_local_cookie = bool(resolved_cookie and os.path.isfile(resolved_cookie))
+        if env_enabled_raw in ("0", "false", "no", "off"):
+            enabled = False
+            resolved_url = cfg_url
+        elif is_testing or cfg_url or has_local_cookie or env_enabled_raw in ("1", "true", "yes", "on"):
+            enabled = True
+            resolved_url = cfg_url or DEFAULT_KUGOU_URL
+        else:
+            enabled = False
+            resolved_url = ""
+        result = {
+            "enabled": enabled,
+            "bound": enabled,
+            "source": "env" if enabled else "none",
+            "baseUrl": resolved_url,
+            "cookiesFile": resolved_cookie,
+            "realIp": resolved_ip,
+        }
+
+    with _cfg_lock:
+        _cfg_cache["ts"] = now
+        _cfg_cache["val"] = dict(result)
+    return result
+
+
+def is_kugou_enabled() -> bool:
+    return bool(get_kugou_binding().get("enabled"))
+
+
+def _kugou_config():
+    b = get_kugou_binding()
+    return (
+        (b.get("baseUrl") or "").rstrip("/"),
+        b.get("cookiesFile") or DEFAULT_KUGOU_COOKIE_FILE,
+        b.get("realIp") or DEFAULT_KUGOU_REAL_IP,
+    )
 
 
 def load_cookie_header(cookie_file: str) -> str:
@@ -64,7 +157,12 @@ def load_cookie_header(cookie_file: str) -> str:
 
 
 def _kugou_get(path: str, params: dict | None = None, timeout: int = 15, with_cookie: bool = True) -> dict:
-    base_url, cookie_file, real_ip = _kugou_config()
+    b = get_kugou_binding()
+    if not b.get("enabled") or not b.get("baseUrl"):
+        raise RuntimeError("酷狗外部源未绑定")
+    base_url = b["baseUrl"].rstrip("/")
+    cookie_file = b.get("cookiesFile") or DEFAULT_KUGOU_COOKIE_FILE
+    real_ip = b.get("realIp") or DEFAULT_KUGOU_REAL_IP
     query = dict(params or {})
     if real_ip and "realIP" not in query:
         query["realIP"] = real_ip
@@ -76,6 +174,49 @@ def _kugou_get(path: str, params: dict | None = None, timeout: int = 15, with_co
     resp = requests.get(f"{base_url}{path}", params=query, headers=headers, timeout=timeout)
     resp.raise_for_status()
     return resp.json()
+
+
+def test_connection(base_url: str, cookies_file: str | None = None, real_ip: str | None = None) -> dict:
+    """Probe an arbitrary KuGouMusicApi base URL for reachability and optional cookie presence."""
+    clean_url = (base_url or "").strip().rstrip("/")
+    if not clean_url.startswith(("http://", "https://")):
+        return {
+            "online": False,
+            "hasSessionCookie": False,
+            "latencyMs": None,
+            "baseUrl": clean_url,
+            "error": "地址必须以 http:// 或 https:// 开头",
+        }
+    cookie_path = (cookies_file or "").strip() or DEFAULT_KUGOU_COOKIE_FILE
+    has_cookie = bool(load_cookie_header(cookie_path))
+    ip = (real_ip or "").strip() or DEFAULT_KUGOU_REAL_IP
+    start = time.monotonic()
+    try:
+        resp = requests.get(
+            f"{clean_url}/search/hot",
+            params={"realIP": ip} if ip else {},
+            headers={"Accept": "application/json"},
+            timeout=5,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        online = int(data.get("errcode", -1)) == 0 or int(data.get("status", 0)) == 1
+        latency_ms = int((time.monotonic() - start) * 1000)
+        return {
+            "online": online,
+            "hasSessionCookie": has_cookie,
+            "latencyMs": latency_ms,
+            "baseUrl": clean_url,
+            "error": None if online else "服务响应格式不符合 KuGouMusicApi",
+        }
+    except Exception as exc:
+        return {
+            "online": False,
+            "hasSessionCookie": has_cookie,
+            "latencyMs": None,
+            "baseUrl": clean_url,
+            "error": str(exc),
+        }
 
 
 def normalize_cover_url(raw: str | None, size: int = 480) -> str | None:
@@ -129,19 +270,27 @@ def _available_qualities_for_item(item: dict) -> list[str]:
 
 
 def check_status() -> dict:
-    base_url, cookie_file, _ = _kugou_config()
+    b = get_kugou_binding(use_cache=False)
+    base_url = b.get("baseUrl") or ""
+    cookie_file = b.get("cookiesFile") or DEFAULT_KUGOU_COOKIE_FILE
+    enabled = bool(b.get("enabled"))
     has_cookie = bool(load_cookie_header(cookie_file))
     online = False
     latency_ms = None
     error = None
-    start = time.monotonic()
-    try:
-        data = _kugou_get("/search/hot", timeout=6, with_cookie=False)
-        online = int(data.get("errcode", -1)) == 0 or int(data.get("status", 0)) == 1
-        latency_ms = int((time.monotonic() - start) * 1000)
-    except Exception as exc:
-        error = str(exc)
+    if enabled and base_url:
+        start = time.monotonic()
+        try:
+            data = _kugou_get("/search/hot", timeout=5, with_cookie=False)
+            online = int(data.get("errcode", -1)) == 0 or int(data.get("status", 0)) == 1
+            latency_ms = int((time.monotonic() - start) * 1000)
+        except Exception as exc:
+            error = str(exc)
+    else:
+        error = "未绑定外部源"
     return {
+        "enabled": enabled,
+        "bound": enabled,
         "online": online,
         "hasSessionCookie": has_cookie,
         "latencyMs": latency_ms,
@@ -155,7 +304,7 @@ def check_status() -> dict:
 
 def search_songs(keyword: str, page: int = 1, page_size: int = 20) -> dict:
     q = (keyword or "").strip()
-    if not q:
+    if not q or not is_kugou_enabled():
         return {"list": [], "pagination": {"page": 1, "pageSize": page_size, "total": 0, "hasNextPage": False}}
 
     page = max(1, int(page))
@@ -263,6 +412,8 @@ def _pick_lyric_candidate(candidates: list[dict], duration_ms: int = 0) -> dict 
 
 def fetch_kugou_lyrics(song_hash: str = "", keyword: str = "", duration_sec: int = 0) -> str | None:
     """Fetch timed LRC lyrics from KuGouMusicApi by hash and/or keyword (keywords param)."""
+    if not is_kugou_enabled():
+        return None
     clean_hash = (song_hash or "").strip()
     clean_kw = (keyword or "").strip()
     if not clean_hash and not clean_kw:
@@ -500,6 +651,14 @@ def resolve_accompaniment(
       2. `accompany_only`: KuGou `/audio/accompany/matching` -> `/song/url` official pure backing MP3.
       3. `dsp_only`: Graceful client-side real-time DSP vocal suppressor fallback.
     """
+    if not is_kugou_enabled():
+        return {
+            "mode": "dsp_only",
+            "url": None,
+            "backupUrls": [],
+            "label": "实时伴唱引擎",
+            "matched": None,
+        }
     h = (song_hash or "").strip()
     aid = (album_id or "").strip() or None
     aaid = (album_audio_id or "").strip() or None
@@ -722,6 +881,16 @@ def fetch_song_comments(
     page_size: int = 20,
 ) -> dict:
     """Fetch KuGou song comments (hot / topliked / newest) with automatic title+artist lookup."""
+    if not is_kugou_enabled():
+        return {
+            "count": 0,
+            "strCount": "0",
+            "sort": sort,
+            "page": page,
+            "hasMore": False,
+            "list": [],
+            "matched": None,
+        }
     h = (song_hash or "").strip()
     mix_id = (album_audio_id or "").strip()
     matched = None
@@ -824,6 +993,8 @@ def fetch_comment_replies(
     page_size: int = 20,
 ) -> dict:
     """Fetch nested floor replies for a KuGou song comment (/comment/floor)."""
+    if not is_kugou_enabled():
+        return {"count": 0, "page": 1, "hasMore": False, "list": []}
     sid = (special_id or "").strip()
     thread_id = (tid or "").strip()
     if not sid or not thread_id:

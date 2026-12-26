@@ -1217,4 +1217,96 @@ class MuseApiClient(
     suspend fun stopBatchScrape() {
         executeJson("POST", "/api/library/actions/scrape/stop")
     }
+
+    // --- External Music Sources (e.g. KuGouMusicApi) ---
+
+    @Immutable
+    data class ExternalSourceInfo(
+        val provider: String,
+        val name: String,
+        val subtitle: String,
+        val bound: Boolean,
+        val enabled: Boolean,
+        val online: Boolean,
+        val latencyMs: Int?,
+        val hasSessionCookie: Boolean,
+        val baseUrl: String = "",
+        val cookiesFile: String = "",
+        val defaultBaseUrl: String = "http://127.0.0.1:13500",
+        val error: String? = null
+    )
+
+    @Immutable
+    data class ExternalSourceTestResult(
+        val online: Boolean,
+        val latencyMs: Int?,
+        val hasSessionCookie: Boolean,
+        val baseUrl: String,
+        val error: String?
+    )
+
+    private fun parseExternalSourceInfo(o: JSONObject): ExternalSourceInfo = ExternalSourceInfo(
+        provider = o.optString("provider", "kugou"),
+        name = o.optString("name", "酷狗音乐"),
+        subtitle = o.optString("subtitle", ""),
+        bound = o.optBoolean("bound", false),
+        enabled = o.optBoolean("enabled", false),
+        online = o.optBoolean("online", false),
+        latencyMs = if (o.isNull("latencyMs")) null else o.optInt("latencyMs"),
+        hasSessionCookie = o.optBoolean("hasSessionCookie", false),
+        baseUrl = o.optString("baseUrl", ""),
+        cookiesFile = o.optString("cookiesFile", ""),
+        defaultBaseUrl = o.optString("defaultBaseUrl", "http://127.0.0.1:13500"),
+        error = o.optNullableString("error")
+    )
+
+    suspend fun getExternalSources(probe: Boolean = true): List<ExternalSourceInfo> {
+        val res = executeJson(
+            "GET",
+            "/api/external-sources",
+            query = mapOf("probe" to if (probe) "1" else "0")
+        )
+        val arr = res.optJSONObject("data")?.optJSONArray("list") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(::parseExternalSourceInfo) }
+    }
+
+    suspend fun testExternalSource(
+        provider: String,
+        baseUrl: String,
+        cookiesFile: String? = null
+    ): ExternalSourceTestResult {
+        val body = JSONObject().apply {
+            put("baseUrl", baseUrl.trim())
+            if (!cookiesFile.isNullOrBlank()) put("cookiesFile", cookiesFile.trim())
+        }
+        val res = executeJson("POST", "/api/external-sources/$provider/test", jsonBody = body)
+        val d = res.optJSONObject("data") ?: JSONObject()
+        return ExternalSourceTestResult(
+            online = d.optBoolean("online", false),
+            latencyMs = if (d.isNull("latencyMs")) null else d.optInt("latencyMs"),
+            hasSessionCookie = d.optBoolean("hasSessionCookie", false),
+            baseUrl = d.optString("baseUrl", baseUrl.trim()),
+            error = d.optNullableString("error")
+        )
+    }
+
+    suspend fun saveExternalSource(
+        provider: String,
+        baseUrl: String,
+        enabled: Boolean = true,
+        cookiesFile: String? = null
+    ): ExternalSourceInfo {
+        val body = JSONObject().apply {
+            put("enabled", enabled)
+            put("baseUrl", baseUrl.trim())
+            if (cookiesFile != null) put("cookiesFile", cookiesFile.trim())
+        }
+        val res = executeJson("PUT", "/api/external-sources/$provider", jsonBody = body)
+        return parseExternalSourceInfo(res.getJSONObject("data"))
+    }
+
+    suspend fun unbindExternalSource(provider: String): ExternalSourceInfo {
+        val res = executeJson("DELETE", "/api/external-sources/$provider")
+        return parseExternalSourceInfo(res.getJSONObject("data"))
+    }
 }

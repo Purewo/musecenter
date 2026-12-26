@@ -424,3 +424,64 @@ def test_kugou_comment_replies_endpoint(client, monkeypatch):
     assert d["list"][1]["content"] == "几年前的老图了"
     assert d["list"][1]["replyToUser"] == "星辰"
     assert d["list"][1]["replyToContent"] == "胡歌已婚"
+
+
+def test_external_sources_bind_test_unbind_and_short_circuit(client, admin_headers, monkeypatch):
+    # Test endpoint validates URL and calls kugou_client.test_connection
+    bad = client.post("/api/external-sources/kugou/test", json={"baseUrl": "ftp://bad"}, headers=admin_headers)
+    assert bad.status_code == 400
+
+    monkeypatch.setattr(
+        kugou_client,
+        "test_connection",
+        lambda url, cookies_file=None, real_ip=None: {
+            "online": True,
+            "hasSessionCookie": True,
+            "latencyMs": 14,
+            "baseUrl": url,
+            "error": None,
+        },
+    )
+
+    ok_test = client.post(
+        "/api/external-sources/kugou/test",
+        json={"baseUrl": "http://127.0.0.1:13500/"},
+        headers=admin_headers,
+    )
+    assert ok_test.status_code == 200
+    assert ok_test.get_json()["data"]["online"] is True
+    assert ok_test.get_json()["data"]["latencyMs"] == 14
+
+    # Bind KuGou external source
+    put_res = client.put(
+        "/api/external-sources/kugou",
+        json={"enabled": True, "baseUrl": "http://127.0.0.1:13500"},
+        headers=admin_headers,
+    )
+    assert put_res.status_code == 200
+    bound = put_res.get_json()["data"]
+    assert bound["bound"] is True
+    assert bound["baseUrl"] == "http://127.0.0.1:13500"
+    assert kugou_client.is_kugou_enabled() is True
+
+    # List endpoint exposes baseUrl to admin, hides baseUrl from anonymous users
+    admin_list = client.get("/api/external-sources?probe=0", headers=admin_headers).get_json()["data"]["list"]
+    assert admin_list[0]["baseUrl"] == "http://127.0.0.1:13500"
+    anon_list = client.get("/api/external-sources?probe=0").get_json()["data"]["list"]
+    assert "baseUrl" not in anon_list[0]
+    assert anon_list[0]["bound"] is True
+
+    # Unbind -> immediately short-circuits search/comments/accompany without any network call!
+    del_res = client.delete("/api/external-sources/kugou", headers=admin_headers)
+    assert del_res.status_code == 200
+    assert del_res.get_json()["data"]["bound"] is False
+    assert kugou_client.is_kugou_enabled() is False
+
+    def _fail_if_called(*args, **kwargs):
+        raise AssertionError("network should be short-circuited when unbound")
+
+    monkeypatch.setattr(kugou_client, "_kugou_get", _fail_if_called)
+    assert kugou_client.search_songs("周杰伦")["list"] == []
+    assert kugou_client.fetch_kugou_lyrics(keyword="稻香") is None
+    assert kugou_client.resolve_accompaniment(title="稻香")["mode"] == "dsp_only"
+    assert kugou_client.fetch_song_comments(title="稻香")["list"] == []

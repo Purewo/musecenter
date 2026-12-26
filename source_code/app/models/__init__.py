@@ -11,3 +11,4 @@ from .song_cover import SongCoverAsset
 from .play_count import SongPlayCount, PlayEvent
 from .search_history import SearchHistory
 from .agent import AgentToken, AgentAudit, AgentUploadSession
+from .external_source import ExternalSourceConfig

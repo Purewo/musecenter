@@ -51,7 +51,7 @@ def create_app(config_class=Config):
     init_mcp(app)
 
     with app.app_context():
-        from app.models import user, playlist, media, storage, metadata_audit, upload_history, scan_state, kugou_transfer, scrape_job  # noqa: F401
+        from app.models import user, playlist, media, storage, metadata_audit, upload_history, scan_state, kugou_transfer, scrape_job, external_source  # noqa: F401
 
         if app.config.get('AUTO_CREATE_SCHEMA', True):
             initialize_legacy_database()
@@ -149,6 +149,7 @@ def register_blueprints(app):
         "metadata_editor": "/api/library",
         "scraper": "/api/library",
         "kugou": "/api/kugou",
+        "external_sources": "/api/external-sources",
         "lyrics": "/api/lyrics",
         "player": "/api/player",
         "shares": "/api/shares",
