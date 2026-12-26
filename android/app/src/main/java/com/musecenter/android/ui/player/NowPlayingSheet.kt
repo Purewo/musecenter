@@ -347,42 +347,14 @@ fun NowPlayingFullScreen(
                         }
                     }
 
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    IconButton(
+                        onClick = { onOpenSongActions(song) },
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.1f))
                     ) {
-                        val accActive = playback.accompaniment.enabled
-                        IconButton(
-                            onClick = {
-                                showAccompanimentSheet = true
-                                if (!playback.accompaniment.enabled && !playback.accompaniment.isLoading) {
-                                    onEnableAccompaniment(null)
-                                }
-                            },
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(if (accActive) Color(0x44F43F5E) else Color.White.copy(alpha = 0.1f))
-                                .then(
-                                    if (accActive) Modifier.border(1.dp, Color(0xAAFB7185), CircleShape) else Modifier
-                                )
-                        ) {
-                            Icon(
-                                Icons.Rounded.Mic,
-                                contentDescription = "伴奏模式",
-                                tint = if (accActive) Color(0xFFFDA4AF) else Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = { onOpenSongActions(song) },
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.1f))
-                        ) {
-                            Icon(Icons.Rounded.MoreHoriz, contentDescription = "歌曲菜单", tint = Color.White, modifier = Modifier.size(22.dp))
-                        }
+                        Icon(Icons.Rounded.MoreHoriz, contentDescription = "歌曲菜单", tint = Color.White, modifier = Modifier.size(22.dp))
                     }
                 }
             }
@@ -604,17 +576,22 @@ fun NowPlayingFullScreen(
                         }
                     }
 
-                    // Lyrics toggle
+                    // Accompaniment / Karaoke Mode button (angled handheld mic, replacing redundant lyrics button!)
                     SculptedGlassIconButton(
-                        onClick = { showLyrics = !showLyrics },
+                        onClick = {
+                            showAccompanimentSheet = true
+                            if (!playback.accompaniment.enabled && !playback.accompaniment.isLoading) {
+                                onEnableAccompaniment(null)
+                            }
+                        },
                         size = 38.dp,
-                        highlighted = showLyrics,
-                        highlightColor = Color(0xFF3B82F6)
+                        highlighted = playback.accompaniment.enabled,
+                        highlightColor = Color(0xFFF43F5E)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Lyrics,
-                            contentDescription = "歌词",
-                            tint = if (showLyrics) Color(0xFF93C5FD) else Color.White.copy(alpha = 0.8f),
+                            imageVector = Icons.Rounded.MicExternalOn,
+                            contentDescription = "伴奏模式",
+                            tint = if (playback.accompaniment.enabled) Color(0xFFFDA4AF) else Color.White.copy(alpha = 0.84f),
                             modifier = Modifier.size(19.dp)
                         )
                     }
@@ -1230,7 +1207,7 @@ private fun TheaterNowPlayingLayout(
                     highlightColor = Color(0xFFF43F5E)
                 ) {
                     Icon(
-                        Icons.Rounded.Mic,
+                        Icons.Rounded.MicExternalOn,
                         contentDescription = "伴奏模式",
                         tint = if (playback.accompaniment.enabled) Color(0xFFFDA4AF) else Color.White.copy(alpha = 0.85f),
                         modifier = Modifier.size(if (compact) 17.dp else 18.dp)
@@ -2400,7 +2377,7 @@ private fun AccompanimentControlSheet(
                 .padding(horizontal = 20.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Header + Master Toggle
+            // Header + Master Toggle (clean, minimal, zero verbose sentences)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -2413,7 +2390,7 @@ private fun AccompanimentControlSheet(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(38.dp)
                             .clip(CircleShape)
                             .background(
                                 if (accompaniment.enabled) Color(0x38F43F5E) else Color.White.copy(alpha = 0.08f)
@@ -2424,44 +2401,37 @@ private fun AccompanimentControlSheet(
                             CircularProgressIndicator(color = Color(0xFFFDA4AF), strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
                         } else {
                             Icon(
-                                Icons.Rounded.Mic,
+                                Icons.Rounded.MicExternalOn,
                                 contentDescription = null,
                                 tint = if (accompaniment.enabled) Color(0xFFFDA4AF) else Color.White.copy(alpha = 0.72f),
                                 modifier = Modifier.size(20.dp)
                             )
                         }
                     }
-                    Column {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("伴奏模式", style = MaterialTheme.typography.titleLarge, color = Color.White)
-                            if (accompaniment.enabled && accompaniment.engineLabel.isNotBlank()) {
-                                val badgeBg = when (accompaniment.mode) {
-                                    "dual_mkv" -> Color(0x3310B981)
-                                    "accompany_only" -> Color(0x3338BDF8)
-                                    else -> Color(0x33F59E0B)
-                                }
-                                val badgeFg = when (accompaniment.mode) {
-                                    "dual_mkv" -> Color(0xFF6EE7B7)
-                                    "accompany_only" -> Color(0xFF7DD3FC)
-                                    else -> Color(0xFFFCD34D)
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(badgeBg)
-                                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                                ) {
-                                    Text(accompaniment.engineLabel, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = badgeFg)
-                                }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("伴奏模式", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                        if (accompaniment.isLoading) {
+                            Text("匹配中...", fontSize = 11.sp, color = Color(0xFF94A3B8))
+                        } else if (accompaniment.enabled && accompaniment.engineLabel.isNotBlank()) {
+                            val badgeBg = when (accompaniment.mode) {
+                                "dual_mkv" -> Color(0x3310B981)
+                                "accompany_only" -> Color(0x3338BDF8)
+                                else -> Color(0x33F59E0B)
+                            }
+                            val badgeFg = when (accompaniment.mode) {
+                                "dual_mkv" -> Color(0xFF6EE7B7)
+                                "accompany_only" -> Color(0xFF7DD3FC)
+                                else -> Color(0xFFFCD34D)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(badgeBg)
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(accompaniment.engineLabel, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = badgeFg)
                             }
                         }
-                        val sub = when {
-                            accompaniment.isLoading -> "正在匹配酷狗原厂伴奏分轨..."
-                            accompaniment.enabled && !accompaniment.matchedTitle.isNullOrBlank() ->
-                                "当前伴奏：${accompaniment.matchedTitle}${if (!accompaniment.matchedArtist.isNullOrBlank()) " · ${accompaniment.matchedArtist}" else ""}"
-                            else -> "人声比例无级调节 · 支持酷狗分轨与关键词换源"
-                        }
-                        Text(sub, fontSize = 11.5.sp, color = Color(0xFF94A3B8), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 Switch(
@@ -2482,25 +2452,19 @@ private fun AccompanimentControlSheet(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("人声比例", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            Text("人声", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
                             val pct = (accompaniment.vocalRatio * 100).roundToInt()
-                            val statusText = when {
-                                accompaniment.pureVocalOnly -> "纯清唱（仅人声）"
-                                pct == 0 -> "纯伴奏 · 0%"
-                                pct == 100 -> "原唱 · 100%"
-                                else -> "伴唱导唱 · $pct%"
-                            }
                             Text(
-                                text = statusText,
-                                style = MonoNumberStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold),
+                                text = if (accompaniment.pureVocalOnly) "纯清唱" else "$pct%",
+                                style = MonoNumberStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold),
                                 color = if (accompaniment.pureVocalOnly) Color(0xFFFDA4AF) else Color(0xFF93C5FD)
                             )
                         }
@@ -2516,14 +2480,6 @@ private fun AccompanimentControlSheet(
                             ),
                             modifier = Modifier.fillMaxWidth()
                         )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("纯伴奏", fontSize = 10.5.sp, color = Color(0xFF94A3B8))
-                            Text("原唱", fontSize = 10.5.sp, color = Color(0xFF94A3B8))
-                        }
 
                         // Quick Preset Pills
                         Row(
@@ -2588,7 +2544,7 @@ private fun AccompanimentControlSheet(
                 }
             }
 
-            // Expandable Keyword Search for Alternate KuGou Accompaniment Versions
+            // Compact Keyword Search Toggle
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2604,7 +2560,7 @@ private fun AccompanimentControlSheet(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Rounded.Search, contentDescription = null, tint = Color(0xFF93C5FD), modifier = Modifier.size(18.dp))
-                    Text("搜索换一个伴奏版本（关键词备选）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                    Text("换伴奏", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                 }
                 Icon(
                     if (showSearchBox) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
@@ -2622,7 +2578,7 @@ private fun AccompanimentControlSheet(
                     OutlinedTextField(
                         value = query,
                         onValueChange = { query = it },
-                        placeholder = { Text("输入歌名或歌手搜索备选伴奏...", color = Color(0xFF64748B), fontSize = 13.sp) },
+                        placeholder = { Text("输入关键词搜索...", color = Color(0xFF64748B), fontSize = 13.sp) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { runSearch(query) }),
@@ -2700,7 +2656,7 @@ private fun AccompanimentControlSheet(
                                         if (isCurrent) {
                                             Icon(Icons.Rounded.CheckCircle, contentDescription = "当前使用", tint = Color(0xFF34D399), modifier = Modifier.size(18.dp))
                                         } else {
-                                            Icon(Icons.Rounded.Mic, contentDescription = "切换此伴奏", tint = Color(0xFFFDA4AF), modifier = Modifier.size(18.dp))
+                                            Icon(Icons.Rounded.MicExternalOn, contentDescription = "切换此伴奏", tint = Color(0xFFFDA4AF), modifier = Modifier.size(18.dp))
                                         }
                                     }
                                 }
