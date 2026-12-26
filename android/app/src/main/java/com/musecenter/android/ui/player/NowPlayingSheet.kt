@@ -125,15 +125,6 @@ fun NowPlayingFullScreen(
     val currentFraction = if (isSeeking) seekFraction else (playback.positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
     val displayPositionMs = if (isSeeking) (seekFraction * durationMs).toLong() else playback.positionMs
 
-    val currentLyricLine = remember(playback.lyrics, playback.positionMs) {
-        val lines = playback.lyrics?.lines.orEmpty()
-        if (lines.isEmpty()) null
-        else {
-            val idx = activeLyricIndex(lines, playback.positionMs / 1000.0, 0.25)
-            lines.getOrNull(idx)?.text
-        }
-    }
-
     val fadePulse = rememberInfiniteTransition(label = "sleep_btn_pulse").animateFloat(
         initialValue = 0.5f, targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(550), RepeatMode.Reverse),
@@ -175,6 +166,7 @@ fun NowPlayingFullScreen(
                 fadePulseAlpha = fadePulse.value,
                 onCollapse = onCollapse,
                 onOpenModeSheet = { showModeSheet = true },
+                onSelectBackgroundMode = onSelectBackgroundMode,
                 onOpenSleepSheet = { showSleepSheet = true },
                 onOpenSongActions = { onOpenSongActions(song) },
                 onOpenQueue = { showQueueSheet = !showQueueSheet },
@@ -383,7 +375,19 @@ fun NowPlayingFullScreen(
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .fillMaxWidth(),
+                                        .fillMaxWidth()
+                                        .pointerInput(Unit) {
+                                            detectVerticalDragGestures(
+                                                onDragEnd = {
+                                                    if (dragOffsetY > 180f) onCollapse()
+                                                    dragOffsetY = 0f
+                                                },
+                                                onDragCancel = { dragOffsetY = 0f },
+                                                onVerticalDrag = { _, delta ->
+                                                    dragOffsetY = (dragOffsetY + delta).coerceAtLeast(0f)
+                                                }
+                                            )
+                                        },
                                     contentAlignment = Alignment.Center
                                 ) {
                                     PlaybackModeStage(
@@ -393,7 +397,8 @@ fun NowPlayingFullScreen(
                                         isPlaying = playback.isPlaying,
                                         isAudiblyReady = playback.isAudiblyReady,
                                         envelopeTheme = envelopeTheme,
-                                        dominantColor = dominantColor
+                                        dominantColor = dominantColor,
+                                        onSelectMode = onSelectBackgroundMode
                                     )
                                 }
 
@@ -1023,6 +1028,7 @@ private fun TheaterNowPlayingLayout(
     fadePulseAlpha: Float,
     onCollapse: () -> Unit,
     onOpenModeSheet: () -> Unit,
+    onSelectBackgroundMode: (BackgroundMode) -> Unit,
     onOpenSleepSheet: () -> Unit,
     onOpenSongActions: () -> Unit,
     onOpenQueue: () -> Unit,
@@ -1178,6 +1184,7 @@ private fun TheaterNowPlayingLayout(
                             isAudiblyReady = playback.isAudiblyReady,
                             envelopeTheme = envelopeTheme,
                             dominantColor = dominantColor,
+                            onSelectMode = onSelectBackgroundMode,
                             modifier = Modifier.fillMaxSize()
                         )
                     }

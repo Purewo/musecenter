@@ -2,19 +2,27 @@ package com.musecenter.android.ui.player
 
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.*
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.MusicNote
@@ -41,6 +49,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -55,6 +67,7 @@ import com.musecenter.android.player.VisualizerBus
 import com.musecenter.android.ui.components.*
 import kotlinx.coroutines.delay
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
@@ -254,6 +267,9 @@ private fun WindPetalsAmbient(
 
 /**
  * Renders the hero visual stage for all 8 MuseCenter playback background modes.
+ * Supports natural bidirectional horizontal swipe across the stage to cycle effects
+ * smoothly with rubber-band drag follow, haptic click, directional transition, and a
+ * brief floating mode HUD indicator.
  */
 @Composable
 fun PlaybackModeStage(
@@ -264,40 +280,264 @@ fun PlaybackModeStage(
     isAudiblyReady: Boolean,
     envelopeTheme: EnvelopeTheme,
     dominantColor: Color,
+    onSelectMode: ((BackgroundMode) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    AnimatedContent(
-        targetState = mode,
-        transitionSpec = { fadeIn(tween(350)) togetherWith fadeOut(tween(260)) },
-        label = "mode_stage",
+    val entries = BackgroundMode.entries
+    val currentModeState = rememberUpdatedState(mode)
+    val onSelectModeState = rememberUpdatedState(onSelectMode)
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val thresholdPx = with(density) { 62.dp.toPx() }
+    val previewStartPx = with(density) { 18.dp.toPx() }
+    val maxFollowPx = with(density) { 96.dp.toPx() }
+
+    var isDragging by remember { mutableStateOf(false) }
+    var rawDragX by remember { mutableFloatStateOf(0f) }
+    var crossedThreshold by remember { mutableStateOf(false) }
+    // +1 = swiped left (next), -1 = swiped right (previous), 0 = picker fade
+    var transitionDir by remember { mutableIntStateOf(0) }
+    var swipeHudTick by remember { mutableIntStateOf(0) }
+    var showSwipeConfirmHud by remember { mutableStateOf(false) }
+
+    LaunchedEffect(swipeHudTick) {
+        if (swipeHudTick > 0) {
+            showSwipeConfirmHud = true
+            delay(1500L)
+            showSwipeConfirmHud = false
+        }
+    }
+
+    LaunchedEffect(mode) {
+        if (transitionDir != 0) {
+            delay(380L)
+            transitionDir = 0
+        }
+    }
+
+    val animatedFollowX by animateFloatAsState(
+        targetValue = if (isDragging) (rawDragX * 0.48f).coerceIn(-maxFollowPx, maxFollowPx) else 0f,
+        animationSpec = if (isDragging) snap() else spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
+        label = "stage_swipe_x"
+    )
+    val dragProgress = (abs(rawDragX) / thresholdPx).coerceIn(0f, 1.3f)
+    val dragScale = if (isDragging) (1f - dragProgress * 0.045f).coerceAtLeast(0.93f) else 1f
+    val dragAlpha = if (isDragging) (1f - dragProgress * 0.22f).coerceAtLeast(0.72f) else 1f
+
+    val currentIdx = entries.indexOf(mode).coerceAtLeast(0)
+    val previewDelta = when {
+        isDragging && rawDragX <= -previewStartPx -> +1
+        isDragging && rawDragX >= previewStartPx -> -1
+        else -> 0
+    }
+    val previewMode = if (previewDelta != 0) {
+        entries[(currentIdx + previewDelta + entries.size) % entries.size]
+    } else null
+    val isReadyToCommit = isDragging && abs(rawDragX) >= thresholdPx
+
+    Box(
         modifier = modifier
-    ) { target ->
-        BoxWithConstraints(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center
-        ) {
-            val minDim = minOf(maxWidth, maxHeight)
-            val stageScale = when {
-                minDim < 320.dp -> (minDim / 320.dp).coerceIn(0.56f, 1f)
-                minDim > 420.dp -> (minDim / 390.dp).coerceAtMost(1.14f)
-                else -> 1f
-            }
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier.graphicsLayer {
-                    scaleX = stageScale
-                    scaleY = stageScale
+            .fillMaxSize()
+            .then(
+                if (onSelectMode != null) {
+                    Modifier.pointerInput(Unit) {
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                isDragging = true
+                                rawDragX = 0f
+                                crossedThreshold = false
+                            },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                rawDragX += dragAmount
+                                val nowCrossed = abs(rawDragX) >= thresholdPx
+                                if (nowCrossed && !crossedThreshold) {
+                                    crossedThreshold = true
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                } else if (!nowCrossed && crossedThreshold) {
+                                    crossedThreshold = false
+                                }
+                            },
+                            onDragEnd = {
+                                val delta = when {
+                                    rawDragX <= -thresholdPx -> +1
+                                    rawDragX >= thresholdPx -> -1
+                                    else -> 0
+                                }
+                                if (delta != 0) {
+                                    val idx = entries.indexOf(currentModeState.value).coerceAtLeast(0)
+                                    val next = entries[(idx + delta + entries.size) % entries.size]
+                                    transitionDir = delta
+                                    swipeHudTick += 1
+                                    onSelectModeState.value?.invoke(next)
+                                }
+                                isDragging = false
+                                rawDragX = 0f
+                                crossedThreshold = false
+                            },
+                            onDragCancel = {
+                                isDragging = false
+                                rawDragX = 0f
+                                crossedThreshold = false
+                            }
+                        )
+                    }
+                } else Modifier
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        AnimatedContent(
+            targetState = mode,
+            transitionSpec = {
+                val dir = transitionDir
+                if (dir > 0) {
+                    (slideInHorizontally(animationSpec = tween(340, easing = FastOutSlowInEasing)) { it / 3 } +
+                        fadeIn(tween(300)) +
+                        scaleIn(initialScale = 0.94f, animationSpec = tween(320))) togetherWith
+                        (slideOutHorizontally(animationSpec = tween(260, easing = FastOutSlowInEasing)) { -it / 3 } +
+                            fadeOut(tween(220)) +
+                            scaleOut(targetScale = 0.94f, animationSpec = tween(240)))
+                } else if (dir < 0) {
+                    (slideInHorizontally(animationSpec = tween(340, easing = FastOutSlowInEasing)) { -it / 3 } +
+                        fadeIn(tween(300)) +
+                        scaleIn(initialScale = 0.94f, animationSpec = tween(320))) togetherWith
+                        (slideOutHorizontally(animationSpec = tween(260, easing = FastOutSlowInEasing)) { it / 3 } +
+                            fadeOut(tween(220)) +
+                            scaleOut(targetScale = 0.94f, animationSpec = tween(240)))
+                } else {
+                    fadeIn(tween(350)) togetherWith fadeOut(tween(260))
                 }
+            },
+            label = "mode_stage",
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    translationX = animatedFollowX
+                    scaleX = dragScale
+                    scaleY = dragScale
+                    alpha = dragAlpha
+                }
+        ) { target ->
+            BoxWithConstraints(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
             ) {
-                when (target) {
-                    BackgroundMode.SQUARE -> SquareModeStage(song, coverFullUrl, isPlaying, dominantColor)
-                    BackgroundMode.PORTRAIT -> PortraitModeStage(song, coverFullUrl, isPlaying, isAiArt = false)
-                    BackgroundMode.RHYTHM -> RhythmModeStage(song, coverFullUrl, isPlaying)
-                    BackgroundMode.STARRY -> StarryPlanetModeStage(song, coverFullUrl, isPlaying)
-                    BackgroundMode.AI_ART -> PortraitModeStage(song, coverFullUrl, isPlaying, isAiArt = true)
-                    BackgroundMode.LYRICS -> WindLetterModeStage(song, coverFullUrl, isPlaying, isAudiblyReady, envelopeTheme)
-                    BackgroundMode.LIGHT_DISC -> LightDiscModeStage(song, coverFullUrl, isPlaying)
-                    BackgroundMode.VINYL -> VinylSleeveModeStage(song, coverFullUrl, isPlaying, isAudiblyReady)
+                val minDim = minOf(maxWidth, maxHeight)
+                val stageScale = when {
+                    minDim < 320.dp -> (minDim / 320.dp).coerceIn(0.56f, 1f)
+                    minDim > 420.dp -> (minDim / 390.dp).coerceAtMost(1.14f)
+                    else -> 1f
+                }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = stageScale
+                        scaleY = stageScale
+                    }
+                ) {
+                    when (target) {
+                        BackgroundMode.SQUARE -> SquareModeStage(song, coverFullUrl, isPlaying, dominantColor)
+                        BackgroundMode.PORTRAIT -> PortraitModeStage(song, coverFullUrl, isPlaying, isAiArt = false)
+                        BackgroundMode.RHYTHM -> RhythmModeStage(song, coverFullUrl, isPlaying)
+                        BackgroundMode.STARRY -> StarryPlanetModeStage(song, coverFullUrl, isPlaying)
+                        BackgroundMode.AI_ART -> PortraitModeStage(song, coverFullUrl, isPlaying, isAiArt = true)
+                        BackgroundMode.LYRICS -> WindLetterModeStage(song, coverFullUrl, isPlaying, isAudiblyReady, envelopeTheme)
+                        BackgroundMode.LIGHT_DISC -> LightDiscModeStage(song, coverFullUrl, isPlaying)
+                        BackgroundMode.VINYL -> VinylSleeveModeStage(song, coverFullUrl, isPlaying, isAudiblyReady)
+                    }
+                }
+            }
+        }
+
+        // Floating Swipe Mode Preview / Confirmation HUD Pill (auto-fades cleanly after 1.5s)
+        AnimatedVisibility(
+            visible = previewMode != null || showSwipeConfirmHud,
+            enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.92f, animationSpec = tween(180)),
+            exit = fadeOut(tween(260)) + scaleOut(targetScale = 0.94f, animationSpec = tween(240)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 8.dp)
+        ) {
+            if (previewMode != null) {
+                // Live swipe preview pill while finger is dragging
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(
+                            if (isReadyToCommit) Color(0xCC1E3A8A) else Color(0xB80F172A)
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = if (isReadyToCommit) Color(0xFF93C5FD) else Color.White.copy(alpha = 0.22f),
+                            shape = CircleShape
+                        )
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    if (previewDelta < 0) {
+                        Icon(
+                            Icons.Rounded.ChevronLeft,
+                            contentDescription = null,
+                            tint = if (isReadyToCommit) Color(0xFF93C5FD) else Color.White.copy(alpha = 0.72f),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Text(
+                        text = if (isReadyToCommit) "松手切换 · ${previewMode.label}" else previewMode.label,
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (previewDelta > 0) {
+                        Icon(
+                            Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = if (isReadyToCommit) Color(0xFF93C5FD) else Color.White.copy(alpha = 0.72f),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            } else {
+                // Brief post-swipe confirmation pill with 8-dot indicator
+                Column(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color(0xB80F172A))
+                        .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(18.dp))
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color(0xFF93C5FD), modifier = Modifier.size(13.dp))
+                        Text(
+                            text = mode.label,
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        entries.forEachIndexed { idx, _ ->
+                            val active = idx == currentIdx
+                            Box(
+                                modifier = Modifier
+                                    .width(if (active) 14.dp else 4.dp)
+                                    .height(4.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (active) Color(0xFF93C5FD) else Color.White.copy(alpha = 0.28f)
+                                    )
+                            )
+                        }
+                    }
                 }
             }
         }
