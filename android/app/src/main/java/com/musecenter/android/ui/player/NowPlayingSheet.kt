@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.musecenter.android.data.model.*
 import com.musecenter.android.data.repository.MuseRepository
 import com.musecenter.android.player.PlaybackUiState
@@ -83,6 +84,9 @@ fun NowPlayingFullScreen(
     val song = playback.currentSong ?: return
     val coverUrl = remember(song.coverUrl) { coverResolver(song.coverUrl) }
     val layout = LocalAdaptiveLayout.current
+    val savedLyricHashes by repo.prefs.savedLyricHashesFlow.collectAsStateWithLifecycle(initialValue = emptyMap())
+    val persistedSavedLyricHash = savedLyricHashes[song.id]
+    val isSongLyricsManuallySaved = playback.lyrics?.source.equals("Manual", ignoreCase = true)
 
     var showLyrics by remember(song.id) { mutableStateOf(false) }
     var showModeSheet by remember { mutableStateOf(false) }
@@ -160,6 +164,8 @@ fun NowPlayingFullScreen(
                 dominantColor = dominantColor,
                 isFavorite = isFavorite,
                 isAdmin = isAdmin,
+                isSongLyricsManuallySaved = isSongLyricsManuallySaved,
+                persistedSavedLyricHash = persistedSavedLyricHash,
                 compact = layout.isCompactLandscape,
                 showLyricSearch = showLyricSearchSidebar,
                 onSetShowLyricSearch = { showLyricSearchSidebar = it },
@@ -629,6 +635,8 @@ fun NowPlayingFullScreen(
                     song = song,
                     repo = repo,
                     isAdmin = isAdmin,
+                    isSongLyricsManuallySaved = isSongLyricsManuallySaved,
+                    persistedSavedHash = persistedSavedLyricHash,
                     currentLyricLine = currentLyricLine,
                     showPreviewStrip = true,
                     onSelectLyrics = { result ->
@@ -958,6 +966,8 @@ private fun TheaterNowPlayingLayout(
     dominantColor: Color,
     isFavorite: Boolean,
     isAdmin: Boolean,
+    isSongLyricsManuallySaved: Boolean,
+    persistedSavedLyricHash: String?,
     compact: Boolean,
     showLyricSearch: Boolean,
     onSetShowLyricSearch: (Boolean) -> Unit,
@@ -1305,6 +1315,8 @@ private fun TheaterNowPlayingLayout(
                     song = song,
                     repo = repo,
                     isAdmin = isAdmin,
+                    isSongLyricsManuallySaved = isSongLyricsManuallySaved,
+                    persistedSavedHash = persistedSavedLyricHash,
                     currentLyricLine = null,
                     showPreviewStrip = false,
                     onSelectLyrics = onPreviewLyrics,
@@ -1768,6 +1780,8 @@ private fun LyricSearchSidebar(
     song: Song,
     repo: MuseRepository,
     isAdmin: Boolean,
+    isSongLyricsManuallySaved: Boolean,
+    persistedSavedHash: String?,
     currentLyricLine: String?,
     showPreviewStrip: Boolean,
     onSelectLyrics: (LyricsResult) -> Unit,
@@ -1786,9 +1800,14 @@ private fun LyricSearchSidebar(
     var keyword by remember(song.id) { mutableStateOf(defaultKeyword) }
     var candidates by remember(song.id) { mutableStateOf<List<KugouSongItem>>(emptyList()) }
     var isSearching by remember(song.id) { mutableStateOf(false) }
-    var selectedHash by remember(song.id) { mutableStateOf<String?>(null) }
+    var selectedHash by remember(song.id) { mutableStateOf(if (isSongLyricsManuallySaved) persistedSavedHash else null) }
     var loadingHash by remember(song.id) { mutableStateOf<String?>(null) }
-    var savedCandidateHash by remember(song.id) { mutableStateOf<String?>(null) }
+    var savedCandidateHash by remember(song.id, persistedSavedHash, isSongLyricsManuallySaved) {
+        mutableStateOf(if (isSongLyricsManuallySaved) persistedSavedHash else null)
+    }
+    var optimisticHasSaved by remember(song.id, isSongLyricsManuallySaved) {
+        mutableStateOf(isSongLyricsManuallySaved)
+    }
     val lrcCacheByHash = remember(song.id) { mutableStateMapOf<String, LyricsResult>() }
     var searchError by remember(song.id) { mutableStateOf<String?>(null) }
 
@@ -1809,6 +1828,27 @@ private fun LyricSearchSidebar(
         performSearch(defaultKeyword)
     }
 
+    fun deleteSavedLyricsOptimistic() {
+        if (song.isKugouOnline || !isAdmin) return
+        val prevHash = savedCandidateHash
+        val prevHas = optimisticHasSaved
+        savedCandidateHash = null
+        optimisticHasSaved = false
+        scope.launch {
+            runCatching { repo.api.deleteManualLyrics(song.id) }
+                .onSuccess {
+                    repo.prefs.setSavedLyricHash(song.id, null)
+                    onLyricsDeleted()
+                    repo.emitToast("已删除云端保存的歌词", ToastStyle.INFO)
+                }
+                .onFailure { err ->
+                    savedCandidateHash = prevHash
+                    optimisticHasSaved = prevHas
+                    repo.emitToast(err.message ?: "删除歌词失败", ToastStyle.ERROR)
+                }
+        }
+    }
+
     fun toggleOptimisticCloudSave(item: KugouSongItem) {
         if (song.isKugouOnline) {
             repo.emitToast("在线曲目请先点歌名旁云朵转存到云盘后再保存歌词", ToastStyle.INFO)
@@ -1820,24 +1860,14 @@ private fun LyricSearchSidebar(
         }
         val wasSaved = savedCandidateHash == item.hash
         val previousSaved = savedCandidateHash
+        val previousHas = optimisticHasSaved
 
         if (wasSaved) {
-            // Optimistic delete: immediately revert to hollow white cloud!
-            savedCandidateHash = null
-            scope.launch {
-                runCatching { repo.api.deleteManualLyrics(song.id) }
-                    .onSuccess {
-                        onLyricsDeleted()
-                        repo.emitToast("已删除云端保存的歌词", ToastStyle.INFO)
-                    }
-                    .onFailure { err ->
-                        savedCandidateHash = previousSaved
-                        repo.emitToast(err.message ?: "删除歌词失败", ToastStyle.ERROR)
-                    }
-            }
+            deleteSavedLyricsOptimistic()
         } else {
             // Optimistic save: immediately light up solid emerald green cloud!
             savedCandidateHash = item.hash
+            optimisticHasSaved = true
             selectedHash = item.hash
             scope.launch {
                 val cached = lrcCacheByHash[item.hash]
@@ -1854,17 +1884,20 @@ private fun LyricSearchSidebar(
                 val lrc = fetched.lrcContent
                 if (fetched.status != "found" || lrc.isNullOrBlank()) {
                     savedCandidateHash = previousSaved
+                    optimisticHasSaved = previousHas
                     repo.emitToast("该版本暂无可用歌词，无法保存", ToastStyle.WARNING)
                     return@launch
                 }
                 onSelectLyrics(fetched)
                 runCatching { repo.api.saveManualLyrics(song.id, lrc) }
                     .onSuccess {
+                        repo.prefs.setSavedLyricHash(song.id, item.hash)
                         onLyricsSaved(lrc)
                         repo.emitToast("歌词已永久保存到云端", ToastStyle.SUCCESS)
                     }
                     .onFailure { err ->
                         savedCandidateHash = previousSaved
+                        optimisticHasSaved = previousHas
                         repo.emitToast(err.message ?: "保存歌词失败", ToastStyle.ERROR)
                     }
             }
@@ -1943,6 +1976,48 @@ private fun LyricSearchSidebar(
                 ),
                 modifier = Modifier.fillMaxWidth()
             )
+
+            // Clear Saved Cloud Lyrics Status Strip (never misleads user after reopening or re-searching!)
+            if (optimisticHasSaved && !song.isKugouOnline) {
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0x2234D399),
+                    border = BorderStroke(1.dp, Color(0x5534D399)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.Rounded.Cloud, contentDescription = null, tint = Color(0xFF34D399), modifier = Modifier.size(16.dp))
+                            Text(
+                                text = "当前歌曲已保存云端歌词",
+                                color = Color(0xFF6EE7B7),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        if (isAdmin) {
+                            Text(
+                                text = "删除",
+                                color = Color(0xFFFB7185),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { deleteSavedLyricsOptimistic() }
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+            }
 
             // Live 1-line preview strip only on Phone Portrait (Tablet/Landscape shows full unobstructed lyrics right beside!)
             if (showPreviewStrip && selectedHash != null && !currentLyricLine.isNullOrBlank()) {

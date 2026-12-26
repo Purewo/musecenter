@@ -28,6 +28,7 @@ class AppPreferences(private val context: Context) {
         val BACKGROUND_MODE = stringPreferencesKey("background_mode")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val PLAY_MODE = stringPreferencesKey("play_mode")
+        val SAVED_LYRIC_HASHES = stringPreferencesKey("saved_lyric_hashes")
     }
 
     val serverUrlFlow: Flow<String> = context.dataStore.data.map {
@@ -75,6 +76,20 @@ class AppPreferences(private val context: Context) {
             PlayMode.SINGLE_LOOP.name -> PlayMode.SINGLE_LOOP
             else -> PlayMode.SEQUENCE
         }
+    }
+
+    val savedLyricHashesFlow: Flow<Map<String, String>> = context.dataStore.data.map { prefs ->
+        val raw = prefs[Keys.SAVED_LYRIC_HASHES].orEmpty()
+        if (raw.isBlank()) emptyMap()
+        else runCatching {
+            val obj = JSONObject(raw)
+            buildMap {
+                obj.keys().forEach { k ->
+                    val v = obj.optString(k)
+                    if (v.isNotBlank()) put(k, v)
+                }
+            }
+        }.getOrDefault(emptyMap())
     }
 
     suspend fun getServerUrl(): String = serverUrlFlow.first()
@@ -130,6 +145,19 @@ class AppPreferences(private val context: Context) {
 
     suspend fun setPlayMode(mode: PlayMode) {
         context.dataStore.edit { it[Keys.PLAY_MODE] = mode.name }
+    }
+
+    suspend fun setSavedLyricHash(songId: String, hash: String?) {
+        context.dataStore.edit { prefs ->
+            val obj = runCatching { JSONObject(prefs[Keys.SAVED_LYRIC_HASHES].orEmpty()) }
+                .getOrElse { JSONObject() }
+            if (hash.isNullOrBlank()) {
+                obj.remove(songId)
+            } else {
+                obj.put(songId, hash)
+            }
+            prefs[Keys.SAVED_LYRIC_HASHES] = obj.toString()
+        }
     }
 
     companion object {
