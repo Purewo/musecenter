@@ -124,6 +124,7 @@ private fun MuseCenterRoot(
     var currentTab by remember { mutableStateOf(MainTab.HOME) }
     var libraryInitialTab by remember { mutableStateOf(LibraryTab.PLAYLISTS) }
     var openAccompanimentSignal by remember { mutableIntStateOf(0) }
+    var openSleepTimerSignal by remember { mutableIntStateOf(0) }
     var themeEffectTarget by remember { mutableStateOf<ThemeMode?>(null) }
     var themeEffectTick by remember { mutableIntStateOf(0) }
     fun selectThemeWithEffect(mode: ThemeMode) {
@@ -502,6 +503,7 @@ private fun MuseCenterRoot(
                             onSetSleepEndOfTrack = { player.setSleepTimerEndOfTrack() },
                             onCancelSleepTimer = { player.cancelSleepTimer() },
                             openAccompanimentSignal = openAccompanimentSignal,
+                            openSleepTimerSignal = openSleepTimerSignal,
                             onEnableAccompaniment = { candidate -> player.enableAccompaniment(candidate) },
                             onDisableAccompaniment = { player.disableAccompaniment() },
                             onSetVocalRatio = { ratio -> player.setVocalRatio(ratio) },
@@ -539,6 +541,12 @@ private fun MuseCenterRoot(
                     }
                     onSetPlayerExpanded(true)
                     openAccompanimentSignal += 1
+                },
+                onOpenSleepTimer = {
+                    if (playback.currentSong != null) {
+                        onSetPlayerExpanded(true)
+                    }
+                    openSleepTimerSignal += 1
                 },
                 onRemoveFromPlaylist = if (plId != null) {
                     {

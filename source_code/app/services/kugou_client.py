@@ -621,3 +621,160 @@ def resolve_accompaniment(
         "label": "实时伴唱引擎",
         "matched": matched,
     }
+
+
+COMMENT_CODE = "fc4be23b4e972707f36b8a828a93ba8a"
+
+
+def _format_comment_count(count: int, raw_str: str = "") -> str:
+    if raw_str:
+        return raw_str.strip()
+    if count >= 10000:
+        return f"{count / 10000:.1f}w".replace(".0w", "w")
+    if count >= 1000:
+        return "999+"
+    return str(max(0, count))
+
+
+def _normalize_comment_item(raw: dict) -> dict | None:
+    if not isinstance(raw, dict):
+        return None
+    content = (raw.get("content") or "").strip()
+    imgs = []
+    for img in (raw.get("images") or []):
+        if isinstance(img, dict):
+            u = (img.get("url") or "").strip()
+            if u.startswith("http://"):
+                u = "https://" + u[len("http://"):]
+            if u.startswith("https://"):
+                imgs.append(u)
+    if not content and not imgs:
+        return None
+    like_obj = raw.get("like") if isinstance(raw.get("like"), dict) else {}
+    like_count = int(like_obj.get("count") or like_obj.get("likenum") or 0)
+    avatar = (raw.get("user_pic") or "").strip()
+    if avatar.startswith("http://"):
+        avatar = "https://" + avatar[len("http://"):]
+    location = (raw.get("location") or "").strip()
+    if not location:
+        ext_raw = raw.get("extdata")
+        if isinstance(ext_raw, str) and ext_raw.startswith("{"):
+            try:
+                import json
+                location = (json.loads(ext_raw).get("city") or "").strip()
+            except Exception:
+                location = ""
+    return {
+        "id": str(raw.get("id") or ""),
+        "content": content,
+        "userName": (raw.get("user_name") or "酷狗乐迷").strip(),
+        "userAvatar": avatar or None,
+        "likeCount": like_count,
+        "replyCount": int(raw.get("reply_num") or 0),
+        "addTime": (raw.get("addtime") or "").strip(),
+        "location": location.removesuffix("市"),
+        "images": imgs[:4],
+    }
+
+
+def fetch_song_comments(
+    *,
+    song_hash: str | None = None,
+    album_audio_id: str | None = None,
+    title: str = "",
+    artist: str = "",
+    sort: str = "hot",
+    page: int = 1,
+    page_size: int = 20,
+) -> dict:
+    """Fetch KuGou song comments (hot / topliked / newest) with automatic title+artist lookup."""
+    h = (song_hash or "").strip()
+    mix_id = (album_audio_id or "").strip()
+    matched = None
+
+    if not mix_id:
+        kw = f"{title} {artist}".strip()
+        if kw:
+            try:
+                sr = search_songs(kw, page=1, page_size=5)
+                candidates = sr.get("list") or []
+                if candidates:
+                    best = candidates[0]
+                    h = h or (best.get("hash") or "").strip()
+                    mix_id = str(best.get("albumAudioId") or "").strip()
+                    matched = {
+                        "hash": h,
+                        "albumAudioId": mix_id,
+                        "title": best.get("title") or title,
+                        "artist": best.get("artist") or artist,
+                    }
+            except Exception:
+                pass
+
+    if not mix_id:
+        return {
+            "count": 0,
+            "strCount": "0",
+            "sort": sort,
+            "page": page,
+            "hasMore": False,
+            "list": [],
+            "matched": matched,
+        }
+
+    safe_page = max(1, int(page))
+    safe_size = max(1, min(50, int(page_size)))
+    norm_sort = sort if sort in ("hot", "topliked", "newest") else "hot"
+
+    base_params = {
+        "mixsongid": mix_id,
+        "code": COMMENT_CODE,
+        "page": safe_page,
+        "pagesize": safe_size,
+    }
+    if h:
+        base_params["hash"] = h
+
+    endpoints = {
+        "hot": ["/comment/music/main", "/comment/music"],
+        "topliked": ["/comment/rank/topliked", "/comment/music/main", "/comment/music"],
+        "newest": ["/comment/rank/newest", "/comment/music"],
+    }[norm_sort]
+
+    data = None
+    for ep in endpoints:
+        try:
+            r = _kugou_get(ep, base_params, timeout=12, with_cookie=True)
+            if int(r.get("status") or 0) == 1 and isinstance(r.get("list"), list):
+                data = r
+                break
+        except Exception:
+            continue
+
+    if not data:
+        return {
+            "count": 0,
+            "strCount": "0",
+            "sort": norm_sort,
+            "page": safe_page,
+            "hasMore": False,
+            "list": [],
+            "matched": matched,
+        }
+
+    raw_list = data.get("list") or []
+    items = [item for item in (_normalize_comment_item(r) for r in raw_list) if item is not None]
+    total = int(data.get("count") or data.get("combine_count") or len(items))
+    str_count = _format_comment_count(total, str(data.get("str_count") or ""))
+    max_page = int(data.get("maxPage") or 0)
+    has_more = (safe_page < max_page) if max_page > 0 else (len(raw_list) >= safe_size)
+
+    return {
+        "count": total,
+        "strCount": str_count,
+        "sort": norm_sort,
+        "page": safe_page,
+        "hasMore": has_more,
+        "list": items,
+        "matched": matched,
+    }

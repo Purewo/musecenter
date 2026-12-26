@@ -96,6 +96,37 @@ def kugou_accompany():
         return api_error(f"伴奏解析失败: {exc}", code=50200, http_status=502)
 
 
+@bp.route("/comments", methods=["GET"])
+def kugou_comments():
+    song_hash = (request.args.get("hash") or "").strip() or None
+    album_audio_id = (request.args.get("albumAudioId") or request.args.get("mixsongid") or "").strip() or None
+    title = (request.args.get("title") or "").strip()
+    artist = (request.args.get("artist") or "").strip()
+    sort = (request.args.get("sort") or "hot").strip().lower()
+    try:
+        page = int(request.args.get("page", 1))
+        page_size = int(request.args.get("pageSize", 20))
+    except ValueError:
+        return api_error("invalid pagination parameters", code=BizCode.PARAM_ERROR, http_status=400)
+
+    if not any([album_audio_id, song_hash, title]):
+        return api_error("albumAudioId, hash or title is required", code=BizCode.PARAM_ERROR, http_status=400)
+
+    try:
+        result = kugou_client.fetch_song_comments(
+            song_hash=song_hash,
+            album_audio_id=album_audio_id,
+            title=title,
+            artist=artist,
+            sort=sort,
+            page=page,
+            page_size=page_size,
+        )
+        return api_response(data=result)
+    except Exception as exc:
+        return api_error(f"评论加载失败: {exc}", code=50200, http_status=502)
+
+
 @bp.route("/transfer", methods=["POST"])
 @require_role("admin")
 def kugou_transfer():

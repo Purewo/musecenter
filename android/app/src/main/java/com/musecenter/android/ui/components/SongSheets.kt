@@ -61,6 +61,7 @@ fun SongActionBottomSheet(
     onAddToQueue: () -> Unit,
     onToggleFavorite: () -> Unit,
     onOpenAccompaniment: () -> Unit,
+    onOpenSleepTimer: (() -> Unit)? = null,
     onRemoveFromPlaylist: (() -> Unit)?,
     onSongMetadataUpdated: (Song) -> Unit,
     onLyricsUpdated: () -> Unit
@@ -82,6 +83,9 @@ fun SongActionBottomSheet(
         add(SongActionItem("下一首播放", Icons.Rounded.QueuePlayNext, Color(0xFF8B5CF6), Color(0x248B5CF6)) { onPlayNext(); onDismiss() })
         add(SongActionItem("加入队列", Icons.AutoMirrored.Rounded.PlaylistPlay, Color(0xFF0EA5E9), Color(0x240EA5E9)) { onAddToQueue(); onDismiss() })
         add(SongActionItem("伴奏模式", Icons.Rounded.MicExternalOn, Color(0xFF38BDF8), Color(0x2438BDF8)) { onOpenAccompaniment(); onDismiss() })
+        if (onOpenSleepTimer != null) {
+            add(SongActionItem("睡眠定时", Icons.Rounded.Bedtime, Color(0xFF60A5FA), Color(0x2460A5FA)) { onOpenSleepTimer(); onDismiss() })
+        }
         if (song.isKugouOnline) {
             add(SongActionItem("转存到云盘", Icons.Rounded.CloudUpload, Color(0xFF2563EB), Color(0x242563EB)) {
                 if (!isAdmin) {

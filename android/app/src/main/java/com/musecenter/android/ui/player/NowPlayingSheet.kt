@@ -14,11 +14,15 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.window.Dialog
+import coil3.compose.AsyncImage
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -48,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.musecenter.android.data.model.*
+import com.musecenter.android.data.network.MuseApiClient
 import com.musecenter.android.data.repository.MuseRepository
 import com.musecenter.android.player.AccompanimentState
 import com.musecenter.android.player.PlaybackUiState
@@ -85,6 +90,7 @@ fun NowPlayingFullScreen(
     onSetSleepEndOfTrack: () -> Unit,
     onCancelSleepTimer: () -> Unit,
     openAccompanimentSignal: Int = 0,
+    openSleepTimerSignal: Int = 0,
     onEnableAccompaniment: (KugouSongItem?) -> Unit,
     onDisableAccompaniment: () -> Unit,
     onSetVocalRatio: (Float) -> Unit,
@@ -102,8 +108,31 @@ fun NowPlayingFullScreen(
     var showQueueSheet by remember { mutableStateOf(false) }
     var showSleepSheet by remember { mutableStateOf(false) }
     var showAccompanimentSheet by remember { mutableStateOf(false) }
+    var showCommentsSheet by remember(song.id) { mutableStateOf(false) }
     var showLyricSearchSidebar by remember(song.id) { mutableStateOf(false) }
     var showTransferDialog by remember(song.id) { mutableStateOf(false) }
+
+    // Background-prefetch page 1 of hot comments so the count badge appears right away & opening the sheet is instant
+    var prefetchedComments by remember(song.id) { mutableStateOf<MuseApiClient.SongCommentsPage?>(null) }
+    LaunchedEffect(song.id) {
+        prefetchedComments = null
+        runCatching {
+            repo.api.getSongComments(
+                hash = song.kugouHash,
+                albumAudioId = song.kugouAlbumAudioId,
+                title = song.displayTitle,
+                artist = song.displayArtist,
+                sort = "hot",
+                page = 1,
+                pageSize = 20
+            )
+        }.onSuccess { page ->
+            prefetchedComments = page
+        }
+    }
+    val commentBadgeText = remember(prefetchedComments) {
+        formatCommentCountBadge(prefetchedComments?.count ?: 0, prefetchedComments?.strCount)
+    }
 
     LaunchedEffect(openAccompanimentSignal) {
         if (openAccompanimentSignal > 0) {
@@ -111,6 +140,12 @@ fun NowPlayingFullScreen(
             if (!playback.accompaniment.enabled && !playback.accompaniment.isLoading) {
                 onEnableAccompaniment(null)
             }
+        }
+    }
+
+    LaunchedEffect(openSleepTimerSignal) {
+        if (openSleepTimerSignal > 0) {
+            showSleepSheet = true
         }
     }
 
@@ -197,7 +232,7 @@ fun NowPlayingFullScreen(
                 displayPositionMs = displayPositionMs,
                 durationMs = durationMs,
                 fadePulseAlpha = fadePulse.value,
-                onCollapse = onCollapse,
+                commentBadge = commentBadgeText,
                 onOpenModeSheet = { showModeSheet = true },
                 onSelectBackgroundMode = onSelectBackgroundMode,
                 onOpenAccompanimentSheet = {
@@ -208,6 +243,7 @@ fun NowPlayingFullScreen(
                     }
                 },
                 onLongPressAccompaniment = { showAccompanimentSheet = true },
+                onOpenCommentsSheet = { showCommentsSheet = true },
                 onOpenSleepSheet = { showSleepSheet = true },
                 onOpenSongActions = { onOpenSongActions(song) },
                 onOpenQueue = { showQueueSheet = !showQueueSheet },
@@ -265,87 +301,95 @@ fun NowPlayingFullScreen(
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.28f))
                 )
-                Row(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
                 ) {
-                    IconButton(
-                        onClick = { handleStepBack() },
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.1f))
-                    ) {
-                        AnimatedContent(
-                            targetState = showLyrics || showLyricSearchSidebar,
-                            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(150)) },
-                            label = "portrait_nav_icon"
-                        ) { inSubView ->
-                            if (inSubView) {
-                                Icon(
-                                    Icons.AutoMirrored.Rounded.ArrowBack,
-                                    contentDescription = "返回上一层",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(21.dp)
-                                )
-                            } else {
-                                Icon(
-                                    Icons.Rounded.KeyboardArrowDown,
-                                    contentDescription = "收起",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(26.dp)
-                                )
+                    // Top-left: Show Back arrow ONLY in Lyrics/Search subviews; when on disc view show active Sleep Timer pill if running, else keep clean!
+                    Box(modifier = Modifier.align(Alignment.CenterStart)) {
+                        when {
+                            showLyrics || showLyricSearchSidebar -> {
+                                IconButton(
+                                    onClick = { handleStepBack() },
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.1f))
+                                ) {
+                                    Icon(
+                                        Icons.AutoMirrored.Rounded.ArrowBack,
+                                        contentDescription = "返回上一层",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
+                            }
+                            playback.sleepTimer.isActive -> {
+                                Row(
+                                    modifier = Modifier
+                                        .alpha(if (playback.sleepTimer.isFadingOut) fadePulse.value else 1f)
+                                        .shadow(10.dp, CircleShape, spotColor = Color(0xFF3B82F6))
+                                        .clip(CircleShape)
+                                        .background(Brush.verticalGradient(listOf(Color(0xFF3B82F6), Color(0xFF1D4ED8))))
+                                        .border(1.dp, Color.White.copy(alpha = 0.3f), CircleShape)
+                                        .bouncyClickable(pressedScale = 0.93f) { showSleepSheet = true }
+                                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Bedtime, contentDescription = "睡眠定时", tint = Color.White, modifier = Modifier.size(13.dp))
+                                    Text(playback.sleepTimer.compactLabel(), style = MonoNumberStyle.copy(fontSize = 11.sp, color = Color.White))
+                                }
                             }
                         }
                     }
 
-                    // Center Top Pill: 8-Mode Stage Picker on artwork view <-> "搜索匹配歌词" pill when viewing lyrics!
-                    AnimatedContent(
-                        targetState = showLyrics,
-                        transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(180)) },
-                        label = "portrait_top_pill"
-                    ) { inLyrics ->
-                        if (inLyrics) {
-                            Row(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.14f))
-                                    .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
-                                    .clickable { showLyricSearchSidebar = true }
-                                    .padding(horizontal = 16.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(Icons.Rounded.Search, contentDescription = null, tint = Color(0xFF93C5FD), modifier = Modifier.size(15.dp))
-                                Text(
-                                    text = "搜索匹配歌词",
-                                    color = Color.White,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        } else {
-                            Row(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.12f))
-                                    .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
-                                    .clickable { showModeSheet = true }
-                                    .padding(horizontal = 14.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color(0xFF93C5FD), modifier = Modifier.size(15.dp))
-                                Text(
-                                    text = playback.backgroundMode.label,
-                                    color = Color.White,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Icon(Icons.Rounded.ExpandMore, contentDescription = null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(15.dp))
+                    // Center Top Pill: Minimal 8-Mode Stage Picker (no trailing chevron!) <-> "搜索匹配歌词" pill when viewing lyrics
+                    Box(modifier = Modifier.align(Alignment.Center)) {
+                        AnimatedContent(
+                            targetState = showLyrics,
+                            transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(180)) },
+                            label = "portrait_top_pill"
+                        ) { inLyrics ->
+                            if (inLyrics) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.14f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                                        .clickable { showLyricSearchSidebar = true }
+                                        .padding(horizontal = 16.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Search, contentDescription = null, tint = Color(0xFF93C5FD), modifier = Modifier.size(15.dp))
+                                    Text(
+                                        text = "搜索匹配歌词",
+                                        color = Color.White,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.12f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+                                        .clickable { showModeSheet = true }
+                                        .padding(horizontal = 15.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color(0xFF93C5FD), modifier = Modifier.size(15.dp))
+                                    Text(
+                                        text = playback.backgroundMode.label,
+                                        color = Color.White,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
                     }
@@ -353,6 +397,7 @@ fun NowPlayingFullScreen(
                     IconButton(
                         onClick = { onOpenSongActions(song) },
                         modifier = Modifier
+                            .align(Alignment.CenterEnd)
                             .size(40.dp)
                             .clip(CircleShape)
                             .background(Color.White.copy(alpha = 0.1f))
@@ -549,35 +594,16 @@ fun NowPlayingFullScreen(
                     )
                 }
 
-                // Sleep Timer Pill / Tactile Glass Icon
+                // Golden Trio beside Metadata: Comments (💬 + count) · Accompaniment Mic (🎤) · Favorite (❤️)
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (playback.sleepTimer.isActive) {
-                        Row(
-                            modifier = Modifier
-                                .alpha(if (playback.sleepTimer.isFadingOut) fadePulse.value else 1f)
-                                .shadow(10.dp, CircleShape, spotColor = Color(0xFF3B82F6))
-                                .clip(CircleShape)
-                                .background(Brush.verticalGradient(listOf(Color(0xFF3B82F6), Color(0xFF1D4ED8))))
-                                .border(1.dp, Color.White.copy(alpha = 0.3f), CircleShape)
-                                .bouncyClickable(pressedScale = 0.93f) { showSleepSheet = true }
-                                .padding(horizontal = 10.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(Icons.Rounded.Bedtime, contentDescription = "睡眠定时", tint = Color.White, modifier = Modifier.size(14.dp))
-                            Text(playback.sleepTimer.compactLabel(), style = MonoNumberStyle.copy(fontSize = 11.sp, color = Color.White))
-                        }
-                    } else {
-                        SculptedGlassIconButton(
-                            onClick = { showSleepSheet = true },
-                            size = 38.dp
-                        ) {
-                            Icon(Icons.Rounded.Bedtime, contentDescription = "睡眠定时", tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(19.dp))
-                        }
-                    }
+                    CommentCountGlassButton(
+                        badgeText = commentBadgeText,
+                        size = 38.dp,
+                        onClick = { showCommentsSheet = true }
+                    )
 
                     // Accompaniment / Karaoke Mode button: 1-tap starts directly with calm breathing blue aura!
                     // Tap again while active (or long-press anytime) to open ratio/search control sheet.
@@ -907,6 +933,17 @@ fun NowPlayingFullScreen(
         )
     }
 
+    // --- KuGou Song Comments Sheet (Hot / Top Liked / Newest + Avatars + Photos + Pagination) ---
+    if (showCommentsSheet) {
+        SongCommentsSheet(
+            song = song,
+            repo = repo,
+            initialHotPage = prefetchedComments,
+            onHotPageLoaded = { page -> prefetchedComments = page },
+            onDismiss = { showCommentsSheet = false }
+        )
+    }
+
     // --- Sleep Timer Bottom Sheet ---
     if (showSleepSheet) {
         var customMinutes by remember { mutableStateOf("") }
@@ -1206,11 +1243,12 @@ private fun TheaterNowPlayingLayout(
     displayPositionMs: Long,
     durationMs: Long,
     fadePulseAlpha: Float,
-    onCollapse: () -> Unit,
+    commentBadge: String?,
     onOpenModeSheet: () -> Unit,
     onSelectBackgroundMode: (BackgroundMode) -> Unit,
     onOpenAccompanimentSheet: () -> Unit,
     onLongPressAccompaniment: () -> Unit,
+    onOpenCommentsSheet: () -> Unit,
     onOpenSleepSheet: () -> Unit,
     onOpenSongActions: () -> Unit,
     onOpenQueue: () -> Unit,
@@ -1252,21 +1290,28 @@ private fun TheaterNowPlayingLayout(
                 bottom = if (compact) 6.dp else 12.dp
             )
     ) {
-        // Top Header Bar: Collapse (left), "播放 | 歌词" Capsule (dead-center!), Icon Trio (top-right!)
+        // Top Header Bar: Active Sleep Timer Pill (left, only when active), "播放 | 歌词" Capsule (dead-center!), Top-right Icons (💬 🎤 ✨ ⋯)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(end = if (showLyricSearch) 8.dp else 0.dp)
         ) {
-            IconButton(
-                onClick = onCollapse,
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .size(if (compact) 34.dp else 40.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.1f))
-            ) {
-                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "收起", tint = Color.White, modifier = Modifier.size(if (compact) 22.dp else 26.dp))
+            if (playback.sleepTimer.isActive) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .alpha(if (playback.sleepTimer.isFadingOut) fadePulseAlpha else 1f)
+                        .clip(CircleShape)
+                        .background(Brush.verticalGradient(listOf(Color(0xFF3B82F6), Color(0xFF1D4ED8))))
+                        .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+                        .clickable(onClick = onOpenSleepSheet)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(Icons.Rounded.Bedtime, contentDescription = "睡眠定时", tint = Color.White, modifier = Modifier.size(13.dp))
+                    Text(playback.sleepTimer.compactLabel(), style = MonoNumberStyle.copy(fontSize = 10.5.sp, color = Color.White))
+                }
             }
 
             // Dead-center "播放 | 歌词" Segmented Capsule (no count!)
@@ -1298,12 +1343,18 @@ private fun TheaterNowPlayingLayout(
                 }
             }
 
-            // Top-right: Icon-only Accompaniment Mic + Visual Stage Mode Picker + Sleep Timer + Song Menu
+            // Top-right: Comments + Accompaniment Mic + Visual Stage Mode Picker + Song Menu (Sleep Timer lives in ⋯)
             Row(
                 modifier = Modifier.align(Alignment.CenterEnd),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                CommentCountGlassButton(
+                    badgeText = commentBadge,
+                    size = if (compact) 34.dp else 38.dp,
+                    onClick = onOpenCommentsSheet
+                )
+
                 BreathingAccompanimentMicButton(
                     active = playback.accompaniment.enabled,
                     loading = playback.accompaniment.isLoading,
@@ -1316,25 +1367,6 @@ private fun TheaterNowPlayingLayout(
                     Icon(Icons.Rounded.AutoAwesome, contentDescription = "切换播放样式", tint = Color(0xFF93C5FD), modifier = Modifier.size(if (compact) 17.dp else 18.dp))
                 }
 
-                if (playback.sleepTimer.isActive) {
-                    Row(
-                        modifier = Modifier
-                            .alpha(if (playback.sleepTimer.isFadingOut) fadePulseAlpha else 1f)
-                            .clip(CircleShape)
-                            .background(Color(0xFF2563EB))
-                            .clickable(onClick = onOpenSleepSheet)
-                            .padding(horizontal = 9.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(Icons.Rounded.Bedtime, contentDescription = "睡眠定时", tint = Color.White, modifier = Modifier.size(13.dp))
-                        Text(playback.sleepTimer.compactLabel(), style = MonoNumberStyle.copy(fontSize = 10.sp, color = Color.White))
-                    }
-                } else {
-                    SculptedGlassIconButton(onClick = onOpenSleepSheet, size = if (compact) 34.dp else 38.dp) {
-                        Icon(Icons.Rounded.Bedtime, contentDescription = "睡眠定时", tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(17.dp))
-                    }
-                }
                 SculptedGlassIconButton(onClick = onOpenSongActions, size = if (compact) 34.dp else 38.dp) {
                     Icon(Icons.Rounded.MoreHoriz, contentDescription = "歌曲菜单", tint = Color.White, modifier = Modifier.size(19.dp))
                 }
@@ -2765,6 +2797,482 @@ private fun AccompanimentControlSheet(
             }
 
             Spacer(Modifier.height(10.dp))
+        }
+    }
+}
+
+private fun formatCommentCountBadge(count: Int, rawStr: String?): String? {
+    if (count <= 0) return null
+    val cleaned = rawStr?.trim().orEmpty()
+    if (cleaned.isNotEmpty() && cleaned != "0" && cleaned.length <= 5) return cleaned
+    return when {
+        count >= 10000 -> "${count / 10000}w"
+        count >= 1000 -> "999+"
+        else -> count.toString()
+    }
+}
+
+private fun formatCommentLikeCount(likes: Int): String = when {
+    likes >= 10000 -> String.format("%.1fw", likes / 10000f).replace(".0w", "w")
+    likes >= 1000 -> String.format("%.1fk", likes / 1000f).replace(".0k", "k")
+    else -> likes.toString()
+}
+
+/**
+ * Tactile sculpted glass Comment button with an elegant floating count pill badge (e.g., "20w", "999+", "68").
+ */
+@Composable
+private fun CommentCountGlassButton(
+    badgeText: String?,
+    size: Dp,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier.size(size),
+        contentAlignment = Alignment.Center
+    ) {
+        SculptedGlassIconButton(
+            onClick = onClick,
+            size = size
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.ChatBubbleOutline,
+                contentDescription = "歌曲评论",
+                tint = Color.White.copy(alpha = 0.88f),
+                modifier = Modifier.size(if (size <= 34.dp) 16.dp else 18.dp)
+            )
+        }
+        if (!badgeText.isNullOrBlank()) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = 4.dp, y = (-4).dp)
+                    .clip(CircleShape)
+                    .background(Brush.horizontalGradient(listOf(Color(0xFF3B82F6), Color(0xFF2563EB))))
+                    .border(0.8.dp, Color.White.copy(alpha = 0.45f), CircleShape)
+                    .padding(horizontal = 4.5.dp, vertical = 1.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = badgeText,
+                    color = Color.White,
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    lineHeight = 9.5.sp,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+/**
+ * KuGou Song Comments Bottom Sheet:
+ * - Sort tabs: 热评 (hot) / 赞最多 (topliked) / 最新 (newest)
+ * - Rich comment cards with user avatars, timestamps, IP city, like & reply counts, inline photo thumbnails
+ * - Full-screen photo zoom dialog + paginated "加载更多" footer
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SongCommentsSheet(
+    song: Song,
+    repo: MuseRepository,
+    initialHotPage: MuseApiClient.SongCommentsPage?,
+    onHotPageLoaded: (MuseApiClient.SongCommentsPage) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var sort by remember(song.id) { mutableStateOf("hot") }
+    var comments by remember(song.id) { mutableStateOf(initialHotPage?.list ?: emptyList()) }
+    var totalCount by remember(song.id) { mutableIntStateOf(initialHotPage?.count ?: 0) }
+    var totalStr by remember(song.id) { mutableStateOf(initialHotPage?.strCount ?: "0") }
+    var page by remember(song.id) { mutableIntStateOf(initialHotPage?.page ?: 1) }
+    var hasMore by remember(song.id) { mutableStateOf(initialHotPage?.hasMore ?: false) }
+    var isLoading by remember(song.id) { mutableStateOf(initialHotPage == null) }
+    var isLoadingMore by remember(song.id) { mutableStateOf(false) }
+    var errorMsg by remember(song.id) { mutableStateOf<String?>(null) }
+    var previewImageUrl by remember { mutableStateOf<String?>(null) }
+
+    fun loadPage(targetSort: String, targetPage: Int, append: Boolean) {
+        scope.launch {
+            if (append) isLoadingMore = true else {
+                isLoading = true
+                errorMsg = null
+            }
+            runCatching {
+                repo.api.getSongComments(
+                    hash = song.kugouHash,
+                    albumAudioId = song.kugouAlbumAudioId,
+                    title = song.displayTitle,
+                    artist = song.displayArtist,
+                    sort = targetSort,
+                    page = targetPage,
+                    pageSize = 20
+                )
+            }.onSuccess { res ->
+                if (append) {
+                    val existingIds = comments.map { it.id }.toHashSet()
+                    comments = comments + res.list.filterNot { it.id in existingIds }
+                } else {
+                    comments = res.list
+                    if (targetSort == "hot" && targetPage == 1) {
+                        onHotPageLoaded(res)
+                    }
+                }
+                if (res.count > 0 || !append) {
+                    totalCount = res.count
+                    totalStr = res.strCount
+                }
+                page = res.page
+                hasMore = res.hasMore
+            }.onFailure { err ->
+                if (!append) errorMsg = err.message ?: "评论加载失败"
+                else repo.emitToast(err.message ?: "加载更多评论失败", ToastStyle.ERROR)
+            }
+            isLoading = false
+            isLoadingMore = false
+        }
+    }
+
+    LaunchedEffect(song.id, sort) {
+        if (sort == "hot" && initialHotPage != null && comments.isEmpty() && errorMsg == null) {
+            comments = initialHotPage.list
+            totalCount = initialHotPage.count
+            totalStr = initialHotPage.strCount
+            page = initialHotPage.page
+            hasMore = initialHotPage.hasMore
+            isLoading = false
+        } else if (!(sort == "hot" && initialHotPage != null && comments === initialHotPage.list)) {
+            loadPage(sort, 1, append = false)
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Color(0xFF0F172A),
+        contentColor = Color.White,
+        shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.80f)
+                .navigationBarsPadding()
+                .padding(horizontal = 18.dp)
+        ) {
+            // Header Row: Title + Count Pill + Sort Segmented Switch
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("评论", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                        if (totalCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(Color(0x2E3B82F6))
+                                    .border(0.8.dp, Color(0x5560A5FA), CircleShape)
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = totalStr.ifBlank { totalCount.toString() },
+                                    color = Color(0xFF93C5FD),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "${song.displayTitle} · ${song.displayArtist}",
+                        color = Color(0xFF94A3B8),
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                // Compact 3-way Sort Pills: 热评 / 赞最多 / 最新
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.07f))
+                        .border(1.dp, Color.White.copy(alpha = 0.10f), CircleShape)
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    listOf("hot" to "热评", "topliked" to "最赞", "newest" to "最新").forEach { (key, label) ->
+                        val selected = sort == key
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (selected) Color(0xFF2563EB) else Color.Transparent)
+                                .clickable {
+                                    if (sort != key) {
+                                        sort = key
+                                        comments = emptyList()
+                                    }
+                                }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (selected) Color.White else Color(0xFF94A3B8),
+                                fontSize = 11.5.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+
+            // Comment Feed Body
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                when {
+                    isLoading -> {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = Color(0xFF60A5FA), strokeWidth = 2.4.dp, modifier = Modifier.size(28.dp))
+                        }
+                    }
+                    errorMsg != null -> {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(errorMsg!!, color = Color(0xFFFB7185), fontSize = 13.sp)
+                            Spacer(Modifier.height(8.dp))
+                            TextButton(onClick = { loadPage(sort, 1, append = false) }) {
+                                Text("重试", color = Color(0xFF60A5FA), fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    comments.isEmpty() -> {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(
+                                Icons.Rounded.ChatBubbleOutline,
+                                contentDescription = null,
+                                tint = Color(0xFF475569),
+                                modifier = Modifier.size(38.dp)
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Text("暂无歌曲评论", color = Color(0xFF94A3B8), fontSize = 13.5.sp)
+                        }
+                    }
+                    else -> {
+                        LazyColumn(
+                            contentPadding = PaddingValues(top = 12.dp, bottom = 22.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            items(comments, key = { "${sort}_${it.id}" }) { item ->
+                                SongCommentCard(
+                                    item = item,
+                                    onTapImage = { url -> previewImageUrl = url }
+                                )
+                            }
+                            if (hasMore) {
+                                item(key = "load_more_$sort") {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 4.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Surface(
+                                            onClick = { if (!isLoadingMore) loadPage(sort, page + 1, append = true) },
+                                            shape = CircleShape,
+                                            color = Color.White.copy(alpha = 0.08f),
+                                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                if (isLoadingMore) {
+                                                    CircularProgressIndicator(
+                                                        color = Color(0xFF93C5FD),
+                                                        strokeWidth = 2.dp,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                }
+                                                Text(
+                                                    text = if (isLoadingMore) "加载中..." else "加载更多评论",
+                                                    color = Color(0xFFCBD5E1),
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.Medium
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (!previewImageUrl.isNullOrBlank()) {
+        Dialog(onDismissRequest = { previewImageUrl = null }) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Color(0xFF020617))
+                    .clickable { previewImageUrl = null }
+            ) {
+                AsyncImage(
+                    model = previewImageUrl,
+                    contentDescription = "评论配图",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 220.dp, max = 520.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SongCommentCard(
+    item: MuseApiClient.SongCommentItem,
+    onTapImage: (String) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = Color(0xFF1E293B).copy(alpha = 0.72f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.06f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                MuseArtwork(
+                    url = item.userAvatar,
+                    seed = "cmt:${item.userName}:${item.id}",
+                    contentDescription = item.userName,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = item.userName.ifBlank { "乐迷" },
+                        color = Color(0xFFE2E8F0),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val meta = listOf(item.addTime.trim(), item.location.trim())
+                        .filter { it.isNotEmpty() }
+                        .joinToString(" · ")
+                    if (meta.isNotEmpty()) {
+                        Text(
+                            text = meta,
+                            color = Color(0xFF64748B),
+                            fontSize = 10.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                if (item.likeCount > 0) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.ThumbUpOffAlt,
+                            contentDescription = "点赞数",
+                            tint = Color(0xFF94A3B8),
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = formatCommentLikeCount(item.likeCount),
+                            style = MonoNumberStyle.copy(fontSize = 11.5.sp),
+                            color = Color(0xFF94A3B8)
+                        )
+                    }
+                }
+            }
+
+            if (item.content.isNotBlank()) {
+                Text(
+                    text = item.content,
+                    color = Color(0xFFF1F5F9),
+                    fontSize = 13.8.sp,
+                    lineHeight = 20.5.sp
+                )
+            }
+
+            if (item.images.isNotEmpty()) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(item.images) { imgUrl ->
+                        AsyncImage(
+                            model = imgUrl,
+                            contentDescription = "评论图片",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(76.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+                                .clickable { onTapImage(imgUrl) }
+                        )
+                    }
+                }
+            }
+
+            if (item.replyCount > 0) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.06f))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = "${item.replyCount} 条回复",
+                            color = Color(0xFF93C5FD),
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+            }
         }
     }
 }

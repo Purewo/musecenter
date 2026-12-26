@@ -1013,6 +1013,90 @@ class MuseApiClient(
         )
     }
 
+    data class SongCommentItem(
+        val id: String,
+        val content: String,
+        val userName: String,
+        val userAvatar: String?,
+        val likeCount: Int,
+        val replyCount: Int,
+        val addTime: String,
+        val location: String,
+        val images: List<String>
+    )
+
+    data class SongCommentsPage(
+        val count: Int = 0,
+        val strCount: String = "0",
+        val sort: String = "hot",
+        val page: Int = 1,
+        val hasMore: Boolean = false,
+        val list: List<SongCommentItem> = emptyList()
+    )
+
+    suspend fun getSongComments(
+        hash: String? = null,
+        albumAudioId: String? = null,
+        title: String = "",
+        artist: String = "",
+        sort: String = "hot",
+        page: Int = 1,
+        pageSize: Int = 20
+    ): SongCommentsPage {
+        val res = executeJson(
+            "GET",
+            "/api/kugou/comments",
+            query = buildMap {
+                if (!hash.isNullOrBlank()) put("hash", hash)
+                if (!albumAudioId.isNullOrBlank()) put("albumAudioId", albumAudioId)
+                if (title.isNotBlank()) put("title", title)
+                if (artist.isNotBlank()) put("artist", artist)
+                put("sort", sort)
+                put("page", page.toString())
+                put("pageSize", pageSize.toString())
+            },
+            includeAuth = false
+        )
+        val data = res.optJSONObject("data") ?: return SongCommentsPage()
+        val arr = data.optJSONArray("list")
+        val items = buildList {
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val imgs = buildList {
+                        val imgArr = o.optJSONArray("images")
+                        if (imgArr != null) {
+                            for (j in 0 until imgArr.length()) {
+                                imgArr.optString(j).takeIf { it.isNotBlank() }?.let { add(it) }
+                            }
+                        }
+                    }
+                    add(
+                        SongCommentItem(
+                            id = o.optString("id", "$page-$i"),
+                            content = o.optString("content"),
+                            userName = o.optString("userName", "乐迷"),
+                            userAvatar = o.optNullableString("userAvatar"),
+                            likeCount = o.optInt("likeCount", 0),
+                            replyCount = o.optInt("replyCount", 0),
+                            addTime = o.optString("addTime"),
+                            location = o.optString("location"),
+                            images = imgs
+                        )
+                    )
+                }
+            }
+        }
+        return SongCommentsPage(
+            count = data.optInt("count", items.size),
+            strCount = data.optString("strCount", items.size.toString()),
+            sort = data.optString("sort", sort),
+            page = data.optInt("page", page),
+            hasMore = data.optBoolean("hasMore", false),
+            list = items
+        )
+    }
+
     // --- Metadata Scraping (Single Song & Directory Batch) ---
 
     suspend fun scrapeSingleSong(

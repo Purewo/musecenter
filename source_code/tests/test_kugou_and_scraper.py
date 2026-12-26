@@ -329,3 +329,46 @@ def test_kugou_accompany_dual_mkv_and_fallback(client, monkeypatch):
     r2 = client.get("/api/kugou/accompany?hash=UNKNOWN_HASH")
     assert r2.status_code == 200
     assert r2.get_json()["data"]["mode"] == "dsp_only"
+
+
+def test_kugou_comments_endpoint(client, monkeypatch):
+    monkeypatch.setattr(
+        kugou_client,
+        "search_songs",
+        lambda q, page=1, page_size=5: {
+            "list": [{"hash": "H1", "albumAudioId": "40290044", "title": "忘记时间", "artist": "胡歌"}]
+        },
+    )
+    monkeypatch.setattr(
+        kugou_client,
+        "_kugou_get",
+        lambda path, params=None, timeout=12, with_cookie=True: {
+            "status": 1,
+            "count": 202342,
+            "str_count": "20w",
+            "maxPage": 100,
+            "list": [
+                {
+                    "id": 999,
+                    "content": "经典永不过时",
+                    "user_name": "乐迷",
+                    "user_pic": "http://imge.kugou.com/a.jpg",
+                    "like": {"count": 520},
+                    "reply_num": 12,
+                    "addtime": "2026-12-26 10:00:00",
+                    "extdata": '{"city":"成都市"}',
+                    "images": [{"url": "http://img.example/pic.jpg"}],
+                }
+            ],
+        },
+    )
+    res = client.get("/api/kugou/comments?title=忘记时间&artist=胡歌&sort=hot")
+    assert res.status_code == 200
+    d = res.get_json()["data"]
+    assert d["count"] == 202342
+    assert d["strCount"] == "20w"
+    assert len(d["list"]) == 1
+    assert d["list"][0]["content"] == "经典永不过时"
+    assert d["list"][0]["location"] == "成都"
+    assert d["list"][0]["likeCount"] == 520
+    assert d["list"][0]["images"] == ["https://img.example/pic.jpg"]
