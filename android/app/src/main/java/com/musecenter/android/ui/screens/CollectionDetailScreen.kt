@@ -1,5 +1,10 @@
 package com.musecenter.android.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -36,6 +41,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.musecenter.android.data.model.*
 import com.musecenter.android.data.repository.MuseRepository
 import com.musecenter.android.player.PlaybackUiState
+import com.musecenter.android.ui.components.CassetteRackSongsGallery
+import com.musecenter.android.ui.components.CollectionDisplayMode
+import com.musecenter.android.ui.components.CollectionDisplayModeSwitcher
+import com.musecenter.android.ui.components.CoverFlowSongsGallery
 import com.musecenter.android.ui.components.MuseArtwork
 import com.musecenter.android.ui.components.SongListRow
 import com.musecenter.android.ui.theme.LocalAdaptiveLayout
@@ -111,6 +120,7 @@ fun CollectionDetailScreen(
     var searchQuery by remember { mutableStateOf("") }
     var showSearch by remember { mutableStateOf(false) }
     var sortOption by remember { mutableStateOf(SortOption.DEFAULT) }
+    var displayMode by remember(request) { mutableStateOf(CollectionDisplayMode.LIST) }
     var showSortMenu by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var showEditPlaylist by remember { mutableStateOf(false) }
@@ -243,7 +253,98 @@ fun CollectionDetailScreen(
     }
     val resolvedHeroCover = repo.api.resolveUrl(coverUrl)
 
-    if (layout.useSplitCollectionDetail) {
+    if (displayMode != CollectionDisplayMode.LIST) {
+        // Full-Height Immersive Multi-Dimensional Gallery (3D Cover Flow / Translucent Cassette Rack)
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = layout.horizontalPadding, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    onClick = onBack,
+                    shape = CircleShape,
+                    color = if (colors.isDark) colors.chipBackground else colors.surface,
+                    border = BorderStroke(1.dp, colors.borderSubtle),
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.ArrowBackIosNew, contentDescription = "返回", tint = colors.textPrimary, modifier = Modifier.size(16.dp))
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${displayedSongs.size} 首 · ${displayMode.label}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                        maxLines = 1
+                    )
+                }
+                CollectionDisplayModeSwitcher(
+                    mode = displayMode,
+                    onModeChange = { displayMode = it }
+                )
+            }
+
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                when {
+                    isLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = colors.accent)
+                    }
+                    displayedSongs.isEmpty() -> Column(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Icon(Icons.Rounded.MusicOff, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(40.dp))
+                        Spacer(Modifier.height(8.dp))
+                        Text("这里暂时空空的", color = colors.textSecondary)
+                    }
+                    else -> AnimatedContent(
+                        targetState = displayMode,
+                        transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(180)) },
+                        label = "col_gallery_mode"
+                    ) { activeDisplay ->
+                        if (activeDisplay == CollectionDisplayMode.COVER_FLOW) {
+                            CoverFlowSongsGallery(
+                                songs = displayedSongs,
+                                currentSongId = playback.currentSong?.id,
+                                isPlaying = playback.isPlaying,
+                                favoriteIds = favIds,
+                                coverResolver = { repo.api.resolveUrl(it) },
+                                bottomPadding = layout.bottomContentPadding,
+                                onPlaySong = { song -> onPlaySong(song, displayedSongs) },
+                                onToggleFavorite = onToggleFavorite,
+                                onMoreClick = { song -> onOpenSongActions(song, activePlaylistId) }
+                            )
+                        } else {
+                            CassetteRackSongsGallery(
+                                songs = displayedSongs,
+                                currentSongId = playback.currentSong?.id,
+                                isPlaying = playback.isPlaying,
+                                favoriteIds = favIds,
+                                coverResolver = { repo.api.resolveUrl(it) },
+                                bottomPadding = layout.bottomContentPadding,
+                                onPlaySong = { song -> onPlaySong(song, displayedSongs) },
+                                onToggleFavorite = onToggleFavorite,
+                                onMoreClick = { song -> onOpenSongActions(song, activePlaylistId) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    } else if (layout.useSplitCollectionDetail) {
         // Tablet Clean Full-Width Layout: Compact Horizontal Hero Strip on Top + Full-Width Spacious Song List Below
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -339,6 +440,11 @@ fun CollectionDetailScreen(
                                 FilledTonalIconButton(onClick = { showMoreMenu = true }, modifier = Modifier.size(40.dp)) {
                                     Icon(Icons.Rounded.MoreHoriz, contentDescription = "更多", modifier = Modifier.size(19.dp))
                                 }
+
+                                CollectionDisplayModeSwitcher(
+                                    mode = displayMode,
+                                    onModeChange = { displayMode = it }
+                                )
                             }
                         }
 
@@ -552,28 +658,33 @@ fun CollectionDetailScreen(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Button(
                         onClick = { if (displayedSongs.isNotEmpty()) onPlayAll(displayedSongs) },
                         enabled = displayedSongs.isNotEmpty(),
                         shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 12.dp)
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
                     ) {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("播放全部 (${displayedSongs.size})", fontWeight = FontWeight.Bold)
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("播放 (${displayedSongs.size})", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
                     }
 
                     Spacer(Modifier.weight(1f))
 
-                    FilledTonalIconButton(onClick = { showSearch = !showSearch }) {
-                        Icon(Icons.Rounded.Search, contentDescription = "筛选")
+                    CollectionDisplayModeSwitcher(
+                        mode = displayMode,
+                        onModeChange = { displayMode = it }
+                    )
+
+                    FilledTonalIconButton(onClick = { showSearch = !showSearch }, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Rounded.Search, contentDescription = "筛选", modifier = Modifier.size(18.dp))
                     }
 
                     Box {
-                        FilledTonalIconButton(onClick = { showSortMenu = true }) {
-                            Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = "排序")
+                        FilledTonalIconButton(onClick = { showSortMenu = true }, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = "排序", modifier = Modifier.size(18.dp))
                         }
                         DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
                             SortOption.entries.forEach { opt ->

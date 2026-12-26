@@ -239,3 +239,120 @@ fun extractDominantAccent(bitmap: Bitmap?, fallback: Color): Color {
         )
     }.getOrDefault(fallback)
 }
+
+/**
+ * Multi-stop splatter pigment palette extracted from album artwork for "流彩彩胶" (Color Splatter Vinyl).
+ */
+data class VinylPigmentPalette(
+    val base: Color,
+    val vibrant: Color,
+    val deep: Color,
+    val highlight: Color
+)
+
+fun extractVinylPigmentPalette(bitmap: Bitmap?, seed: String): VinylPigmentPalette {
+    val gen = generativePaletteFor(seed)
+    val fallback = VinylPigmentPalette(
+        base = Color(
+            red = (gen.start.red * 0.65f + 0.35f).coerceIn(0f, 1f),
+            green = (gen.start.green * 0.65f + 0.35f).coerceIn(0f, 1f),
+            blue = (gen.start.blue * 0.65f + 0.35f).coerceIn(0f, 1f)
+        ),
+        vibrant = gen.end,
+        deep = Color(
+            red = (gen.start.red * 0.42f).coerceIn(0f, 1f),
+            green = (gen.start.green * 0.42f).coerceIn(0f, 1f),
+            blue = (gen.start.blue * 0.48f).coerceIn(0f, 1f)
+        ),
+        highlight = Color(
+            red = (gen.end.red * 0.5f + 0.5f).coerceIn(0f, 1f),
+            green = (gen.end.green * 0.5f + 0.5f).coerceIn(0f, 1f),
+            blue = (gen.end.blue * 0.5f + 0.5f).coerceIn(0f, 1f)
+        )
+    )
+    if (bitmap == null) return fallback
+
+    return runCatching {
+        val grid = 10
+        val scaled = Bitmap.createScaledBitmap(bitmap, grid, grid, true)
+        var bestSatScore = -1f
+        var vibrantColor = fallback.vibrant
+        var bestLightScore = -1f
+        var baseColor = fallback.base
+        var bestDeepScore = -1f
+        var deepColor = fallback.deep
+        var rAvg = 0f
+        var gAvg = 0f
+        var bAvg = 0f
+        val total = grid * grid
+
+        for (x in 0 until grid) {
+            for (y in 0 until grid) {
+                val px = scaled.getPixel(x, y)
+                val r = ((px shr 16) and 0xFF) / 255f
+                val g = ((px shr 8) and 0xFF) / 255f
+                val b = (px and 0xFF) / 255f
+                rAvg += r
+                gAvg += g
+                bAvg += b
+
+                val maxC = max(r, max(g, b))
+                val minC = min(r, min(g, b))
+                val l = (maxC + minC) / 2f
+                val d = maxC - minC
+                val s = if (d == 0f) 0f else d / (1f - abs(2f * l - 1f))
+
+                // Vibrant mid-tone pigment for main splatter streaks
+                val satScore = s * (1f - abs(l - 0.52f) * 1.35f)
+                if (satScore > bestSatScore) {
+                    bestSatScore = satScore
+                    vibrantColor = Color(r, g, b)
+                }
+
+                // Bright luminous tint for translucent vinyl body
+                val lightScore = l * 0.65f + s * 0.45f
+                if (l in 0.42f..0.90f && lightScore > bestLightScore) {
+                    bestLightScore = lightScore
+                    baseColor = Color(
+                        red = (r * 0.78f + 0.22f).coerceIn(0f, 1f),
+                        green = (g * 0.78f + 0.22f).coerceIn(0f, 1f),
+                        blue = (b * 0.78f + 0.22f).coerceIn(0f, 1f)
+                    )
+                }
+
+                // Deep saturated shadow streak for marbling contrast
+                val deepScore = s * 0.7f + (1f - l) * 0.55f
+                if (l in 0.12f..0.48f && deepScore > bestDeepScore) {
+                    bestDeepScore = deepScore
+                    deepColor = Color(r, g, b)
+                }
+            }
+        }
+        if (scaled != bitmap) scaled.recycle()
+
+        if (bestSatScore < 0.16f) {
+            // Very monochrome cover -> boost with airy icy cyan/silver marble sheen
+            val avgR = (rAvg / total).coerceIn(0.15f, 0.85f)
+            val avgG = (gAvg / total).coerceIn(0.15f, 0.85f)
+            val avgB = (bAvg / total).coerceIn(0.15f, 0.85f)
+            return VinylPigmentPalette(
+                base = Color((avgR + 0.35f).coerceAtMost(0.95f), (avgG + 0.38f).coerceAtMost(0.96f), (avgB + 0.44f).coerceAtMost(0.98f)),
+                vibrant = Color((avgR * 0.65f + 0.20f).coerceIn(0f, 1f), (avgG * 0.78f + 0.22f).coerceIn(0f, 1f), (avgB * 0.95f + 0.25f).coerceIn(0f, 1f)),
+                deep = Color((avgR * 0.35f).coerceIn(0.05f, 0.4f), (avgG * 0.38f).coerceIn(0.06f, 0.42f), (avgB * 0.48f).coerceIn(0.08f, 0.5f)),
+                highlight = Color(0xFFE0F2FE)
+            )
+        }
+
+        val highlight = Color(
+            red = (baseColor.red * 0.55f + 0.45f).coerceIn(0f, 1f),
+            green = (baseColor.green * 0.55f + 0.45f).coerceIn(0f, 1f),
+            blue = (baseColor.blue * 0.55f + 0.45f).coerceIn(0f, 1f)
+        )
+        VinylPigmentPalette(
+            base = baseColor,
+            vibrant = vibrantColor,
+            deep = deepColor,
+            highlight = highlight
+        )
+    }.getOrDefault(fallback)
+}

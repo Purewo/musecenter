@@ -179,6 +179,9 @@ fun NowPlayingFullScreen(
     val dominantColor = remember(coverBitmap, song.id) {
         extractDominantAccent(coverBitmap, generativePaletteFor("${song.id}:${song.title}").start)
     }
+    val vinylPigment = remember(coverBitmap, song.id) {
+        extractVinylPigmentPalette(coverBitmap, "${song.id}:${song.title}")
+    }
 
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
     val animatedDragY by animateFloatAsState(
@@ -222,6 +225,7 @@ fun NowPlayingFullScreen(
                 playback = playback,
                 envelopeTheme = envelopeTheme,
                 dominantColor = dominantColor,
+                vinylPigment = vinylPigment,
                 isFavorite = isFavorite,
                 isAdmin = isAdmin,
                 isSongLyricsManuallySaved = isSongLyricsManuallySaved,
@@ -400,10 +404,8 @@ fun NowPlayingFullScreen(
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
                             .size(40.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.1f))
                     ) {
-                        Icon(Icons.Rounded.MoreHoriz, contentDescription = "歌曲菜单", tint = Color.White, modifier = Modifier.size(22.dp))
+                        Icon(Icons.Rounded.MoreHoriz, contentDescription = "歌曲菜单", tint = Color.White, modifier = Modifier.size(24.dp))
                     }
                 }
             }
@@ -505,6 +507,7 @@ fun NowPlayingFullScreen(
                                         isAudiblyReady = playback.isAudiblyReady,
                                         envelopeTheme = envelopeTheme,
                                         dominantColor = dominantColor,
+                                        vinylPigment = vinylPigment,
                                         onSelectMode = onSelectBackgroundMode
                                     )
                                 }
@@ -866,7 +869,7 @@ fun NowPlayingFullScreen(
                     .padding(horizontal = 20.dp, vertical = 8.dp)
             ) {
                 Text("选择播放舞台氛围", style = MaterialTheme.typography.titleLarge, color = Color.White)
-                Text("8 种净界专属视觉模式，支持实时音频频谱响应", style = MaterialTheme.typography.bodySmall, color = Color(0xFF94A3B8))
+                Text("9 种净界专属视觉模式，支持左右滑动自然切换", style = MaterialTheme.typography.bodySmall, color = Color(0xFF94A3B8))
                 Spacer(Modifier.height(16.dp))
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
@@ -1233,6 +1236,7 @@ private fun TheaterNowPlayingLayout(
     playback: PlaybackUiState,
     envelopeTheme: EnvelopeTheme,
     dominantColor: Color,
+    vinylPigment: VinylPigmentPalette,
     isFavorite: Boolean,
     isAdmin: Boolean,
     isSongLyricsManuallySaved: Boolean,
@@ -1368,8 +1372,11 @@ private fun TheaterNowPlayingLayout(
                     Icon(Icons.Rounded.AutoAwesome, contentDescription = "切换播放样式", tint = Color(0xFF93C5FD), modifier = Modifier.size(if (compact) 17.dp else 18.dp))
                 }
 
-                SculptedGlassIconButton(onClick = onOpenSongActions, size = if (compact) 34.dp else 38.dp) {
-                    Icon(Icons.Rounded.MoreHoriz, contentDescription = "歌曲菜单", tint = Color.White, modifier = Modifier.size(19.dp))
+                IconButton(
+                    onClick = onOpenSongActions,
+                    modifier = Modifier.size(if (compact) 34.dp else 38.dp)
+                ) {
+                    Icon(Icons.Rounded.MoreHoriz, contentDescription = "歌曲菜单", tint = Color.White, modifier = Modifier.size(22.dp))
                 }
             }
         }
@@ -1407,6 +1414,7 @@ private fun TheaterNowPlayingLayout(
                             isAudiblyReady = playback.isAudiblyReady,
                             envelopeTheme = envelopeTheme,
                             dominantColor = dominantColor,
+                            vinylPigment = vinylPigment,
                             onSelectMode = onSelectBackgroundMode,
                             modifier = Modifier.fillMaxSize()
                         )

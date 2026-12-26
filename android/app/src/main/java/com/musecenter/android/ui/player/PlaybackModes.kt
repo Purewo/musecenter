@@ -280,6 +280,7 @@ fun PlaybackModeStage(
     isAudiblyReady: Boolean,
     envelopeTheme: EnvelopeTheme,
     dominantColor: Color,
+    vinylPigment: VinylPigmentPalette? = null,
     onSelectMode: ((BackgroundMode) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -444,6 +445,13 @@ fun PlaybackModeStage(
                         BackgroundMode.LYRICS -> WindLetterModeStage(song, coverFullUrl, isPlaying, isAudiblyReady, envelopeTheme)
                         BackgroundMode.LIGHT_DISC -> LightDiscModeStage(song, coverFullUrl, isPlaying)
                         BackgroundMode.VINYL -> VinylSleeveModeStage(song, coverFullUrl, isPlaying, isAudiblyReady)
+                        BackgroundMode.COLOR_VINYL -> ColorSplatterVinylModeStage(
+                            song = song,
+                            coverFullUrl = coverFullUrl,
+                            isPlaying = isPlaying,
+                            isAudiblyReady = isAudiblyReady,
+                            pigment = vinylPigment ?: extractVinylPigmentPalette(null, "${song.id}:${song.title}")
+                        )
                     }
                 }
             }
@@ -1683,6 +1691,298 @@ private fun VinylSleeveModeStage(
                     radius = 10.dp.toPx(),
                     center = notchCenter,
                     style = Stroke(width = 1.dp.toPx())
+                )
+            }
+        }
+    }
+}
+
+// 9. 流彩彩胶 (Cover-Reactive Translucent Splatter & Marble Collector's Colored Vinyl)
+@Composable
+private fun ColorSplatterVinylModeStage(
+    song: Song,
+    coverFullUrl: String?,
+    isPlaying: Boolean,
+    isAudiblyReady: Boolean,
+    pigment: VinylPigmentPalette
+) {
+    var revealed by remember(song.id) { mutableStateOf(false) }
+    LaunchedEffect(song.id, isPlaying, isAudiblyReady) {
+        if (isPlaying && isAudiblyReady) {
+            delay(60L)
+            revealed = true
+        } else {
+            revealed = false
+        }
+    }
+
+    val vinylOffsetX by animateDpAsState(
+        targetValue = if (revealed) 56.dp else 10.dp,
+        animationSpec = tween(durationMillis = 1050, easing = VINYL_REBOUND_EASING),
+        label = "color_vinyl_slide"
+    )
+    val sleeveOffsetX by animateDpAsState(
+        targetValue = if (revealed) (-48).dp else 0.dp,
+        animationSpec = tween(durationMillis = 1050, easing = VINYL_REBOUND_EASING),
+        label = "color_sleeve_shift"
+    )
+
+    val infinite = rememberInfiniteTransition(label = "color_vinyl_spin")
+    val rawSpin by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(9000, easing = LinearEasing)),
+        label = "cv_angle"
+    )
+    var frozenAngle by remember { mutableFloatStateOf(0f) }
+    val discAngle = if (isPlaying && isAudiblyReady) {
+        frozenAngle = rawSpin
+        rawSpin
+    } else frozenAngle
+
+    // Deterministic organic splatter bursts unique to each song pressing
+    val splatterRays = remember(song.id) {
+        val rng = Random(song.id.hashCode() xor 0x51A77E)
+        List(34) { idx ->
+            val baseAngle = (idx.toFloat() / 34f) * (2f * PI.toFloat()) + (rng.nextFloat() - 0.5f) * 0.14f
+            FloatArray(6) { f ->
+                when (f) {
+                    0 -> baseAngle                                   // angle rad
+                    1 -> 0.24f + rng.nextFloat() * 0.22f             // inner radius fraction
+                    2 -> 0.72f + rng.nextFloat() * 0.26f             // outer radius fraction
+                    3 -> 0.045f + rng.nextFloat() * 0.11f            // angular spread width
+                    4 -> rng.nextFloat()                             // color selector (0..1)
+                    else -> 0.42f + rng.nextFloat() * 0.48f          // pigment alpha
+                }
+            }
+        }
+    }
+    val rimBlotches = remember(song.id) {
+        val rng = Random(song.id.hashCode() xor 0x2B9F11)
+        List(16) {
+            FloatArray(4) { f ->
+                when (f) {
+                    0 -> rng.nextFloat() * 2f * PI.toFloat()         // angle
+                    1 -> 0.56f + rng.nextFloat() * 0.36f             // radial pos
+                    2 -> 0.09f + rng.nextFloat() * 0.15f             // radius frac
+                    else -> rng.nextFloat()                          // color pick
+                }
+            }
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        // Soft colored ambient glow behind the translucent splatter disc
+        Canvas(
+            modifier = Modifier
+                .size(280.dp)
+                .offset(x = vinylOffsetX)
+        ) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        pigment.vibrant.copy(alpha = 0.34f),
+                        pigment.base.copy(alpha = 0.14f),
+                        Color.Transparent
+                    )
+                )
+            )
+        }
+
+        // Physical album jacket sleeve behind the colored vinyl (tilted ever so subtly like an LP display)
+        Box(
+            modifier = Modifier
+                .size(214.dp)
+                .offset(x = sleeveOffsetX)
+                .graphicsLayer {
+                    rotationZ = if (revealed) -2.2f else 0f
+                }
+                .shadow(26.dp, RoundedCornerShape(14.dp), ambientColor = Color(0x88000000), spotColor = pigment.deep)
+                .clip(RoundedCornerShape(14.dp))
+                .border(1.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(14.dp))
+        ) {
+            MuseArtwork(
+                url = coverFullUrl,
+                seed = "${song.id}:${song.title}",
+                contentDescription = song.displayTitle,
+                modifier = Modifier.fillMaxSize()
+            )
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(Color.White.copy(alpha = 0.16f), Color.Transparent, Color.Black.copy(alpha = 0.22f)),
+                        start = Offset.Zero,
+                        end = Offset(size.width, size.height)
+                    )
+                )
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        listOf(Color.White.copy(alpha = 0.22f), Color.Transparent),
+                        startX = 0f,
+                        endX = 11.dp.toPx()
+                    ),
+                    size = Size(11.dp.toPx(), size.height)
+                )
+            }
+        }
+
+        // Foreground Collector's Translucent Splatter Colored Vinyl Disc!
+        Box(
+            modifier = Modifier
+                .size(228.dp)
+                .offset(x = vinylOffsetX)
+                .shadow(24.dp, CircleShape, ambientColor = Color(0x77000000), spotColor = pigment.vibrant)
+                .clip(CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            // Rotating Layer: Translucent colored acrylic + organic splatter bursts + marble blotches + grooves + center artwork label
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .rotate(discAngle),
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val cx = size.width / 2f
+                    val cy = size.height / 2f
+                    val radius = size.minDimension / 2f
+
+                    // 1. Luminous translucent colored vinyl acrylic base
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            0.0f to pigment.highlight.copy(alpha = 0.96f),
+                            0.46f to pigment.base.copy(alpha = 0.92f),
+                            0.84f to pigment.base.copy(alpha = 0.86f),
+                            1.0f to pigment.vibrant.copy(alpha = 0.92f),
+                            center = Offset(cx, cy),
+                            radius = radius
+                        ),
+                        radius = radius,
+                        center = Offset(cx, cy)
+                    )
+
+                    // 2. Soft watercolor marble pools across the vinyl body
+                    rimBlotches.forEach { b ->
+                        val bx = cx + cos(b[0]) * radius * b[1]
+                        val by = cy + sin(b[0]) * radius * b[1]
+                        val br = radius * b[2]
+                        val col = when {
+                            b[3] < 0.45f -> pigment.vibrant
+                            b[3] < 0.78f -> pigment.deep
+                            else -> pigment.highlight
+                        }
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(col.copy(alpha = 0.46f), col.copy(alpha = 0.14f), Color.Transparent),
+                                center = Offset(bx, by),
+                                radius = br * 1.65f
+                            ),
+                            radius = br * 1.65f,
+                            center = Offset(bx, by)
+                        )
+                    }
+
+                    // 3. Signature radial splatter streaks fanning outward from label toward rim
+                    splatterRays.forEach { ray ->
+                        val angle = ray[0]
+                        val rInner = radius * ray[1]
+                        val rOuter = radius * ray[2]
+                        val spread = ray[3]
+                        val col = when {
+                            ray[4] < 0.42f -> pigment.deep
+                            ray[4] < 0.82f -> pigment.vibrant
+                            else -> pigment.highlight
+                        }
+                        val alpha = ray[5]
+                        val p = Path().apply {
+                            val a1 = angle - spread * 0.25f
+                            val a2 = angle + spread * 0.25f
+                            val aMid = angle + spread * 0.08f
+                            val aOut1 = angle - spread * 0.65f
+                            val aOut2 = angle + spread * 0.65f
+                            moveTo(cx + cos(a1) * rInner, cy + sin(a1) * rInner)
+                            quadraticTo(
+                                cx + cos(aOut1) * (rInner + (rOuter - rInner) * 0.58f),
+                                cy + sin(aOut1) * (rInner + (rOuter - rInner) * 0.58f),
+                                cx + cos(aMid) * rOuter,
+                                cy + sin(aMid) * rOuter
+                            )
+                            quadraticTo(
+                                cx + cos(aOut2) * (rInner + (rOuter - rInner) * 0.55f),
+                                cy + sin(aOut2) * (rInner + (rOuter - rInner) * 0.55f),
+                                cx + cos(a2) * rInner,
+                                cy + sin(a2) * rInner
+                            )
+                            close()
+                        }
+                        drawPath(
+                            path = p,
+                            brush = Brush.radialGradient(
+                                colors = listOf(col.copy(alpha = alpha), col.copy(alpha = alpha * 0.72f), col.copy(alpha = alpha * 0.15f)),
+                                center = Offset(cx, cy),
+                                radius = rOuter
+                            )
+                        )
+                    }
+
+                    // 4. Delicate etched concentric LP micro-grooves
+                    val grooves = 28
+                    for (i in 1..grooves) {
+                        val frac = 0.42f + (0.55f * i / grooves)
+                        drawCircle(
+                            color = if (i % 2 == 0) Color.Black.copy(alpha = 0.13f) else Color.White.copy(alpha = 0.14f),
+                            radius = radius * frac,
+                            center = Offset(cx, cy),
+                            style = Stroke(width = 0.75.dp.toPx())
+                        )
+                    }
+                }
+
+                // 5. Compact 38% Center Album Art Label + Glossy Ring + Physical Spindle Hole
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize(0.38f)
+                        .shadow(10.dp, CircleShape)
+                        .clip(CircleShape)
+                        .border(2.dp, Color.White.copy(alpha = 0.52f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    MuseArtwork(
+                        url = coverFullUrl,
+                        seed = "${song.id}:${song.title}",
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    // Translucent inner acrylic spindle hole
+                    Box(
+                        modifier = Modifier
+                            .size(15.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xD90A0F1E))
+                            .border(1.5.dp, Color.White.copy(alpha = 0.65f), CircleShape)
+                    )
+                }
+            }
+
+            // Non-Rotating Studio Specular Sheen & Translucent Acrylic Rim Bevel (stays fixed as disc spins!)
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val r = size.minDimension / 2f
+                drawCircle(
+                    brush = Brush.sweepGradient(
+                        0.00f to Color.Transparent,
+                        0.12f to Color.White.copy(alpha = 0.34f),
+                        0.26f to Color.Transparent,
+                        0.50f to Color.Transparent,
+                        0.62f to Color.White.copy(alpha = 0.28f),
+                        0.76f to Color.Transparent,
+                        1.00f to Color.Transparent
+                    )
+                )
+                // Crisp outer acrylic translucent edge highlight
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.48f),
+                    radius = r - 0.8.dp.toPx(),
+                    style = Stroke(width = 1.6.dp.toPx())
                 )
             }
         }

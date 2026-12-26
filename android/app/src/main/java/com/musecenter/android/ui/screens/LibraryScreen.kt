@@ -43,6 +43,10 @@ import com.musecenter.android.data.model.Playlist
 import com.musecenter.android.data.model.Song
 import com.musecenter.android.data.repository.MuseRepository
 import com.musecenter.android.player.PlaybackUiState
+import com.musecenter.android.ui.components.CassetteRackSongsGallery
+import com.musecenter.android.ui.components.CollectionDisplayMode
+import com.musecenter.android.ui.components.CollectionDisplayModeSwitcher
+import com.musecenter.android.ui.components.CoverFlowSongsGallery
 import com.musecenter.android.ui.components.MuseArtwork
 import com.musecenter.android.ui.components.SongListRow
 import com.musecenter.android.ui.components.bouncyClickable
@@ -89,6 +93,7 @@ fun LibraryScreen(
 
     var showCreatePlaylist by remember { mutableStateOf(false) }
     var isReorderingPlaylists by remember { mutableStateOf(false) }
+    var songsDisplayMode by remember { mutableStateOf(CollectionDisplayMode.LIST) }
     val haptics = LocalHapticFeedback.current
 
     LaunchedEffect(Unit) {
@@ -136,6 +141,12 @@ fun LibraryScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (activeTab == LibraryTab.SONGS) {
+                    CollectionDisplayModeSwitcher(
+                        mode = songsDisplayMode,
+                        onModeChange = { songsDisplayMode = it }
+                    )
+                }
                 if (activeTab == LibraryTab.PLAYLISTS && playlists.size > 1 && user != null) {
                     FilledTonalIconButton(
                         onClick = { isReorderingPlaylists = !isReorderingPlaylists },
@@ -331,39 +342,63 @@ fun LibraryScreen(
                     }
                 }
                 LibraryTab.SONGS -> {
-                    LazyColumn(contentPadding = PaddingValues(bottom = layout.bottomContentPadding)) {
-                        items(songs, key = { it.id }) { song ->
-                            SongListRow(
-                                song = song,
-                                coverFullUrl = repo.api.resolveUrl(song.coverUrl),
-                                isCurrent = playback.currentSong?.id == song.id,
-                                isPlaying = playback.isPlaying,
-                                isFavorite = song.id in favIds,
-                                isDownloaded = downloadTasks[song.id]?.localPath != null,
-                                onClick = { onPlaySong(song, songs) },
-                                onToggleFavorite = { onToggleFavorite(song) },
-                                onMoreClick = { onOpenSongActions(song) }
-                            )
-                        }
-                        if (songsHasNext) {
-                            item {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(16.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    FilledTonalButton(onClick = {
-                                        scope.launch {
-                                            val next = songsPage + 1
-                                            runCatching { repo.api.getSongs(next, 50) }.onSuccess {
-                                                songs = (songs + it.list).distinctBy { s -> s.id }
-                                                songsPage = next
-                                                songsHasNext = it.pagination.hasNextPage
+                    when (songsDisplayMode) {
+                        CollectionDisplayMode.COVER_FLOW -> CoverFlowSongsGallery(
+                            songs = songs,
+                            currentSongId = playback.currentSong?.id,
+                            isPlaying = playback.isPlaying,
+                            favoriteIds = favIds,
+                            coverResolver = { repo.api.resolveUrl(it) },
+                            bottomPadding = layout.bottomContentPadding,
+                            onPlaySong = { song -> onPlaySong(song, songs) },
+                            onToggleFavorite = onToggleFavorite,
+                            onMoreClick = onOpenSongActions
+                        )
+                        CollectionDisplayMode.CASSETTE -> CassetteRackSongsGallery(
+                            songs = songs,
+                            currentSongId = playback.currentSong?.id,
+                            isPlaying = playback.isPlaying,
+                            favoriteIds = favIds,
+                            coverResolver = { repo.api.resolveUrl(it) },
+                            bottomPadding = layout.bottomContentPadding,
+                            onPlaySong = { song -> onPlaySong(song, songs) },
+                            onToggleFavorite = onToggleFavorite,
+                            onMoreClick = onOpenSongActions
+                        )
+                        CollectionDisplayMode.LIST -> LazyColumn(contentPadding = PaddingValues(bottom = layout.bottomContentPadding)) {
+                            items(songs, key = { it.id }) { song ->
+                                SongListRow(
+                                    song = song,
+                                    coverFullUrl = repo.api.resolveUrl(song.coverUrl),
+                                    isCurrent = playback.currentSong?.id == song.id,
+                                    isPlaying = playback.isPlaying,
+                                    isFavorite = song.id in favIds,
+                                    isDownloaded = downloadTasks[song.id]?.localPath != null,
+                                    onClick = { onPlaySong(song, songs) },
+                                    onToggleFavorite = { onToggleFavorite(song) },
+                                    onMoreClick = { onOpenSongActions(song) }
+                                )
+                            }
+                            if (songsHasNext) {
+                                item {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(16.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        FilledTonalButton(onClick = {
+                                            scope.launch {
+                                                val next = songsPage + 1
+                                                runCatching { repo.api.getSongs(next, 50) }.onSuccess {
+                                                    songs = (songs + it.list).distinctBy { s -> s.id }
+                                                    songsPage = next
+                                                    songsHasNext = it.pagination.hasNextPage
+                                                }
                                             }
+                                        }) {
+                                            Text("加载更多歌曲")
                                         }
-                                    }) {
-                                        Text("加载更多歌曲")
                                     }
                                 }
                             }

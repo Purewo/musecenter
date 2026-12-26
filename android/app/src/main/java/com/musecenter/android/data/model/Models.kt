@@ -41,7 +41,8 @@ enum class BackgroundMode(
     AI_ART("AI_ART", "AI 画报", "氛围海报错落排版", "限免"),
     LYRICS("LYRICS", "风中信笺", "自动取色信封与拆信动效", "特色"),
     LIGHT_DISC("LIGHT_DISC", "光晕封面", "磨砂光碟与流光折射"),
-    VINYL("VINYL", "炫胶唱片", "实体封套回弹抽碟体验");
+    VINYL("VINYL", "炫胶唱片", "实体封套回弹抽碟体验"),
+    COLOR_VINYL("COLOR_VINYL", "流彩彩胶", "封面取色泼墨半透彩胶", "上新");
 
     companion object {
         fun fromId(raw: String?): BackgroundMode =
