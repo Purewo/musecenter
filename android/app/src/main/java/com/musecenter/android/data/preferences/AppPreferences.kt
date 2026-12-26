@@ -2,6 +2,7 @@ package com.musecenter.android.data.preferences
 
 import android.content.Context
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.musecenter.android.data.model.BackgroundMode
@@ -29,6 +30,7 @@ class AppPreferences(private val context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val PLAY_MODE = stringPreferencesKey("play_mode")
         val SAVED_LYRIC_HASHES = stringPreferencesKey("saved_lyric_hashes")
+        val VOCAL_RATIO = floatPreferencesKey("vocal_ratio")
     }
 
     val serverUrlFlow: Flow<String> = context.dataStore.data.map {
@@ -92,6 +94,10 @@ class AppPreferences(private val context: Context) {
         }.getOrDefault(emptyMap())
     }
 
+    val vocalRatioFlow: Flow<Float> = context.dataStore.data.map { prefs ->
+        (prefs[Keys.VOCAL_RATIO] ?: 0.25f).coerceIn(0f, 1f)
+    }
+
     suspend fun getServerUrl(): String = serverUrlFlow.first()
     suspend fun getAuthToken(): String? = authTokenFlow.first()
     suspend fun getTransportMode(): TransportMode = transportModeFlow.first()
@@ -145,6 +151,10 @@ class AppPreferences(private val context: Context) {
 
     suspend fun setPlayMode(mode: PlayMode) {
         context.dataStore.edit { it[Keys.PLAY_MODE] = mode.name }
+    }
+
+    suspend fun setVocalRatio(ratio: Float) {
+        context.dataStore.edit { it[Keys.VOCAL_RATIO] = ratio.coerceIn(0f, 1f) }
     }
 
     suspend fun setSavedLyricHash(songId: String, hash: String?) {

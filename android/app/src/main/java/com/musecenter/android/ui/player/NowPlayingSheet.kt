@@ -33,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -200,11 +201,13 @@ fun NowPlayingFullScreen(
                 onOpenModeSheet = { showModeSheet = true },
                 onSelectBackgroundMode = onSelectBackgroundMode,
                 onOpenAccompanimentSheet = {
-                    showAccompanimentSheet = true
-                    if (!playback.accompaniment.enabled && !playback.accompaniment.isLoading) {
+                    if (playback.accompaniment.enabled) {
+                        showAccompanimentSheet = true
+                    } else if (!playback.accompaniment.isLoading) {
                         onEnableAccompaniment(null)
                     }
                 },
+                onLongPressAccompaniment = { showAccompanimentSheet = true },
                 onOpenSleepSheet = { showSleepSheet = true },
                 onOpenSongActions = { onOpenSongActions(song) },
                 onOpenQueue = { showQueueSheet = !showQueueSheet },
@@ -576,25 +579,21 @@ fun NowPlayingFullScreen(
                         }
                     }
 
-                    // Accompaniment / Karaoke Mode button (angled handheld mic, replacing redundant lyrics button!)
-                    SculptedGlassIconButton(
+                    // Accompaniment / Karaoke Mode button: 1-tap starts directly with calm breathing blue aura!
+                    // Tap again while active (or long-press anytime) to open ratio/search control sheet.
+                    BreathingAccompanimentMicButton(
+                        active = playback.accompaniment.enabled,
+                        loading = playback.accompaniment.isLoading,
+                        size = 38.dp,
                         onClick = {
-                            showAccompanimentSheet = true
-                            if (!playback.accompaniment.enabled && !playback.accompaniment.isLoading) {
+                            if (playback.accompaniment.enabled) {
+                                showAccompanimentSheet = true
+                            } else if (!playback.accompaniment.isLoading) {
                                 onEnableAccompaniment(null)
                             }
                         },
-                        size = 38.dp,
-                        highlighted = playback.accompaniment.enabled,
-                        highlightColor = Color(0xFFF43F5E)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.MicExternalOn,
-                            contentDescription = "伴奏模式",
-                            tint = if (playback.accompaniment.enabled) Color(0xFFFDA4AF) else Color.White.copy(alpha = 0.84f),
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
+                        onLongClick = { showAccompanimentSheet = true }
+                    )
 
                     // Favorite heart
                     SculptedGlassIconButton(
@@ -1028,6 +1027,110 @@ fun NowPlayingFullScreen(
 }
 
 /**
+ * Serene breathing sky-blue aura microphone button for Accompaniment Mode:
+ * - 1-tap starts accompaniment directly without interrupting lyrics/disc view
+ * - Active state emits a gentle breathing blue halo (calm, zero harsh red tension)
+ * - Tap again while active (or long-press anytime) opens the ratio/search sheet
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun BreathingAccompanimentMicButton(
+    active: Boolean,
+    loading: Boolean,
+    size: Dp,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
+    val glowing = active || loading
+    val infinite = rememberInfiniteTransition(label = "acc_blue_breath")
+    val breathScale by infinite.animateFloat(
+        initialValue = 0.96f,
+        targetValue = 1.28f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2400, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "acc_halo_scale"
+    )
+    val breathAlpha by infinite.animateFloat(
+        initialValue = 0.20f,
+        targetValue = 0.56f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2400, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "acc_halo_alpha"
+    )
+
+    Box(
+        modifier = Modifier.size(size),
+        contentAlignment = Alignment.Center
+    ) {
+        if (glowing) {
+            // Soft outer breathing sky-blue ambient halo
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .scale(breathScale)
+                    .alpha(breathAlpha)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                Color(0xFF60A5FA),
+                                Color(0x8838BDF8),
+                                Color.Transparent
+                            )
+                        )
+                    )
+            )
+        }
+
+        val topFill = if (glowing) Color(0x663B82F6) else Color.White.copy(alpha = 0.14f)
+        val bottomFill = if (glowing) Color(0x382563EB) else Color.White.copy(alpha = 0.05f)
+        val topBorder = if (glowing) Color(0xCC93C5FD) else Color.White.copy(alpha = 0.28f)
+
+        Box(
+            modifier = Modifier
+                .size(size)
+                .shadow(
+                    elevation = if (glowing) 12.dp else 8.dp,
+                    shape = CircleShape,
+                    ambientColor = Color(0x99000000),
+                    spotColor = if (glowing) Color(0xFF3B82F6) else Color(0xAA000000)
+                )
+                .clip(CircleShape)
+                .background(Brush.verticalGradient(listOf(topFill, bottomFill)))
+                .border(
+                    width = 1.dp,
+                    brush = Brush.verticalGradient(listOf(topBorder, Color.White.copy(alpha = 0.08f), Color.Black.copy(alpha = 0.20f))),
+                    shape = CircleShape
+                )
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = onLongClick
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            if (loading) {
+                CircularProgressIndicator(
+                    color = Color(0xFFBAE6FD),
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(16.dp)
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.MicExternalOn,
+                    contentDescription = "伴奏模式",
+                    tint = if (active) Color(0xFFE0F2FE) else Color.White.copy(alpha = 0.84f),
+                    modifier = Modifier.size(if (size <= 34.dp) 17.dp else 19.dp)
+                )
+            }
+        }
+    }
+}
+
+/**
  * Tactile 3D sculpted frosted-glass circular button with top-rim specular bevel & soft drop shadow.
  */
 @Composable
@@ -1107,6 +1210,7 @@ private fun TheaterNowPlayingLayout(
     onOpenModeSheet: () -> Unit,
     onSelectBackgroundMode: (BackgroundMode) -> Unit,
     onOpenAccompanimentSheet: () -> Unit,
+    onLongPressAccompaniment: () -> Unit,
     onOpenSleepSheet: () -> Unit,
     onOpenSongActions: () -> Unit,
     onOpenQueue: () -> Unit,
@@ -1200,19 +1304,13 @@ private fun TheaterNowPlayingLayout(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                SculptedGlassIconButton(
-                    onClick = onOpenAccompanimentSheet,
+                BreathingAccompanimentMicButton(
+                    active = playback.accompaniment.enabled,
+                    loading = playback.accompaniment.isLoading,
                     size = if (compact) 34.dp else 38.dp,
-                    highlighted = playback.accompaniment.enabled,
-                    highlightColor = Color(0xFFF43F5E)
-                ) {
-                    Icon(
-                        Icons.Rounded.MicExternalOn,
-                        contentDescription = "伴奏模式",
-                        tint = if (playback.accompaniment.enabled) Color(0xFFFDA4AF) else Color.White.copy(alpha = 0.85f),
-                        modifier = Modifier.size(if (compact) 17.dp else 18.dp)
-                    )
-                }
+                    onClick = onOpenAccompanimentSheet,
+                    onLongClick = onLongPressAccompaniment
+                )
 
                 SculptedGlassIconButton(onClick = onOpenModeSheet, size = if (compact) 34.dp else 38.dp) {
                     Icon(Icons.Rounded.AutoAwesome, contentDescription = "切换播放样式", tint = Color(0xFF93C5FD), modifier = Modifier.size(if (compact) 17.dp else 18.dp))
@@ -2393,17 +2491,17 @@ private fun AccompanimentControlSheet(
                             .size(38.dp)
                             .clip(CircleShape)
                             .background(
-                                if (accompaniment.enabled) Color(0x38F43F5E) else Color.White.copy(alpha = 0.08f)
+                                if (accompaniment.enabled) Color(0x333B82F6) else Color.White.copy(alpha = 0.08f)
                             ),
                         contentAlignment = Alignment.Center
                     ) {
                         if (accompaniment.isLoading) {
-                            CircularProgressIndicator(color = Color(0xFFFDA4AF), strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                            CircularProgressIndicator(color = Color(0xFF93C5FD), strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
                         } else {
                             Icon(
                                 Icons.Rounded.MicExternalOn,
                                 contentDescription = null,
-                                tint = if (accompaniment.enabled) Color(0xFFFDA4AF) else Color.White.copy(alpha = 0.72f),
+                                tint = if (accompaniment.enabled) Color(0xFF93C5FD) else Color.White.copy(alpha = 0.72f),
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -2465,7 +2563,7 @@ private fun AccompanimentControlSheet(
                             Text(
                                 text = if (accompaniment.pureVocalOnly) "纯清唱" else "$pct%",
                                 style = MonoNumberStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold),
-                                color = if (accompaniment.pureVocalOnly) Color(0xFFFDA4AF) else Color(0xFF93C5FD)
+                                color = if (accompaniment.pureVocalOnly) Color(0xFF7DD3FC) else Color(0xFF93C5FD)
                             )
                         }
 
@@ -2475,7 +2573,7 @@ private fun AccompanimentControlSheet(
                             valueRange = 0f..1f,
                             colors = SliderDefaults.colors(
                                 thumbColor = Color.White,
-                                activeTrackColor = Color(0xFFF43F5E),
+                                activeTrackColor = Color(0xFF60A5FA),
                                 inactiveTrackColor = Color.White.copy(alpha = 0.18f)
                             ),
                             modifier = Modifier.fillMaxWidth()
@@ -2521,10 +2619,10 @@ private fun AccompanimentControlSheet(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(CircleShape)
-                                        .background(if (pure) Color(0xFFE11D48) else Color(0x22F43F5E))
+                                        .background(if (pure) Color(0xFF0284C7) else Color(0x2238BDF8))
                                         .border(
                                             1.dp,
-                                            if (pure) Color(0xFFFDA4AF) else Color(0x55FB7185),
+                                            if (pure) Color(0xFF7DD3FC) else Color(0x5538BDF8),
                                             CircleShape
                                         )
                                         .clickable { onSetPureVocalOnly(!pure) }
@@ -2533,7 +2631,7 @@ private fun AccompanimentControlSheet(
                                 ) {
                                     Text(
                                         text = "纯清唱",
-                                        color = if (pure) Color.White else Color(0xFFFDA4AF),
+                                        color = if (pure) Color.White else Color(0xFF7DD3FC),
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -2656,7 +2754,7 @@ private fun AccompanimentControlSheet(
                                         if (isCurrent) {
                                             Icon(Icons.Rounded.CheckCircle, contentDescription = "当前使用", tint = Color(0xFF34D399), modifier = Modifier.size(18.dp))
                                         } else {
-                                            Icon(Icons.Rounded.MicExternalOn, contentDescription = "切换此伴奏", tint = Color(0xFFFDA4AF), modifier = Modifier.size(18.dp))
+                                            Icon(Icons.Rounded.MicExternalOn, contentDescription = "切换此伴奏", tint = Color(0xFF93C5FD), modifier = Modifier.size(18.dp))
                                         }
                                     }
                                 }

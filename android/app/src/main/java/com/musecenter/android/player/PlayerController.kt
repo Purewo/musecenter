@@ -104,6 +104,16 @@ class PlayerController(
                 _state.update { it.copy(playMode = mode) }
             }
         }
+        scope.launch {
+            repo.prefs.vocalRatioFlow.collect { savedRatio ->
+                VocalMixControl.vocalRatio = savedRatio
+                _state.update { st ->
+                    if (st.accompaniment.vocalRatio != savedRatio && !st.accompaniment.pureVocalOnly) {
+                        st.copy(accompaniment = st.accompaniment.copy(vocalRatio = savedRatio))
+                    } else st
+                }
+            }
+        }
     }
 
     private fun connectService() {
@@ -316,13 +326,25 @@ class PlayerController(
         // Reset effective play tracker for new song
         currentSessionSongId = song.id
         currentSessionEventId = UUID.randomUUID().toString().replace("-", "")
+        val keepAccompany = _state.value.accompaniment.enabled
+        val keepPureVocal = _state.value.accompaniment.pureVocalOnly
         audibleAccumulatedSec = 0.0
         effectivePlayReported = false
-        resetAccompanimentInternal(clearUi = true)
+        resetAccompanimentInternal(clearUi = !keepAccompany)
         sleepVolumeFactor = 1f
         applyEffectiveVolumes()
 
-        loadAndPlaySong(song, forceProxy = false)
+        if (keepAccompany) {
+            // Seamlessly carry Accompaniment Mode + saved vocal ratio into the new song!
+            enableAccompaniment(
+                candidate = null,
+                startAtZero = true,
+                preservePureVocal = keepPureVocal,
+                silentToast = true
+            )
+        } else {
+            loadAndPlaySong(song, forceProxy = false)
+        }
         loadLyricsForSong(song)
     }
 
@@ -741,14 +763,23 @@ class PlayerController(
         }
     }
 
-    fun enableAccompaniment(candidate: KugouSongItem? = null, customQuery: String? = null) {
+    fun enableAccompaniment(
+        candidate: KugouSongItem? = null,
+        customQuery: String? = null,
+        startAtZero: Boolean = false,
+        preservePureVocal: Boolean = false,
+        silentToast: Boolean = false
+    ) {
         val song = _state.value.currentSong ?: return
         val keepRatio = _state.value.accompaniment.vocalRatio
         val prevMode = _state.value.accompaniment.mode
         accompanyJob?.cancel()
         _state.update { st ->
             st.copy(
+                isBuffering = if (startAtZero) true else st.isBuffering,
+                isAudiblyReady = if (startAtZero) false else st.isAudiblyReady,
                 accompaniment = st.accompaniment.copy(
+                    enabled = if (startAtZero) true else st.accompaniment.enabled,
                     isLoading = true,
                     error = null
                 )
@@ -771,8 +802,8 @@ class PlayerController(
             if (!isActive || _state.value.currentSong?.id != song.id) return@launch
 
             val ctrl = mediaController
-            val resumePosMs = (ctrl?.currentPosition ?: _state.value.positionMs).coerceAtLeast(0L)
-            val wasPlaying = ctrl?.isPlaying == true || _state.value.isPlaying
+            val resumePosMs = if (startAtZero) 0L else (ctrl?.currentPosition ?: _state.value.positionMs).coerceAtLeast(0L)
+            val wasPlaying = if (startAtZero) true else (ctrl?.isPlaying == true || _state.value.isPlaying)
 
             if (resolved != null && resolved.mode == "dual_mkv" && !resolved.url.isNullOrBlank()) {
                 resetAccompanimentInternal(clearUi = false)
@@ -792,7 +823,7 @@ class PlayerController(
                     accompanyTrackIndex = resolved.accompanyTrackIndex,
                     vocalTrackIndex = resolved.vocalTrackIndex,
                     vocalRatio = keepRatio,
-                    pureVocalOnly = false,
+                    pureVocalOnly = preservePureVocal,
                     sleepFactor = sleepVolumeFactor,
                     autoPlay = wasPlaying
                 )
@@ -805,14 +836,14 @@ class PlayerController(
                                 mode = "dual_mkv",
                                 engineLabel = "酷狗分轨",
                                 vocalRatio = keepRatio,
-                                pureVocalOnly = false,
+                                pureVocalOnly = preservePureVocal,
                                 matchedTitle = resolved.matchedTitle ?: candidate?.title ?: song.displayTitle,
                                 matchedArtist = resolved.matchedArtist ?: candidate?.artist ?: song.displayArtist,
                                 matchedHash = resolved.matchedHash ?: candidate?.hash
                             )
                         )
                     }
-                    repo.emitToast("伴奏已开启 · 酷狗分轨", ToastStyle.SUCCESS)
+                    if (!silentToast) repo.emitToast("伴奏已开启 · 酷狗分轨", ToastStyle.SUCCESS)
                     return@launch
                 }
             }
@@ -838,7 +869,7 @@ class PlayerController(
                             isLoading = false,
                             mode = "accompany_only",
                             engineLabel = "官方伴奏",
-                            vocalRatio = 0f,
+                            vocalRatio = keepRatio,
                             pureVocalOnly = false,
                             matchedTitle = resolved.matchedTitle ?: candidate?.title ?: song.displayTitle,
                             matchedArtist = resolved.matchedArtist ?: candidate?.artist ?: song.displayArtist,
@@ -850,9 +881,9 @@ class PlayerController(
                 ctrl.prepare()
                 applyEffectiveVolumes()
                 if (wasPlaying) ctrl.play()
-                repo.emitToast("伴奏已开启 · 官方伴奏", ToastStyle.SUCCESS)
+                if (!silentToast) repo.emitToast("伴奏已开启 · 官方伴奏", ToastStyle.SUCCESS)
             } else {
-                val needRestoreStream = prevMode == "dual_mkv" || prevMode == "accompany_only"
+                val needLoadOriginal = startAtZero || prevMode == "dual_mkv" || prevMode == "accompany_only"
                 resetAccompanimentInternal(clearUi = false)
                 VocalMixControl.vocalRatio = keepRatio
                 VocalMixControl.dspEnabled = true
@@ -870,10 +901,10 @@ class PlayerController(
                         )
                     )
                 }
-                if (needRestoreStream) {
+                if (needLoadOriginal) {
                     loadAndPlaySong(song, forceProxy = false, startPositionMs = resumePosMs, autoPlay = wasPlaying)
                 }
-                repo.emitToast("伴奏已开启 · 实时伴唱", ToastStyle.INFO)
+                if (!silentToast) repo.emitToast("伴奏已开启 · 实时伴唱", ToastStyle.INFO)
             }
         }
     }
@@ -906,6 +937,7 @@ class PlayerController(
             )
         }
         applyEffectiveVolumes()
+        scope.launch { repo.prefs.setVocalRatio(clamped) }
     }
 
     fun setPureVocalOnly(enabled: Boolean) {
