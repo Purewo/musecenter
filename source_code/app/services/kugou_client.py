@@ -636,6 +636,19 @@ def _format_comment_count(count: int, raw_str: str = "") -> str:
     return str(max(0, count))
 
 
+def _safe_kugou_image_url(url: str) -> str:
+    """Upgrade http->https only for hosts with valid TLS certs; keep http for *.bssdl.kugou.com."""
+    u = (url or "").strip()
+    if not u.startswith(("http://", "https://")):
+        return ""
+    if u.startswith("http://"):
+        host = u[len("http://"):].split("/", 1)[0].lower()
+        if host.endswith(".bssdl.kugou.com"):
+            return u
+        return "https://" + u[len("http://"):]
+    return u
+
+
 def _normalize_comment_item(raw: dict, *, is_reply: bool = False) -> dict | None:
     if not isinstance(raw, dict):
         return None
@@ -664,18 +677,14 @@ def _normalize_comment_item(raw: dict, *, is_reply: bool = False) -> dict | None
     if isinstance(raw_imgs, list):
         for img in raw_imgs:
             if isinstance(img, dict):
-                u = (img.get("url") or "").strip()
-                if u.startswith("http://"):
-                    u = "https://" + u[len("http://"):]
-                if u.startswith("https://"):
+                u = _safe_kugou_image_url(img.get("url") or "")
+                if u:
                     imgs.append(u)
     if not content and not imgs:
         return None
     like_obj = raw.get("like") if isinstance(raw.get("like"), dict) else {}
     like_count = int(like_obj.get("count") or like_obj.get("likenum") or 0)
-    avatar = (raw.get("user_pic") or "").strip()
-    if avatar.startswith("http://"):
-        avatar = "https://" + avatar[len("http://"):]
+    avatar = _safe_kugou_image_url(raw.get("user_pic") or "")
     location = (raw.get("location") or "").strip()
     if not location:
         ext_raw = raw.get("extdata")

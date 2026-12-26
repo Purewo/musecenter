@@ -357,7 +357,10 @@ def test_kugou_comments_endpoint(client, monkeypatch):
                     "reply_num": 12,
                     "addtime": "2026-12-26 10:00:00",
                     "extdata": '{"city":"成都市"}',
-                    "images": [{"url": "http://img.example/pic.jpg"}],
+                    "images": [
+                        {"url": "http://img.example/pic.jpg"},
+                        {"url": "http://webimg.bssdl.kugou.com/abc.jpg"},
+                    ],
                 }
             ],
         },
@@ -371,7 +374,10 @@ def test_kugou_comments_endpoint(client, monkeypatch):
     assert d["list"][0]["content"] == "经典永不过时"
     assert d["list"][0]["location"] == "成都"
     assert d["list"][0]["likeCount"] == 520
-    assert d["list"][0]["images"] == ["https://img.example/pic.jpg"]
+    assert d["list"][0]["images"] == [
+        "https://img.example/pic.jpg",
+        "http://webimg.bssdl.kugou.com/abc.jpg",
+    ]
 
 
 def test_kugou_comment_replies_endpoint(client, monkeypatch):
