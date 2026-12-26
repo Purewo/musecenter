@@ -127,6 +127,35 @@ def kugou_comments():
         return api_error(f"评论加载失败: {exc}", code=50200, http_status=502)
 
 
+@bp.route("/comments/replies", methods=["GET"])
+def kugou_comment_replies():
+    special_id = (request.args.get("specialId") or request.args.get("special_id") or "").strip()
+    tid = (request.args.get("tid") or request.args.get("commentId") or "").strip()
+    mixsongid = (request.args.get("albumAudioId") or request.args.get("mixsongid") or "").strip() or None
+    code = (request.args.get("code") or "").strip() or None
+    try:
+        page = int(request.args.get("page", 1))
+        page_size = int(request.args.get("pageSize", 20))
+    except ValueError:
+        return api_error("invalid pagination parameters", code=BizCode.PARAM_ERROR, http_status=400)
+
+    if not special_id or not tid:
+        return api_error("specialId and tid are required", code=BizCode.PARAM_ERROR, http_status=400)
+
+    try:
+        result = kugou_client.fetch_comment_replies(
+            special_id=special_id,
+            tid=tid,
+            mixsongid=mixsongid,
+            code=code,
+            page=page,
+            page_size=page_size,
+        )
+        return api_response(data=result)
+    except Exception as exc:
+        return api_error(f"回复加载失败: {exc}", code=50200, http_status=502)
+
+
 @bp.route("/transfer", methods=["POST"])
 @require_role("admin")
 def kugou_transfer():

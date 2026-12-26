@@ -636,18 +636,39 @@ def _format_comment_count(count: int, raw_str: str = "") -> str:
     return str(max(0, count))
 
 
-def _normalize_comment_item(raw: dict) -> dict | None:
+def _normalize_comment_item(raw: dict, *, is_reply: bool = False) -> dict | None:
     if not isinstance(raw, dict):
         return None
     content = (raw.get("content") or "").strip()
+    reply_to_user = ""
+    reply_to_content = ""
+    if is_reply and "//@" in content:
+        main_part, quoted_part = content.split("//@", 1)
+        if main_part.strip():
+            content = main_part.strip()
+        # Show reply-to quote only when replying to another commenter inside the floor (pid != 0)
+        try:
+            pid_val = int(raw.get("pid") or 0)
+        except (TypeError, ValueError):
+            pid_val = 0
+        if pid_val != 0 and quoted_part.strip():
+            if ":" in quoted_part:
+                u, q = quoted_part.split(":", 1)
+                reply_to_user = u.strip()
+                reply_to_content = q.strip()
+            else:
+                reply_to_user = quoted_part.strip()
+
     imgs = []
-    for img in (raw.get("images") or []):
-        if isinstance(img, dict):
-            u = (img.get("url") or "").strip()
-            if u.startswith("http://"):
-                u = "https://" + u[len("http://"):]
-            if u.startswith("https://"):
-                imgs.append(u)
+    raw_imgs = raw.get("images")
+    if isinstance(raw_imgs, list):
+        for img in raw_imgs:
+            if isinstance(img, dict):
+                u = (img.get("url") or "").strip()
+                if u.startswith("http://"):
+                    u = "https://" + u[len("http://"):]
+                if u.startswith("https://"):
+                    imgs.append(u)
     if not content and not imgs:
         return None
     like_obj = raw.get("like") if isinstance(raw.get("like"), dict) else {}
@@ -666,6 +687,8 @@ def _normalize_comment_item(raw: dict) -> dict | None:
                 location = ""
     return {
         "id": str(raw.get("id") or ""),
+        "specialChildId": str(raw.get("special_child_id") or "").strip(),
+        "commentCode": (raw.get("code") or COMMENT_CODE).strip(),
         "content": content,
         "userName": (raw.get("user_name") or "酷狗乐迷").strip(),
         "userAvatar": avatar or None,
@@ -674,6 +697,8 @@ def _normalize_comment_item(raw: dict) -> dict | None:
         "addTime": (raw.get("addtime") or "").strip(),
         "location": location.removesuffix("市"),
         "images": imgs[:4],
+        "replyToUser": reply_to_user,
+        "replyToContent": reply_to_content,
     }
 
 
@@ -777,4 +802,47 @@ def fetch_song_comments(
         "hasMore": has_more,
         "list": items,
         "matched": matched,
+    }
+
+
+def fetch_comment_replies(
+    *,
+    special_id: str,
+    tid: str,
+    mixsongid: str | None = None,
+    code: str | None = None,
+    page: int = 1,
+    page_size: int = 20,
+) -> dict:
+    """Fetch nested floor replies for a KuGou song comment (/comment/floor)."""
+    sid = (special_id or "").strip()
+    thread_id = (tid or "").strip()
+    if not sid or not thread_id:
+        return {"count": 0, "page": 1, "hasMore": False, "list": []}
+
+    safe_page = max(1, int(page))
+    safe_size = max(1, min(50, int(page_size)))
+    params = {
+        "special_id": sid,
+        "tid": thread_id,
+        "code": (code or COMMENT_CODE).strip() or COMMENT_CODE,
+        "page": safe_page,
+        "pagesize": safe_size,
+    }
+    if mixsongid and mixsongid.strip():
+        params["mixsongid"] = mixsongid.strip()
+
+    r = _kugou_get("/comment/floor", params, timeout=12, with_cookie=True)
+    if int(r.get("status") or 0) != 1:
+        return {"count": 0, "page": safe_page, "hasMore": False, "list": []}
+
+    raw_list = r.get("list") if isinstance(r.get("list"), list) else []
+    items = [item for item in (_normalize_comment_item(row, is_reply=True) for row in raw_list) if item is not None]
+    total = int(r.get("comments_num") or r.get("count") or len(items))
+    has_more = (safe_page * safe_size < total) if total > 0 else (len(raw_list) >= safe_size)
+    return {
+        "count": total,
+        "page": safe_page,
+        "hasMore": has_more,
+        "list": items,
     }

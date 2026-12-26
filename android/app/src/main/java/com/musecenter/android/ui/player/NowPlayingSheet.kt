@@ -58,6 +58,7 @@ import com.musecenter.android.player.AccompanimentState
 import com.musecenter.android.player.PlaybackUiState
 import com.musecenter.android.ui.components.*
 import com.musecenter.android.ui.theme.LocalAdaptiveLayout
+import com.musecenter.android.ui.theme.LocalMuseColors
 import com.musecenter.android.ui.theme.MonoNumberStyle
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -2882,6 +2883,9 @@ private fun SongCommentsSheet(
     onDismiss: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val colors = LocalMuseColors.current
+    val isDark = colors.isDark
+    val sheetBg = if (isDark) Color(0xFF0F172A) else colors.canvas
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var sort by remember(song.id) { mutableStateOf("hot") }
     var comments by remember(song.id) { mutableStateOf(initialHotPage?.list ?: emptyList()) }
@@ -2893,6 +2897,7 @@ private fun SongCommentsSheet(
     var isLoadingMore by remember(song.id) { mutableStateOf(false) }
     var errorMsg by remember(song.id) { mutableStateOf<String?>(null) }
     var previewImageUrl by remember { mutableStateOf<String?>(null) }
+    var activeReplyParent by remember(song.id) { mutableStateOf<MuseApiClient.SongCommentItem?>(null) }
 
     fun loadPage(targetSort: String, targetPage: Int, append: Boolean) {
         scope.launch {
@@ -2951,178 +2956,207 @@ private fun SongCommentsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color(0xFF0F172A),
-        contentColor = Color.White,
+        containerColor = sheetBg,
+        contentColor = colors.textPrimary,
         shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)
     ) {
-        Column(
+        AnimatedContent(
+            targetState = activeReplyParent,
+            transitionSpec = {
+                if (targetState != null) {
+                    (slideInHorizontally(tween(240)) { it / 3 } + fadeIn(tween(220))) togetherWith
+                        (slideOutHorizontally(tween(200)) { -it / 4 } + fadeOut(tween(180)))
+                } else {
+                    (slideInHorizontally(tween(240)) { -it / 3 } + fadeIn(tween(220))) togetherWith
+                        (slideOutHorizontally(tween(200)) { it / 3 } + fadeOut(tween(180)))
+                }
+            },
+            label = "comments_vs_replies",
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight(0.80f)
                 .navigationBarsPadding()
-                .padding(horizontal = 18.dp)
-        ) {
-            // Header Row: Title + Count Pill + Sort Segmented Switch
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text("评论", style = MaterialTheme.typography.titleLarge, color = Color.White)
-                        if (totalCount > 0) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(Color(0x2E3B82F6))
-                                    .border(0.8.dp, Color(0x5560A5FA), CircleShape)
-                                    .padding(horizontal = 8.dp, vertical = 2.dp)
-                            ) {
-                                Text(
-                                    text = totalStr.ifBlank { totalCount.toString() },
-                                    color = Color(0xFF93C5FD),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = "${song.displayTitle} · ${song.displayArtist}",
-                        color = Color(0xFF94A3B8),
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                // Compact 3-way Sort Pills: 热评 / 赞最多 / 最新
-                Row(
+        ) { replyParent ->
+            if (replyParent != null) {
+                CommentRepliesThreadPane(
+                    song = song,
+                    parent = replyParent,
+                    repo = repo,
+                    onBack = { activeReplyParent = null },
+                    onTapImage = { url -> previewImageUrl = url }
+                )
+            } else {
+                Column(
                     modifier = Modifier
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.07f))
-                        .border(1.dp, Color.White.copy(alpha = 0.10f), CircleShape)
-                        .padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        .fillMaxSize()
+                        .padding(horizontal = 18.dp)
                 ) {
-                    listOf("hot" to "热评", "topliked" to "最赞", "newest" to "最新").forEach { (key, label) ->
-                        val selected = sort == key
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(if (selected) Color(0xFF2563EB) else Color.Transparent)
-                                .clickable {
-                                    if (sort != key) {
-                                        sort = key
-                                        comments = emptyList()
-                                    }
-                                }
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
-                        ) {
-                            Text(
-                                text = label,
-                                color = if (selected) Color.White else Color(0xFF94A3B8),
-                                fontSize = 11.5.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(14.dp))
-            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
-
-            // Comment Feed Body
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-            ) {
-                when {
-                    isLoading -> {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(color = Color(0xFF60A5FA), strokeWidth = 2.4.dp, modifier = Modifier.size(28.dp))
-                        }
-                    }
-                    errorMsg != null -> {
-                        Column(
-                            modifier = Modifier.fillMaxSize(),
-                            verticalArrangement = Arrangement.Center,
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text(errorMsg!!, color = Color(0xFFFB7185), fontSize = 13.sp)
-                            Spacer(Modifier.height(8.dp))
-                            TextButton(onClick = { loadPage(sort, 1, append = false) }) {
-                                Text("重试", color = Color(0xFF60A5FA), fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                    comments.isEmpty() -> {
-                        Column(
-                            modifier = Modifier.fillMaxSize(),
-                            verticalArrangement = Arrangement.Center,
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Icon(
-                                Icons.Rounded.ChatBubbleOutline,
-                                contentDescription = null,
-                                tint = Color(0xFF475569),
-                                modifier = Modifier.size(38.dp)
-                            )
-                            Spacer(Modifier.height(10.dp))
-                            Text("暂无歌曲评论", color = Color(0xFF94A3B8), fontSize = 13.5.sp)
-                        }
-                    }
-                    else -> {
-                        LazyColumn(
-                            contentPadding = PaddingValues(top = 12.dp, bottom = 22.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            items(comments, key = { "${sort}_${it.id}" }) { item ->
-                                SongCommentCard(
-                                    item = item,
-                                    onTapImage = { url -> previewImageUrl = url }
-                                )
-                            }
-                            if (hasMore) {
-                                item(key = "load_more_$sort") {
+                    // Header Row: Title + Count Pill + Sort Segmented Switch
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text("评论", style = MaterialTheme.typography.titleLarge, color = colors.textPrimary)
+                                if (totalCount > 0) {
                                     Box(
                                         modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(top = 4.dp),
-                                        contentAlignment = Alignment.Center
+                                            .clip(CircleShape)
+                                            .background(colors.accentSoft)
+                                            .border(0.8.dp, colors.accent.copy(alpha = if (isDark) 0.35f else 0.25f), CircleShape)
+                                            .padding(horizontal = 8.dp, vertical = 2.dp)
                                     ) {
-                                        Surface(
-                                            onClick = { if (!isLoadingMore) loadPage(sort, page + 1, append = true) },
-                                            shape = CircleShape,
-                                            color = Color.White.copy(alpha = 0.08f),
-                                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        Text(
+                                            text = totalStr.ifBlank { totalCount.toString() },
+                                            color = colors.accent,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "${song.displayTitle} · ${song.displayArtist}",
+                                color = colors.textSecondary,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        // Compact 3-way Sort Pills: 热评 / 最赞 / 最新
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (isDark) Color.White.copy(alpha = 0.07f) else colors.chipBackground)
+                                .border(1.dp, if (isDark) Color.White.copy(alpha = 0.10f) else colors.borderSubtle, CircleShape)
+                                .padding(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            listOf("hot" to "热评", "topliked" to "最赞", "newest" to "最新").forEach { (key, label) ->
+                                val selected = sort == key
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (selected) Color(0xFF2563EB) else Color.Transparent)
+                                        .clickable {
+                                            if (sort != key) {
+                                                sort = key
+                                                comments = emptyList()
+                                            }
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = label,
+                                        color = if (selected) Color.White else colors.textSecondary,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+                    HorizontalDivider(color = if (isDark) Color.White.copy(alpha = 0.08f) else colors.borderSubtle)
+
+                    // Comment Feed Body
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    ) {
+                        when {
+                            isLoading -> {
+                                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(color = colors.accent, strokeWidth = 2.4.dp, modifier = Modifier.size(28.dp))
+                                }
+                            }
+                            errorMsg != null -> {
+                                Column(
+                                    modifier = Modifier.fillMaxSize(),
+                                    verticalArrangement = Arrangement.Center,
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(errorMsg!!, color = colors.danger, fontSize = 13.sp)
+                                    Spacer(Modifier.height(8.dp))
+                                    TextButton(onClick = { loadPage(sort, 1, append = false) }) {
+                                        Text("重试", color = colors.accent, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                            comments.isEmpty() -> {
+                                Column(
+                                    modifier = Modifier.fillMaxSize(),
+                                    verticalArrangement = Arrangement.Center,
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.ChatBubbleOutline,
+                                        contentDescription = null,
+                                        tint = colors.textMuted,
+                                        modifier = Modifier.size(38.dp)
+                                    )
+                                    Spacer(Modifier.height(10.dp))
+                                    Text("暂无歌曲评论", color = colors.textSecondary, fontSize = 13.5.sp)
+                                }
+                            }
+                            else -> {
+                                LazyColumn(
+                                    contentPadding = PaddingValues(top = 12.dp, bottom = 22.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
+                                    items(comments, key = { "${sort}_${it.id}" }) { item ->
+                                        SongCommentCard(
+                                            item = item,
+                                            onTapImage = { url -> previewImageUrl = url },
+                                            onTapReplies = if (item.replyCount > 0 && item.specialChildId.isNotBlank()) {
+                                                { activeReplyParent = item }
+                                            } else null
+                                        )
+                                    }
+                                    if (hasMore) {
+                                        item(key = "load_more_$sort") {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(top = 4.dp),
+                                                contentAlignment = Alignment.Center
                                             ) {
-                                                if (isLoadingMore) {
-                                                    CircularProgressIndicator(
-                                                        color = Color(0xFF93C5FD),
-                                                        strokeWidth = 2.dp,
-                                                        modifier = Modifier.size(14.dp)
-                                                    )
+                                                Surface(
+                                                    onClick = { if (!isLoadingMore) loadPage(sort, page + 1, append = true) },
+                                                    shape = CircleShape,
+                                                    color = if (isDark) Color.White.copy(alpha = 0.08f) else colors.surface,
+                                                    border = BorderStroke(1.dp, if (isDark) Color.White.copy(alpha = 0.12f) else colors.borderSubtle)
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                    ) {
+                                                        if (isLoadingMore) {
+                                                            CircularProgressIndicator(
+                                                                color = colors.accent,
+                                                                strokeWidth = 2.dp,
+                                                                modifier = Modifier.size(14.dp)
+                                                            )
+                                                        }
+                                                        Text(
+                                                            text = if (isLoadingMore) "加载中..." else "加载更多评论",
+                                                            color = colors.textSecondary,
+                                                            fontSize = 12.5.sp,
+                                                            fontWeight = FontWeight.Medium
+                                                        )
+                                                    }
                                                 }
-                                                Text(
-                                                    text = if (isLoadingMore) "加载中..." else "加载更多评论",
-                                                    color = Color(0xFFCBD5E1),
-                                                    fontSize = 12.5.sp,
-                                                    fontWeight = FontWeight.Medium
-                                                )
                                             }
                                         }
                                     }
@@ -3158,14 +3192,254 @@ private fun SongCommentsSheet(
 }
 
 @Composable
-private fun SongCommentCard(
-    item: MuseApiClient.SongCommentItem,
+private fun CommentRepliesThreadPane(
+    song: Song,
+    parent: MuseApiClient.SongCommentItem,
+    repo: MuseRepository,
+    onBack: () -> Unit,
     onTapImage: (String) -> Unit
 ) {
+    val scope = rememberCoroutineScope()
+    val colors = LocalMuseColors.current
+    val isDark = colors.isDark
+    var replies by remember(parent.id) { mutableStateOf<List<MuseApiClient.SongCommentItem>>(emptyList()) }
+    var totalCount by remember(parent.id) { mutableIntStateOf(parent.replyCount) }
+    var page by remember(parent.id) { mutableIntStateOf(1) }
+    var hasMore by remember(parent.id) { mutableStateOf(false) }
+    var isLoading by remember(parent.id) { mutableStateOf(true) }
+    var isLoadingMore by remember(parent.id) { mutableStateOf(false) }
+    var errorMsg by remember(parent.id) { mutableStateOf<String?>(null) }
+
+    fun fetchReplies(targetPage: Int, append: Boolean) {
+        scope.launch {
+            if (append) isLoadingMore = true else {
+                isLoading = true
+                errorMsg = null
+            }
+            runCatching {
+                repo.api.getCommentReplies(
+                    specialId = parent.specialChildId,
+                    tid = parent.id,
+                    albumAudioId = song.kugouAlbumAudioId,
+                    code = parent.commentCode.ifBlank { null },
+                    page = targetPage,
+                    pageSize = 20
+                )
+            }.onSuccess { res ->
+                if (append) {
+                    val existing = replies.map { it.id }.toHashSet()
+                    replies = replies + res.list.filterNot { it.id in existing }
+                } else {
+                    replies = res.list
+                }
+                if (res.count > 0) totalCount = res.count
+                page = res.page
+                hasMore = res.hasMore
+            }.onFailure { err ->
+                if (!append) errorMsg = err.message ?: "回复加载失败"
+                else repo.emitToast(err.message ?: "加载更多回复失败", ToastStyle.ERROR)
+            }
+            isLoading = false
+            isLoadingMore = false
+        }
+    }
+
+    LaunchedEffect(parent.id) {
+        fetchReplies(1, append = false)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 18.dp)
+    ) {
+        // Header with Back button + Reply Count
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(if (isDark) Color.White.copy(alpha = 0.09f) else colors.chipBackground)
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "返回评论列表",
+                    tint = colors.textPrimary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Text(
+                text = if (totalCount > 0) "回复 ($totalCount)" else "全部回复",
+                style = MaterialTheme.typography.titleLarge,
+                color = colors.textPrimary
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
+        HorizontalDivider(color = if (isDark) Color.White.copy(alpha = 0.08f) else colors.borderSubtle)
+
+        LazyColumn(
+            contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            // Pinned Parent Comment Card
+            item(key = "parent_${parent.id}") {
+                SongCommentCard(
+                    item = parent,
+                    onTapImage = onTapImage,
+                    onTapReplies = null,
+                    isPinnedParent = true
+                )
+            }
+
+            item(key = "replies_divider") {
+                Row(
+                    modifier = Modifier.padding(top = 4.dp, bottom = 2.dp, start = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .height(13.dp)
+                            .clip(CircleShape)
+                            .background(colors.accent)
+                    )
+                    Text(
+                        text = "楼层回复",
+                        color = colors.textSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
+            when {
+                isLoading -> {
+                    item(key = "replies_loading") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 36.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(color = colors.accent, strokeWidth = 2.2.dp, modifier = Modifier.size(24.dp))
+                        }
+                    }
+                }
+                errorMsg != null -> {
+                    item(key = "replies_error") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 28.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(errorMsg!!, color = colors.danger, fontSize = 13.sp)
+                            Spacer(Modifier.height(6.dp))
+                            TextButton(onClick = { fetchReplies(1, append = false) }) {
+                                Text("重试", color = colors.accent, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+                replies.isEmpty() -> {
+                    item(key = "replies_empty") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 32.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("暂无楼层回复", color = colors.textMuted, fontSize = 13.sp)
+                        }
+                    }
+                }
+                else -> {
+                    items(replies, key = { "rep_${it.id}" }) { rep ->
+                        SongCommentCard(
+                            item = rep,
+                            onTapImage = onTapImage,
+                            onTapReplies = null
+                        )
+                    }
+                    if (hasMore) {
+                        item(key = "load_more_replies") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Surface(
+                                    onClick = { if (!isLoadingMore) fetchReplies(page + 1, append = true) },
+                                    shape = CircleShape,
+                                    color = if (isDark) Color.White.copy(alpha = 0.08f) else colors.surface,
+                                    border = BorderStroke(1.dp, if (isDark) Color.White.copy(alpha = 0.12f) else colors.borderSubtle)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        if (isLoadingMore) {
+                                            CircularProgressIndicator(
+                                                color = colors.accent,
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = if (isLoadingMore) "加载中..." else "加载更多回复",
+                                            color = colors.textSecondary,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SongCommentCard(
+    item: MuseApiClient.SongCommentItem,
+    onTapImage: (String) -> Unit,
+    onTapReplies: (() -> Unit)? = null,
+    isPinnedParent: Boolean = false
+) {
+    val colors = LocalMuseColors.current
+    val isDark = colors.isDark
+    val cardBg = when {
+        isPinnedParent && isDark -> Color(0x283B82F6)
+        isPinnedParent && !isDark -> colors.accentSoft
+        isDark -> Color(0xFF1E293B).copy(alpha = 0.72f)
+        else -> colors.surface
+    }
+    val cardBorder = when {
+        isPinnedParent -> colors.accent.copy(alpha = if (isDark) 0.45f else 0.30f)
+        isDark -> Color.White.copy(alpha = 0.06f)
+        else -> colors.borderSubtle
+    }
+
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = Color(0xFF1E293B).copy(alpha = 0.72f),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.06f)),
+        color = cardBg,
+        border = BorderStroke(1.dp, cardBorder),
+        shadowElevation = if (!isDark && !isPinnedParent) 1.dp else 0.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -3188,7 +3462,7 @@ private fun SongCommentCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = item.userName.ifBlank { "乐迷" },
-                        color = Color(0xFFE2E8F0),
+                        color = colors.textPrimary,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -3200,7 +3474,7 @@ private fun SongCommentCard(
                     if (meta.isNotEmpty()) {
                         Text(
                             text = meta,
-                            color = Color(0xFF64748B),
+                            color = colors.textMuted,
                             fontSize = 10.5.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -3215,22 +3489,42 @@ private fun SongCommentCard(
                         Icon(
                             Icons.Rounded.ThumbUpOffAlt,
                             contentDescription = "点赞数",
-                            tint = Color(0xFF94A3B8),
+                            tint = colors.textMuted,
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
                             text = formatCommentLikeCount(item.likeCount),
                             style = MonoNumberStyle.copy(fontSize = 11.5.sp),
-                            color = Color(0xFF94A3B8)
+                            color = colors.textSecondary
                         )
                     }
+                }
+            }
+
+            if (item.replyToUser.isNotBlank()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (isDark) Color.White.copy(alpha = 0.05f) else colors.chipBackground)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "回复 @${item.replyToUser}" + if (item.replyToContent.isNotBlank()) "：${item.replyToContent}" else "",
+                        color = colors.textSecondary,
+                        fontSize = 11.5.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 
             if (item.content.isNotBlank()) {
                 Text(
                     text = item.content,
-                    color = Color(0xFFF1F5F9),
+                    color = colors.textPrimary,
                     fontSize = 13.8.sp,
                     lineHeight = 20.5.sp
                 )
@@ -3246,30 +3540,42 @@ private fun SongCommentCard(
                             modifier = Modifier
                                 .size(76.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+                                .border(1.dp, cardBorder, RoundedCornerShape(12.dp))
                                 .clickable { onTapImage(imgUrl) }
                         )
                     }
                 }
             }
 
-            if (item.replyCount > 0) {
+            if (item.replyCount > 0 && !isPinnedParent) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Box(
+                    Row(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.06f))
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                            .background(colors.accentSoft)
+                            .border(0.8.dp, colors.accent.copy(alpha = if (isDark) 0.35f else 0.22f), CircleShape)
+                            .then(if (onTapReplies != null) Modifier.clickable(onClick = onTapReplies) else Modifier)
+                            .padding(start = 10.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text(
                             text = "${item.replyCount} 条回复",
-                            color = Color(0xFF93C5FD),
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Medium
+                            color = colors.accent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
                         )
+                        if (onTapReplies != null) {
+                            Icon(
+                                Icons.Rounded.ChevronRight,
+                                contentDescription = "展开回复",
+                                tint = colors.accent,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
                     }
                 }
             }

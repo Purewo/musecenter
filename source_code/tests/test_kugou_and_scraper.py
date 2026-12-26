@@ -372,3 +372,49 @@ def test_kugou_comments_endpoint(client, monkeypatch):
     assert d["list"][0]["location"] == "成都"
     assert d["list"][0]["likeCount"] == 520
     assert d["list"][0]["images"] == ["https://img.example/pic.jpg"]
+
+
+def test_kugou_comment_replies_endpoint(client, monkeypatch):
+    monkeypatch.setattr(
+        kugou_client,
+        "_kugou_get",
+        lambda path, params=None, timeout=12, with_cookie=True: {
+            "status": 1,
+            "comments_num": 49,
+            "list": [
+                {
+                    "id": 774884187,
+                    "pid": 0,
+                    "content": "胡歌已婚//@晴空万里:原文",
+                    "user_name": "星辰",
+                    "user_pic": "http://imge.kugou.com/u1.jpg",
+                    "like": {"count": 405},
+                    "addtime": "2026-09-18 09:35:30",
+                    "location": "江西",
+                    "images": "",
+                },
+                {
+                    "id": 775683639,
+                    "pid": 774884187,
+                    "content": "几年前的老图了//@星辰:胡歌已婚",
+                    "user_name": "Lonesomeboa",
+                    "user_pic": "http://imge.kugou.com/u2.jpg",
+                    "like": {"count": 32},
+                    "addtime": "2026-09-30 14:59:55",
+                    "location": "福建",
+                    "images": "",
+                },
+            ],
+        },
+    )
+    res = client.get("/api/kugou/comments/replies?specialId=244531&tid=1239390065")
+    assert res.status_code == 200
+    d = res.get_json()["data"]
+    assert d["count"] == 49
+    assert d["hasMore"] is True
+    assert len(d["list"]) == 2
+    assert d["list"][0]["content"] == "胡歌已婚"
+    assert d["list"][0]["replyToUser"] == ""
+    assert d["list"][1]["content"] == "几年前的老图了"
+    assert d["list"][1]["replyToUser"] == "星辰"
+    assert d["list"][1]["replyToContent"] == "胡歌已婚"

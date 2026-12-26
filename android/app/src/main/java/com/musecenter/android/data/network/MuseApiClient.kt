@@ -1015,6 +1015,8 @@ class MuseApiClient(
 
     data class SongCommentItem(
         val id: String,
+        val specialChildId: String = "",
+        val commentCode: String = "",
         val content: String,
         val userName: String,
         val userAvatar: String?,
@@ -1022,7 +1024,9 @@ class MuseApiClient(
         val replyCount: Int,
         val addTime: String,
         val location: String,
-        val images: List<String>
+        val images: List<String>,
+        val replyToUser: String = "",
+        val replyToContent: String = ""
     )
 
     data class SongCommentsPage(
@@ -1033,6 +1037,38 @@ class MuseApiClient(
         val hasMore: Boolean = false,
         val list: List<SongCommentItem> = emptyList()
     )
+
+    private fun parseCommentItems(arr: org.json.JSONArray?, page: Int): List<SongCommentItem> = buildList {
+        if (arr == null) return@buildList
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val imgs = buildList {
+                val imgArr = o.optJSONArray("images")
+                if (imgArr != null) {
+                    for (j in 0 until imgArr.length()) {
+                        imgArr.optString(j).takeIf { it.isNotBlank() }?.let { add(it) }
+                    }
+                }
+            }
+            add(
+                SongCommentItem(
+                    id = o.optString("id", "$page-$i"),
+                    specialChildId = o.optString("specialChildId"),
+                    commentCode = o.optString("commentCode"),
+                    content = o.optString("content"),
+                    userName = o.optString("userName", "乐迷"),
+                    userAvatar = o.optNullableString("userAvatar"),
+                    likeCount = o.optInt("likeCount", 0),
+                    replyCount = o.optInt("replyCount", 0),
+                    addTime = o.optString("addTime"),
+                    location = o.optString("location"),
+                    images = imgs,
+                    replyToUser = o.optString("replyToUser"),
+                    replyToContent = o.optString("replyToContent")
+                )
+            )
+        }
+    }
 
     suspend fun getSongComments(
         hash: String? = null,
@@ -1058,39 +1094,44 @@ class MuseApiClient(
             includeAuth = false
         )
         val data = res.optJSONObject("data") ?: return SongCommentsPage()
-        val arr = data.optJSONArray("list")
-        val items = buildList {
-            if (arr != null) {
-                for (i in 0 until arr.length()) {
-                    val o = arr.optJSONObject(i) ?: continue
-                    val imgs = buildList {
-                        val imgArr = o.optJSONArray("images")
-                        if (imgArr != null) {
-                            for (j in 0 until imgArr.length()) {
-                                imgArr.optString(j).takeIf { it.isNotBlank() }?.let { add(it) }
-                            }
-                        }
-                    }
-                    add(
-                        SongCommentItem(
-                            id = o.optString("id", "$page-$i"),
-                            content = o.optString("content"),
-                            userName = o.optString("userName", "乐迷"),
-                            userAvatar = o.optNullableString("userAvatar"),
-                            likeCount = o.optInt("likeCount", 0),
-                            replyCount = o.optInt("replyCount", 0),
-                            addTime = o.optString("addTime"),
-                            location = o.optString("location"),
-                            images = imgs
-                        )
-                    )
-                }
-            }
-        }
+        val items = parseCommentItems(data.optJSONArray("list"), page)
         return SongCommentsPage(
             count = data.optInt("count", items.size),
             strCount = data.optString("strCount", items.size.toString()),
             sort = data.optString("sort", sort),
+            page = data.optInt("page", page),
+            hasMore = data.optBoolean("hasMore", false),
+            list = items
+        )
+    }
+
+    suspend fun getCommentReplies(
+        specialId: String,
+        tid: String,
+        albumAudioId: String? = null,
+        code: String? = null,
+        page: Int = 1,
+        pageSize: Int = 20
+    ): SongCommentsPage {
+        val res = executeJson(
+            "GET",
+            "/api/kugou/comments/replies",
+            query = buildMap {
+                put("specialId", specialId)
+                put("tid", tid)
+                if (!albumAudioId.isNullOrBlank()) put("albumAudioId", albumAudioId)
+                if (!code.isNullOrBlank()) put("code", code)
+                put("page", page.toString())
+                put("pageSize", pageSize.toString())
+            },
+            includeAuth = false
+        )
+        val data = res.optJSONObject("data") ?: return SongCommentsPage()
+        val items = parseCommentItems(data.optJSONArray("list"), page)
+        return SongCommentsPage(
+            count = data.optInt("count", items.size),
+            strCount = data.optInt("count", items.size).toString(),
+            sort = "replies",
             page = data.optInt("page", page),
             hasMore = data.optBoolean("hasMore", false),
             list = items
