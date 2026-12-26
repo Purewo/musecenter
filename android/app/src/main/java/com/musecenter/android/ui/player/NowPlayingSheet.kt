@@ -338,57 +338,78 @@ fun NowPlayingFullScreen(
                             }
                         )
                     } else {
-                        Column(
+                        BoxWithConstraints(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
                                     onClick = { showLyrics = true }
-                                ),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth(),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                PlaybackModeStage(
-                                    mode = playback.backgroundMode,
-                                    song = song,
-                                    coverFullUrl = coverUrl,
-                                    isPlaying = playback.isPlaying,
-                                    isAudiblyReady = playback.isAudiblyReady,
-                                    envelopeTheme = envelopeTheme,
-                                    dominantColor = dominantColor
                                 )
+                        ) {
+                            val stageW = maxWidth
+                            val stageH = maxHeight
+                            val isPortraitTablet = layout.isTabletPortrait
+
+                            // Dynamically size multi-line lyrics below the vinyl/stage from actual viewport height:
+                            // - Compact phones: 1 line pill
+                            // - Standard/tall phones: 3 lines
+                            // - Portrait tablets: 3, 5, or 7 lines depending on screen height
+                            val reservedStageH = if (isPortraitTablet) {
+                                minOf(stageW * 0.56f, stageH * 0.50f).coerceIn(330.dp, 450.dp)
+                            } else {
+                                minOf(stageW * 0.88f, stageH * 0.70f).coerceIn(290.dp, 360.dp)
+                            }
+                            val freeForLyricsH = (stageH - reservedStageH - 12.dp).coerceAtLeast(44.dp)
+                            val rowStepDp = if (isPortraitTablet) 38.dp else 30.dp
+                            val rawRows = ((freeForLyricsH - 16.dp) / rowStepDp).toInt()
+                            val visibleLyricLines = when {
+                                isPortraitTablet && rawRows >= 7 -> 7
+                                isPortraitTablet && rawRows >= 5 -> 5
+                                rawRows >= 3 -> 3
+                                else -> 1
+                            }
+                            val lyricsPreviewHeightDp = if (visibleLyricLines <= 1) {
+                                44.dp
+                            } else {
+                                (rowStepDp * visibleLyricLines + 14.dp).coerceAtMost(freeForLyricsH)
                             }
 
-                            // Compact animated single-line lyrics preview pill
-                            Box(
-                                modifier = Modifier
-                                    .padding(horizontal = 28.dp, vertical = 6.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.08f))
-                                    .border(1.dp, Color.White.copy(alpha = 0.1f), CircleShape)
-                                    .clickable { showLyrics = true }
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                                contentAlignment = Alignment.Center
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
                             ) {
-                                val lyricText = when {
-                                    playback.isLyricsLoading -> "正在寻找歌词..."
-                                    !currentLyricLine.isNullOrBlank() -> currentLyricLine
-                                    playback.lyrics?.plainLines?.isNotEmpty() == true -> playback.lyrics.plainLines.first()
-                                    else -> "未匹配到歌词 · 轻触搜索歌词"
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth(),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    PlaybackModeStage(
+                                        mode = playback.backgroundMode,
+                                        song = song,
+                                        coverFullUrl = coverUrl,
+                                        isPlaying = playback.isPlaying,
+                                        isAudiblyReady = playback.isAudiblyReady,
+                                        envelopeTheme = envelopeTheme,
+                                        dominantColor = dominantColor
+                                    )
                                 }
-                                Text(
-                                    text = lyricText,
-                                    color = Color.White.copy(alpha = 0.86f),
-                                    fontSize = 13.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+
+                                AdaptiveStageLyricsPreview(
+                                    lyrics = playback.lyrics,
+                                    isLoading = playback.isLyricsLoading,
+                                    positionMs = playback.positionMs,
+                                    visibleLines = visibleLyricLines,
+                                    containerHeight = lyricsPreviewHeightDp,
+                                    isTablet = isPortraitTablet,
+                                    onTapLyrics = { showLyrics = true },
+                                    onTapSearchLyrics = {
+                                        showLyrics = true
+                                        showLyricSearchSidebar = true
+                                    },
+                                    modifier = Modifier.padding(bottom = if (visibleLyricLines > 1) 4.dp else 0.dp)
                                 )
                             }
                         }

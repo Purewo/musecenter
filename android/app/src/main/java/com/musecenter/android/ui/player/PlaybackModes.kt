@@ -317,47 +317,53 @@ private fun SquareModeStage(
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow),
         label = "square_scale"
     )
-    Column(
+    BoxWithConstraints(
         modifier = Modifier.fillMaxSize(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+        contentAlignment = Alignment.Center
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(0.78f)
-                .aspectRatio(1f)
-                .scale(scale)
-                .shadow(28.dp, RoundedCornerShape(30.dp), ambientColor = Color.Black, spotColor = dominantColor)
-                .clip(RoundedCornerShape(30.dp))
-                .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(30.dp))
+        val coverSize = minOf(maxWidth * 0.78f, (maxHeight - 74.dp).coerceAtLeast(160.dp), 330.dp)
+            .coerceAtLeast(160.dp)
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
-            MuseArtwork(
-                url = coverFullUrl,
-                seed = "${song.id}:${song.title}",
-                contentDescription = song.displayTitle,
-                modifier = Modifier.fillMaxSize()
-            )
-            // Subtle top-left glass sheen
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(Color.White.copy(alpha = 0.14f), Color.Transparent, Color.Transparent),
-                            start = Offset.Zero,
-                            end = Offset(500f, 500f)
+                    .size(coverSize)
+                    .scale(scale)
+                    .shadow(28.dp, RoundedCornerShape(30.dp), ambientColor = Color.Black, spotColor = dominantColor)
+                    .clip(RoundedCornerShape(30.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(30.dp))
+            ) {
+                MuseArtwork(
+                    url = coverFullUrl,
+                    seed = "${song.id}:${song.title}",
+                    contentDescription = song.displayTitle,
+                    modifier = Modifier.fillMaxSize()
+                )
+                // Subtle top-left glass sheen
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(Color.White.copy(alpha = 0.14f), Color.Transparent, Color.Transparent),
+                                start = Offset.Zero,
+                                end = Offset(500f, 500f)
+                            )
                         )
-                    )
+                )
+            }
+            Spacer(Modifier.height(20.dp))
+            SpectrumVisualizer(
+                isPlaying = isPlaying,
+                accentColor = dominantColor,
+                modifier = Modifier
+                    .width(coverSize * 0.96f)
+                    .height(34.dp)
             )
         }
-        Spacer(Modifier.height(22.dp))
-        SpectrumVisualizer(
-            isPlaying = isPlaying,
-            accentColor = dominantColor,
-            modifier = Modifier
-                .fillMaxWidth(0.76f)
-                .height(34.dp)
-        )
     }
 }
 
