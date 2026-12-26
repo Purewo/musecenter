@@ -1,6 +1,7 @@
 package com.musecenter.android.ui.player
 
 import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
@@ -23,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -94,6 +96,20 @@ fun NowPlayingFullScreen(
     var showSleepSheet by remember { mutableStateOf(false) }
     var showLyricSearchSidebar by remember(song.id) { mutableStateOf(false) }
     var showTransferDialog by remember(song.id) { mutableStateOf(false) }
+
+    // Layered step-back: Queue -> Lyric Search -> Portrait Full Lyrics (back to Disc Stage) -> Collapse to previous page
+    val canStepBackInsidePlayer = showQueueSheet || showLyricSearchSidebar || (!layout.useTheaterPlayer && showLyrics)
+    fun handleStepBack() {
+        when {
+            showQueueSheet -> showQueueSheet = false
+            showLyricSearchSidebar -> showLyricSearchSidebar = false
+            !layout.useTheaterPlayer && showLyrics -> showLyrics = false
+            else -> onCollapse()
+        }
+    }
+    BackHandler(enabled = canStepBackInsidePlayer) {
+        handleStepBack()
+    }
 
     fun onSongCloudClick() {
         if (!song.isKugouOnline) {
@@ -232,13 +248,33 @@ fun NowPlayingFullScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     IconButton(
-                        onClick = onCollapse,
+                        onClick = { handleStepBack() },
                         modifier = Modifier
                             .size(40.dp)
                             .clip(CircleShape)
                             .background(Color.White.copy(alpha = 0.1f))
                     ) {
-                        Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "收起", tint = Color.White, modifier = Modifier.size(26.dp))
+                        AnimatedContent(
+                            targetState = showLyrics || showLyricSearchSidebar,
+                            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(150)) },
+                            label = "portrait_nav_icon"
+                        ) { inSubView ->
+                            if (inSubView) {
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = "返回上一层",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            } else {
+                                Icon(
+                                    Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = "收起",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
+                        }
                     }
 
                     // Center Top Pill: 8-Mode Stage Picker on artwork view <-> "搜索匹配歌词" pill when viewing lyrics!
