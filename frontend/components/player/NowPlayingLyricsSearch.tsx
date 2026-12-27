@@ -1,9 +1,18 @@
 import React, { useEffect, useRef } from 'react';
-import { Check, Loader2, RotateCcw, Save, Search, Trash2, X } from 'lucide-react';
+import { Check, Loader2, Music, RotateCcw, Save, Search, Trash2, X } from 'lucide-react';
 import type { useLyricsSearch } from '../../hooks/useLyricsSearch';
 import { formatDuration } from '../../utils/formatters';
 import { kugouTrackKey } from '../../utils/kugouPlayback';
 import { useToast } from '../../contexts/ToastContext';
+import { LazyImage } from '../common/LazyImage';
+import type { KugouTrack } from '../../webUpgradeTypes';
+
+function lyricQualityBadge(track: KugouTrack): string | null {
+    if (track.bestQualityLabel) return track.bestQualityLabel;
+    if (track.bestQuality === 'flac') return '无损';
+    if (track.bestQuality === '320' || track.bestQuality === 'high') return 'HQ';
+    return null;
+}
 
 export interface NowPlayingLyricsSearchProps {
     isOpen: boolean;
@@ -77,10 +86,25 @@ export const NowPlayingLyricsSearch: React.FC<NowPlayingLyricsSearchProps> = ({
             </form>
 
             {selectedTrack && (
-                <div className="px-3.5 py-2.5 bg-sky-500/15 border-b border-sky-400/20 flex items-center justify-between gap-2 text-xs shrink-0">
-                    <span className="truncate text-sky-200" title={`${selectedTrack.title} - ${selectedTrack.artist}`}>
-                        预览中：{selectedTrack.title} - {selectedTrack.artist}
-                    </span>
+                <div className="px-3.5 py-2.5 bg-sky-500/15 border-b border-sky-400/20 flex items-center justify-between gap-2.5 text-xs shrink-0">
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                        <div className="w-8 h-8 rounded-lg overflow-hidden bg-white/10 shrink-0 border border-white/15 flex items-center justify-center">
+                            {selectedTrack.coverUrl ? (
+                                <LazyImage
+                                    src={selectedTrack.coverUrl}
+                                    alt={selectedTrack.title}
+                                    className="w-full h-full object-cover"
+                                    placeholderClassName="bg-white/10"
+                                    fallback={<Music size={14} className="text-sky-200/70" />}
+                                />
+                            ) : (
+                                <Music size={14} className="text-sky-200/70" />
+                            )}
+                        </div>
+                        <span className="truncate text-sky-200 font-medium" title={`${selectedTrack.title} - ${selectedTrack.artist}`}>
+                            预览中：{selectedTrack.title} - {selectedTrack.artist}
+                        </span>
+                    </div>
                     <button
                         type="button"
                         onClick={search.clear}
@@ -116,7 +140,9 @@ export const NowPlayingLyricsSearch: React.FC<NowPlayingLyricsSearchProps> = ({
                         const key = kugouTrackKey(track);
                         const isSelected = preview?.trackKey === key;
                         const isFetching = loadingKey === key;
-                        const subtitle = track.album ? `${track.artist} · ${track.album}` : track.artist;
+                        const badge = lyricQualityBadge(track);
+                        const albumInfo = track.album ? (track.year ? `${track.album} (${track.year})` : track.album) : (track.year || '');
+                        const subtitle = albumInfo ? `${track.artist} · ${albumInfo}` : track.artist;
                         return (
                             <button
                                 key={key}
@@ -124,22 +150,40 @@ export const NowPlayingLyricsSearch: React.FC<NowPlayingLyricsSearchProps> = ({
                                 aria-pressed={isSelected}
                                 disabled={isFetching || saving}
                                 onClick={() => void search.select(track)}
-                                className={`flex w-full items-center justify-between gap-2 rounded-xl border p-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                                className={`flex w-full items-center justify-between gap-3 rounded-xl border p-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
                                     isSelected
                                         ? 'border-sky-400/60 bg-sky-500/20'
                                         : 'border-white/5 bg-white/5 hover:bg-white/10'
                                 }`}
                             >
+                                <div className={`relative w-11 h-11 rounded-lg overflow-hidden shrink-0 bg-white/10 flex items-center justify-center border ${isSelected ? 'border-sky-300/60' : 'border-white/10'}`}>
+                                    {track.coverUrl ? (
+                                        <LazyImage
+                                            src={track.coverUrl}
+                                            alt={track.title}
+                                            className="w-full h-full object-cover"
+                                            placeholderClassName="bg-white/10"
+                                            fallback={<Music size={16} className="text-white/35" />}
+                                        />
+                                    ) : (
+                                        <Music size={16} className="text-white/35" />
+                                    )}
+                                </div>
                                 <div className="min-w-0 flex-1">
-                                    <div className="flex items-center justify-between gap-2 min-w-0">
+                                    <div className="flex items-center gap-1.5 min-w-0">
                                         <span title={track.title} className="truncate text-xs font-bold text-white/95">{track.title}</span>
+                                        {badge && (
+                                            <span className="shrink-0 rounded border border-sky-400/35 bg-sky-400/15 px-1 py-[1px] text-[9px] font-bold text-sky-200 leading-none">
+                                                {badge}
+                                            </span>
+                                        )}
                                         {track.duration > 0 && (
-                                            <span className="shrink-0 font-mono text-[10px] text-white/45 tabular-nums">
+                                            <span className="ml-auto shrink-0 font-mono text-[10px] text-white/45 tabular-nums">
                                                 {formatDuration(track.duration)}
                                             </span>
                                         )}
                                     </div>
-                                    <div title={subtitle} className="mt-0.5 truncate text-[11px] text-white/50">
+                                    <div title={subtitle} className="mt-1 truncate text-[11px] text-white/55">
                                         {subtitle}
                                     </div>
                                 </div>

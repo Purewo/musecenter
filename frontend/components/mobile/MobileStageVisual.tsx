@@ -114,8 +114,9 @@ export const MobileStageVisual: React.FC<MobileStageVisualProps> = ({
                 </div>
                 <div className="relative z-10 ml-12 w-[68%] aspect-square rounded-full overflow-hidden shadow-[0_20px_50px_-10px_rgba(0,0,0,0.75)]">
                     <div
-                        className="w-full h-full rounded-full flex items-center justify-center motion-safe:animate-[spin_9s_linear_infinite]"
+                        className="w-full h-full rounded-full flex items-center justify-center animate-[spin_9s_linear_infinite]"
                         style={{
+                            animation: 'spin 9s linear infinite',
                             animationPlayState: isPlaying ? 'running' : 'paused',
                             background: `radial-gradient(circle, ${pal.highlight} 0%, ${pal.base} 46%, ${pal.vibrant} 82%, ${pal.deep} 100%)`,
                         }}

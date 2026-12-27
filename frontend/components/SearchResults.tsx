@@ -89,6 +89,27 @@ const SectionHeader = ({ title, moreAction }: { title: string, moreAction?: () =
     </div>
 );
 
+const computeOnlinePageSize = (containerHeight: number) => {
+    const overhead = 344;
+    const rowHeight = 64;
+    const rows = Math.floor((containerHeight - overhead) / rowHeight);
+    return Math.max(5, Math.min(20, rows));
+};
+
+const buildPageNumbers = (current: number, total: number): Array<number | 'ellipsis'> => {
+    if (total <= 7) {
+        return Array.from({ length: total }, (_, i) => i + 1);
+    }
+    const pages: Array<number | 'ellipsis'> = [1];
+    const start = Math.max(2, current - 1);
+    const end = Math.min(total - 1, current + 1);
+    if (start > 2) pages.push('ellipsis');
+    for (let p = start; p <= end; p++) pages.push(p);
+    if (end < total - 1) pages.push('ellipsis');
+    pages.push(total);
+    return pages;
+};
+
 export const SearchResults: React.FC<SearchResultsProps> = ({
   query,
   currentSongId,
@@ -102,16 +123,51 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
   const navigation = useSearchResultsNavigation<Tab>('desktop', query, ranked.target);
   const { tab: activeTab, page, onlinePage, selectTab, setPage, setOnlinePage } = navigation;
   const [transferTrack, setTransferTrack] = useState<KugouTrack | null>(null);
+  const [onlinePageSize, setOnlinePageSize] = useState<number>(() => {
+      if (typeof window !== 'undefined' && typeof window.innerHeight === 'number') {
+          return computeOnlinePageSize(Math.max(480, window.innerHeight - 144));
+      }
+      return 8;
+  });
   const core = useWebUpgrade();
   const { showToast } = useToast();
   const kugouStatus = useKugouStatus(true);
   const isOnlineBound = kugouStatus.data?.bound === true;
   const canTransfer = kugouStatus.data?.capabilities.canTransfer === true;
+  useEffect(() => {
+      const measure = () => {
+          const el = navigation.scrollRef.current as { clientHeight?: number } | null;
+          const height = el && typeof el.clientHeight === 'number' && el.clientHeight > 0
+              ? el.clientHeight
+              : (typeof window !== 'undefined' && typeof window.innerHeight === 'number'
+                  ? Math.max(480, window.innerHeight - 144)
+                  : 760);
+          const nextSize = computeOnlinePageSize(height);
+          setOnlinePageSize(prev => (prev === nextSize ? prev : nextSize));
+      };
+      measure();
+      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+          window.addEventListener('resize', measure);
+      }
+      let observer: ResizeObserver | null = null;
+      const el = navigation.scrollRef.current;
+      if (typeof ResizeObserver !== 'undefined' && typeof Element !== 'undefined' && el instanceof Element) {
+          observer = new ResizeObserver(measure);
+          observer.observe(el);
+      }
+      return () => {
+          if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+              window.removeEventListener('resize', measure);
+          }
+          observer?.disconnect();
+      };
+  }, [navigation.scrollRef]);
   const kugouSearch = useKugouSearch(
       query,
-      activeTab === 'online' ? onlinePage : 1,
+      onlinePage,
       isOnlineBound && (activeTab === 'all' || activeTab === 'online'),
       navigation.scope,
+      onlinePageSize,
   );
   const onlineTracks = kugouSearch.data?.list ?? [];
   const onlinePagination = kugouSearch.data?.pagination ?? null;
@@ -162,7 +218,62 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
   const localArtistsTotal = pagination?.artists.total ?? data.artists.length;
   const hasLocalHits = data.songs.length > 0 || data.artists.length > 0 || data.albums.length > 0 || data.playlists.length > 0;
   const isGlobalEmpty = !isLoading && !error && !hasLocalHits && !!result && !!kugouStatus.data && (!isOnlineBound || (!kugouSearch.loading && !kugouSearch.error && !!kugouSearch.data && onlineTracks.length === 0));
-  const hasMoreOnline = (onlinePagination?.total ?? onlineTracks.length) > 5 || onlinePagination?.hasNextPage === true;
+  const onlineTotalPages = onlinePagination
+      ? Math.max(
+            onlinePagination.totalPages ?? Math.ceil((onlinePagination.total || 0) / onlinePageSize),
+            onlinePagination.hasNextPage ? onlinePage + 1 : onlinePage,
+            1,
+        )
+      : 1;
+  const showOnlinePagination = Boolean(onlinePagination && (onlineTotalPages > 1 || onlinePage > 1 || onlinePagination.hasNextPage));
+  const onlineStartIndex = (onlinePage - 1) * onlinePageSize;
+
+  const renderOnlinePagination = () => {
+      if (!showOnlinePagination) return null;
+      const pages = buildPageNumbers(onlinePage, onlineTotalPages);
+      return (
+          <nav aria-label="在线搜索分页" className="flex flex-wrap items-center justify-center gap-1.5 py-4 px-4 border-t border-slate-100/80">
+              <button
+                  type="button"
+                  disabled={onlinePage <= 1 || kugouSearch.loading}
+                  onClick={() => handleOnlinePageChange(onlinePage - 1)}
+                  className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-bold text-slate-600 hover:border-blue-200 hover:bg-blue-50/50 hover:text-blue-600 disabled:opacity-40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+              >
+                  <ChevronLeft size={14} /> 上一页
+              </button>
+              <div className="flex items-center gap-1 mx-1">
+                  {pages.map((item, idx) =>
+                      item === 'ellipsis' ? (
+                          <span key={`e-${idx}`} className="px-1.5 text-xs font-bold text-slate-300 select-none">…</span>
+                      ) : (
+                          <button
+                              key={item}
+                              type="button"
+                              disabled={kugouSearch.loading || item === onlinePage}
+                              aria-current={item === onlinePage ? 'page' : undefined}
+                              onClick={() => handleOnlinePageChange(item)}
+                              className={`min-w-[30px] h-[30px] rounded-full text-xs font-bold tabular-nums transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                                  item === onlinePage
+                                      ? 'bg-blue-600 text-white shadow-sm shadow-blue-200'
+                                      : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800'
+                              }`}
+                          >
+                              {item}
+                          </button>
+                      )
+                  )}
+              </div>
+              <button
+                  type="button"
+                  disabled={(!onlinePagination?.hasNextPage && onlinePage >= onlineTotalPages) || kugouSearch.loading}
+                  onClick={() => handleOnlinePageChange(onlinePage + 1)}
+                  className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-bold text-slate-600 hover:border-blue-200 hover:bg-blue-50/50 hover:text-blue-600 disabled:opacity-40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+              >
+                  下一页 <ChevronRight size={14} />
+              </button>
+          </nav>
+      );
+  };
   const headerSummary = useMemo(() => {
       const parts: string[] = [];
       if (isLoading) parts.push('本地搜索中…');
@@ -452,7 +563,11 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
                                             <Cloud size={18} className="text-blue-500" /> 在线曲库{onlinePagination ? `（${onlinePagination.total} 首）` : ''}
                                             {kugouSearch.loading && <Loader2 size={15} className="animate-spin text-blue-400" />}
                                         </h3>
-                                        {hasMoreOnline && <button type="button" onClick={() => selectTab('online')} className="text-xs font-bold text-slate-400 hover:text-blue-600 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 rounded-md px-1">查看更多</button>}
+                                        {onlinePagination && onlineTotalPages > 1 && (
+                                            <span className="text-xs font-semibold text-slate-400 tabular-nums">
+                                                第 {onlinePage} / {onlineTotalPages} 页
+                                            </span>
+                                        )}
                                     </div>
                                     {kugouSearch.error ? (
                                         <div role="alert" className="px-6 pb-5 flex items-center justify-between text-xs text-rose-500"><span>在线搜索失败：{String(kugouSearch.error)}</span><button type="button" onClick={() => void kugouSearch.refresh()} className="font-bold text-blue-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 rounded">重试</button></div>
@@ -461,7 +576,10 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
                                     ) : onlineTracks.length === 0 ? (
                                         <div className="px-6 pb-6 text-xs text-slate-400">暂无在线结果</div>
                                     ) : (
-                                        <KugouOnlineTrackList tracks={onlineTracks.slice(0, 5)} currentSongId={currentSongId} isPlaying={isPlaying} canTransfer={canTransfer} showOnlineBadge={true} onPlayTrack={handlePlayOnlineTrack} onPlayNextTrack={t => handleQueueOnlineTrack(t, true)} onAddTrackToQueue={t => handleQueueOnlineTrack(t, false)} onTransferTrack={t => setTransferTrack(t)} />
+                                        <>
+                                            <KugouOnlineTrackList tracks={onlineTracks} startIndex={onlineStartIndex} currentSongId={currentSongId} isPlaying={isPlaying} canTransfer={canTransfer} showOnlineBadge={true} onPlayTrack={handlePlayOnlineTrack} onPlayNextTrack={t => handleQueueOnlineTrack(t, true)} onAddTrackToQueue={t => handleQueueOnlineTrack(t, false)} onTransferTrack={t => setTransferTrack(t)} />
+                                            {renderOnlinePagination()}
+                                        </>
                                     )}
                                 </section>
                             )}
@@ -533,14 +651,8 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
                                 <div className="py-20 text-center text-sm font-bold text-slate-400">暂无在线匹配结果</div>
                             ) : (
                                 <>
-                                    <KugouOnlineTrackList tracks={onlineTracks} currentSongId={currentSongId} isPlaying={isPlaying} canTransfer={canTransfer} showOnlineBadge={false} onPlayTrack={handlePlayOnlineTrack} onPlayNextTrack={t => handleQueueOnlineTrack(t, true)} onAddTrackToQueue={t => handleQueueOnlineTrack(t, false)} onTransferTrack={t => setTransferTrack(t)} />
-                                    {onlinePagination && (onlinePage > 1 || onlinePagination.hasNextPage) && (
-                                        <div className="flex items-center justify-center gap-3 py-4 border-t border-slate-50">
-                                            <button type="button" disabled={onlinePage <= 1 || kugouSearch.loading} onClick={() => handleOnlinePageChange(onlinePage - 1)} className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-4 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-40"><ChevronLeft size={14} /> 上一页</button>
-                                            <span className="text-xs font-semibold text-slate-400">第 {onlinePage} 页</span>
-                                            <button type="button" disabled={!onlinePagination.hasNextPage || kugouSearch.loading} onClick={() => handleOnlinePageChange(onlinePage + 1)} className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-4 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-40">下一页 <ChevronRight size={14} /></button>
-                                        </div>
-                                    )}
+                                    <KugouOnlineTrackList tracks={onlineTracks} startIndex={onlineStartIndex} currentSongId={currentSongId} isPlaying={isPlaying} canTransfer={canTransfer} showOnlineBadge={false} onPlayTrack={handlePlayOnlineTrack} onPlayNextTrack={t => handleQueueOnlineTrack(t, true)} onAddTrackToQueue={t => handleQueueOnlineTrack(t, false)} onTransferTrack={t => setTransferTrack(t)} />
+                                    {renderOnlinePagination()}
                                 </>
                             )}
                         </div>

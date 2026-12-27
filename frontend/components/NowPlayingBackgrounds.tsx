@@ -50,8 +50,9 @@ const ColorSplatterVinylDisc: React.FC<{
     title: string;
     coverUrl?: string;
     isPlaying: boolean;
+    isBuffering?: boolean;
     fallbackStyle?: React.CSSProperties;
-}> = ({ songId, title, coverUrl, isPlaying, fallbackStyle }) => {
+}> = ({ songId, title, coverUrl, isPlaying, isBuffering = false, fallbackStyle }) => {
     const fallbackPalette = useMemo(() => {
         const idx = hashSeed(`${songId}:${title}`) % FALLBACK_COLOR_VINYL_PALETTES.length;
         return FALLBACK_COLOR_VINYL_PALETTES[idx];
@@ -156,7 +157,10 @@ const ColorSplatterVinylDisc: React.FC<{
         <div className="relative w-full h-full rounded-full overflow-hidden shadow-[0_24px_55px_-12px_rgba(0,0,0,0.68)]">
             <div
                 className="w-full h-full rounded-full flex items-center justify-center animate-[spin_9s_linear_infinite]"
-                style={{ animationPlayState: isPlaying ? 'running' : 'paused' }}
+                style={{
+                    animation: 'spin 9s linear infinite',
+                    animationPlayState: isPlaying && !isBuffering ? 'running' : 'paused',
+                }}
             >
                 <svg viewBox="0 0 300 300" className="absolute inset-0 w-full h-full">
                     <defs>
@@ -418,7 +422,7 @@ export const BackgroundRenderer: React.FC<BackgroundRendererProps> = ({
   const vinylKey = String(song.song_id || song.id) + ':' + bgMode;
   const [vinylReady, setVinylReady] = useState({ key: '', ready: false });
 
-  const canRevealVinyl = bgMode === BackgroundMode.VINYL && isPlaying && !isBuffering
+  const canRevealVinyl = (bgMode === BackgroundMode.VINYL || bgMode === BackgroundMode.COLOR_VINYL) && isPlaying && !isBuffering
     && String(currentSong?.song_id || currentSong?.id) === String(song.song_id || song.id)
     && !['idle', 'loading', 'retrying', 'failed'].includes(bufferState.phase)
     && !bufferState.autoplayBlocked;
@@ -911,10 +915,7 @@ export const BackgroundRenderer: React.FC<BackgroundRendererProps> = ({
         <div className="flex items-center justify-center relative">
             <div className="relative flex items-center justify-center group select-none">
                  
-                 {/* Circle Visualizer Under Vinyl */}
-                 <div className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 transition-all duration-1000 ${(isPlaying && vinylMounted) ? `opacity-40` : `opacity-0`}`} style={{ transform: `translate(calc(-50% + ${(isPlaying && vinylMounted) ? transXActiveDesktop : transXBase}px), -50%)` }}>
-                     <AudioVisualizer analyser={analyser} isPlaying={isPlaying} mode="circle" width={baseDiskSize + 150} height={baseDiskSize + 150} />
-                 </div>
+                 {/* Circle visualizer removed for clean vinyl presentation */}
 
                   <div className="absolute rounded-full flex items-center justify-center transition-transform duration-1000 shadow-[0_0_10px_rgba(0,0,0,0.5)]" style={{ width: baseDiskSize, height: baseDiskSize, transitionTimingFunction: 'cubic-bezier(0.18, 0.89, 0.32, 1.28)', transform: `translateX(${(isPlaying && vinylMounted) ? transXActiveDesktop : transXBase}px)` }}>
                      <VinylDisc coverUrl={song.coverUrl} alt="vinyl-label" isPlaying={isPlaying && vinylMounted} isBuffering={isBuffering} fallbackStyle={genStyle} />
@@ -984,6 +985,7 @@ export const BackgroundRenderer: React.FC<BackgroundRendererProps> = ({
                          title={song.title}
                          coverUrl={song.coverUrl}
                          isPlaying={revealed}
+                         isBuffering={isBuffering}
                          fallbackStyle={genStyle}
                      />
                  </div>

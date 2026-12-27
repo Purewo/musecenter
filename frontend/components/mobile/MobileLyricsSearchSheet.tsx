@@ -1,8 +1,17 @@
 import React from 'react';
-import { Check, Loader2, RotateCcw, Search, Trash2, UploadCloud, X } from 'lucide-react';
+import { Check, Loader2, Music, RotateCcw, Search, Trash2, UploadCloud, X } from 'lucide-react';
 import type { useLyricsSearch } from '../../hooks/useLyricsSearch';
 import { formatDuration } from '../../utils/formatters';
 import { kugouTrackKey } from '../../utils/kugouPlayback';
+import { LazyImage } from '../common/LazyImage';
+import type { KugouTrack } from '../../webUpgradeTypes';
+
+function lyricQualityBadge(track: KugouTrack): string | null {
+    if (track.bestQualityLabel) return track.bestQualityLabel;
+    if (track.bestQuality === 'flac') return '无损';
+    if (track.bestQuality === '320' || track.bestQuality === 'high') return 'HQ';
+    return null;
+}
 
 export type PreviewLyricsOverride = NonNullable<ReturnType<typeof useLyricsSearch>['preview']>;
 
@@ -107,6 +116,7 @@ export const MobileLyricsSearchSheet: React.FC<MobileLyricsSearchSheetProps> = (
                         const key = kugouTrackKey(track);
                         const isPreviewing = activePreview?.trackKey === key;
                         const isBusy = loadingKey === key;
+                        const badge = lyricQualityBadge(track);
                         const durationText = track.duration && track.duration > 0 ? formatDuration(track.duration) : null;
                         const subtitle = [track.artist, track.album].filter(Boolean).join(' · ');
                         return (
@@ -118,17 +128,35 @@ export const MobileLyricsSearchSheet: React.FC<MobileLyricsSearchSheetProps> = (
                                 aria-pressed={isPreviewing}
                                 disabled={isBusy || saving}
                                 onClick={() => { void search.select(track); }}
-                                className={`w-full min-h-12 px-3 py-2 rounded-xl border text-left flex items-center justify-between gap-2.5 transition-colors ${
+                                className={`w-full min-h-12 p-2.5 rounded-xl border text-left flex items-center justify-between gap-2.5 transition-colors ${
                                     isPreviewing
                                         ? 'bg-sky-500/20 border-sky-400/50 text-sky-200'
                                         : 'bg-white/5 border-transparent text-white/85 active:bg-white/10'
                                 }`}
                             >
+                                <div className={`w-11 h-11 rounded-lg overflow-hidden shrink-0 bg-white/10 flex items-center justify-center border ${isPreviewing ? 'border-sky-300/60' : 'border-white/10'}`}>
+                                    {track.coverUrl ? (
+                                        <LazyImage
+                                            src={track.coverUrl}
+                                            alt={track.title}
+                                            className="w-full h-full object-cover"
+                                            placeholderClassName="bg-white/10"
+                                            fallback={<Music size={16} className="text-white/35" />}
+                                        />
+                                    ) : (
+                                        <Music size={16} className="text-white/35" />
+                                    )}
+                                </div>
                                 <div className="min-w-0 flex-1">
-                                    <div className="flex items-center justify-between gap-2 min-w-0">
+                                    <div className="flex items-center gap-1.5 min-w-0">
                                         <span className="text-xs font-bold truncate">{track.title}</span>
+                                        {badge && (
+                                            <span className="shrink-0 rounded border border-sky-400/35 bg-sky-400/15 px-1 py-[1px] text-[9px] font-bold text-sky-200 leading-none">
+                                                {badge}
+                                            </span>
+                                        )}
                                         {durationText && (
-                                            <span className="text-[11px] font-mono tabular-nums text-white/45 shrink-0">
+                                            <span className="ml-auto text-[11px] font-mono tabular-nums text-white/45 shrink-0">
                                                 {durationText}
                                             </span>
                                         )}

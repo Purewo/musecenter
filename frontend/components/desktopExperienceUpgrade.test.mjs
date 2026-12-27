@@ -369,12 +369,13 @@ test('2. SearchResults separates local/online counts, hides empty online card on
     });
   };
 
-  // Case A: local 0, online 24
+  // Case A: local 0, online 24 -> direct pagination in 'all' tab (no '查看更多')
   let tree = render();
   collect(tree);
   let txt = textOf(tree);
   assert.ok(txt.includes('本地无匹配 · 在线 24 首'), `Expected separated counts, got: ${txt}`);
-  assert.ok(txt.includes('查看更多'), 'Shows View More when online total > 5');
+  assert.ok(!txt.includes('查看更多'), 'Replaces 查看更多 with direct inline pagination');
+  assert.ok(txt.includes('下一页'), 'Shows direct pagination buttons below online results in All tab');
   assert.ok(!txt.includes('未找到匹配内容'), 'Must not show global empty state when online has hits');
   assert.equal(capturedTrackListProps.showOnlineBadge, true);
 

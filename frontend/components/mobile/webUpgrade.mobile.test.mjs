@@ -637,6 +637,7 @@ test('MobileLyricsSearchSheet: concise title, composite keys, duration/album inf
         if (name === 'lucide-react') return lucideStub;
         if (name === '../../utils/formatters') return { formatDuration: s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` };
         if (name === '../../utils/kugouPlayback') return { kugouTrackKey: t => `${t.hash}:${t.albumId || ''}:${t.albumAudioId || ''}` };
+        if (name === '../common/LazyImage') return { LazyImage: p => react.createElement('img', p) };
         return require(name);
     });
 

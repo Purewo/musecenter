@@ -36,10 +36,10 @@ export function useWebUpgradeQuery<T>(
     return { ...state, refresh: reader.refresh, cancel: reader.cancel, session };
 }
 
-export function useKugouSearch(query: string, page = 1, enabled = true, scope?: string) {
+export function useKugouSearch(query: string, page = 1, enabled = true, scope?: string, pageSize = 20) {
     const q = query.trim();
-    const search = useWebUpgradeQuery(enabled && q ? JSON.stringify(['search', q, page, scope]) : null,
-        signal => apiClient.searchKugou(q, page, 20, signal));
+    const search = useWebUpgradeQuery(enabled && q ? JSON.stringify(['search', q, page, pageSize, scope]) : null,
+        signal => apiClient.searchKugou(q, page, pageSize, signal));
     return { ...search, loading: search.loading || Boolean(enabled && q && search.session.status === 'ready' && !search.data && !search.error) };
 }
 

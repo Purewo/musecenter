@@ -887,6 +887,7 @@ test('12. NowPlayingLyricsSearch previews candidate lyrics and allows admin clou
     if (name === '../../utils/formatters') return { formatDuration: () => '04:59' };
     if (name === '../../utils/kugouPlayback') return { kugouTrackKey: (t) => t.hash };
     if (name === '../../contexts/ToastContext') return { useToast: () => ({ showToast: () => {} }) };
+    if (name === '../common/LazyImage') return { LazyImage: (p) => React.createElement('img', p) };
   });
 
   const render = (canWrite) => {

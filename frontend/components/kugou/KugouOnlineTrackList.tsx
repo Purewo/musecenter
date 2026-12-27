@@ -11,6 +11,7 @@ export interface KugouOnlineTrackListProps {
     isPlaying: boolean;
     canTransfer: boolean;
     showOnlineBadge?: boolean;
+    startIndex?: number;
     onPlayTrack: (track: KugouTrack) => void;
     onPlayNextTrack: (track: KugouTrack) => void;
     onAddTrackToQueue: (track: KugouTrack) => void;
@@ -30,6 +31,7 @@ export const KugouOnlineTrackList: React.FC<KugouOnlineTrackListProps> = ({
     isPlaying,
     canTransfer,
     showOnlineBadge = true,
+    startIndex = 0,
     onPlayTrack,
     onPlayNextTrack,
     onAddTrackToQueue,
@@ -64,7 +66,7 @@ export const KugouOnlineTrackList: React.FC<KugouOnlineTrackListProps> = ({
                                         <span className="w-[2px] h-1.5 bg-blue-500 animate-bounce" />
                                     </span>
                                 ) : (
-                                    (idx + 1).toString().padStart(2, '0')
+                                    (startIndex + idx + 1).toString().padStart(2, '0')
                                 )}
                             </div>
 
