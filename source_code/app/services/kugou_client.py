@@ -100,37 +100,66 @@ def is_kugou_enabled() -> bool:
     return get_kugou_binding()["enabled"]
 
 
-def _media_origin(url: str) -> str:
-    if not isinstance(url, str) or len(url) > 2048 or any(
+def _parse_media_url(url: str) -> tuple[str, str, int | None] | None:
+    if not isinstance(url, str) or not url or len(url) > 2048 or any(
         c.isspace() or ord(c) < 32 or c == "\\" for c in url
     ):
-        return ""
+        return None
     try:
         parts = urlsplit(url)
-        host = parts.hostname
-        if (parts.scheme != "https" or not host or parts.username is not None
+        scheme = parts.scheme.lower()
+        host = (parts.hostname or "").lower().rstrip(".")
+        if (scheme not in ("https", "http") or not host or parts.username is not None
                 or parts.password is not None or parts.fragment or parts.port == 0):
-            return ""
+            return None
         try:
             if not ip_address(host).is_global:
-                return ""
+                return None
         except ValueError:
-            if "." not in host.rstrip(".") or host.rstrip(".").endswith(".localhost"):
-                return ""
-        return f"https://{parts.netloc.lower()}"
+            if "." not in host or host.endswith(".localhost"):
+                return None
+        return scheme, host, parts.port
     except ValueError:
+        return None
+
+
+def _media_origin(url: str) -> str:
+    parsed = _parse_media_url(url)
+    if not parsed:
         return ""
+    scheme, host, port = parsed
+    default_port = 443 if scheme == "https" else 80
+    netloc = f"{host}:{port}" if (port and port != default_port) else host
+    return f"{scheme}://{netloc}"
 
 
-def _media_origins() -> set[str]:
-    return {
-        origin for raw in current_app.config.get("KUGOU_MEDIA_ORIGINS", [])
-        if (origin := _media_origin(raw)) and raw.rstrip("/").lower() == origin
-    }
+def _media_rules() -> tuple[set[str], set[tuple[str, str]]]:
+    """Parse KUGOU_MEDIA_ORIGINS into exact origins and safe wildcard domain rules (e.g. https://*.kugou.com)."""
+    exact: set[str] = set()
+    wildcards: set[tuple[str, str]] = set()
+    for raw in current_app.config.get("KUGOU_MEDIA_ORIGINS", []):
+        if not isinstance(raw, str):
+            continue
+        cleaned = raw.strip().rstrip("/").lower()
+        if not cleaned:
+            continue
+        for prefix in ("https://*.", "http://*."):
+            if cleaned.startswith(prefix):
+                scheme = prefix.split("://", 1)[0]
+                suffix = cleaned[len(prefix):].rstrip(".")
+                if suffix and "." in suffix and "/" not in suffix and ":" not in suffix and not suffix.endswith(".localhost"):
+                    wildcards.add((scheme, suffix))
+                break
+        else:
+            origin = _media_origin(cleaned)
+            if origin and cleaned == origin:
+                exact.add(origin)
+    return exact, wildcards
 
 
 def media_configured() -> bool:
-    return bool(signing_secret() and _media_origins())
+    exact, wildcards = _media_rules()
+    return bool(signing_secret() and (exact or wildcards))
 
 
 def transfer_availability() -> str | None:
@@ -144,7 +173,20 @@ def transfer_availability() -> str | None:
 
 
 def is_approved_media_url(url: str) -> bool:
-    return _media_origin(url) in _media_origins()
+    parsed = _parse_media_url(url)
+    if not parsed:
+        return False
+    scheme, host, port = parsed
+    exact, wildcards = _media_rules()
+    origin = _media_origin(url)
+    if origin in exact:
+        return True
+    if port is not None and port not in (80, 443):
+        return False
+    return any(
+        w_scheme == scheme and (host == suffix or host.endswith("." + suffix))
+        for w_scheme, suffix in wildcards
+    )
 
 
 def can_fetch_media(url: str) -> bool:

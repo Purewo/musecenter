@@ -221,3 +221,20 @@ def test_media_audio_redirect_mode_skips_server_proxy(kugou_bound, client, app, 
     kugou_bound.enabled = False
     db.session.commit()
     assert client.get(path, headers={**admin_headers, "X-Muse-Redirect": "1"}).status_code == 404
+
+
+def test_wildcard_kugou_media_origins_allow_kugou_subdomains_and_block_others(app, monkeypatch):
+    monkeypatch.setitem(
+        app.config,
+        "KUGOU_MEDIA_ORIGINS",
+        ["https://*.kugou.com", "http://*.kugou.com", "https://*.kgimg.com"],
+    )
+    with app.app_context():
+        assert kugou_client.media_configured() is True
+        assert kugou_client.is_approved_media_url("https://imge.kugou.com/kugouicon/165/a.jpg") is True
+        assert kugou_client.is_approved_media_url("http://webimg.bssdl.kugou.com/c76d.jpg") is True
+        assert kugou_client.is_approved_media_url("https://webfs.tx.kugou.com/song.mkv") is True
+        assert kugou_client.is_approved_media_url("https://p3fx.kgimg.com/cover.jpg") is True
+        assert kugou_client.is_approved_media_url("https://evil-kugou.com/x.jpg") is False
+        assert kugou_client.is_approved_media_url("http://127.0.0.1:13500/secret") is False
+        assert kugou_client.is_approved_media_url("https://other.example/x.mp3") is False
