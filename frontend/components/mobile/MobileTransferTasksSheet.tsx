@@ -1,15 +1,24 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { CloudDownload, ListPlus, Loader2, Play, RefreshCw, RotateCcw, Trash2, X } from 'lucide-react';
+import { CloudDownload, ListPlus, Loader2, Music, Play, RefreshCw, RotateCcw, Trash2, X } from 'lucide-react';
 import type { Song } from '../../types';
 import type { KugouTransferTask, TransferItem } from '../../webUpgradeTypes';
 import { useWebUpgrade } from '../../contexts/WebUpgradeContext';
 import { useKugouTransferTasks } from '../../hooks/useWebUpgradeQueries';
+import { LazyImage } from '../common/LazyImage';
 import {
     buildTransferItemFromTask,
     formatTransferStatusLabel,
     getTransferReasonText,
     isTransferTaskTerminal,
 } from './mobileWebUpgradeHelpers';
+
+const MOBILE_QUALITY_LABELS: Record<string, string> = {
+    viper_clear: '蝰蛇超清',
+    high: 'Hi-Res',
+    flac: 'FLAC',
+    '320': 'HQ 320k',
+    '128': '标准 128k',
+};
 
 interface MobileTransferTasksSheetProps {
     isOpen: boolean;
@@ -171,9 +180,33 @@ export const MobileTransferTasksSheet: React.FC<MobileTransferTasksSheetProps> =
                                     data-testid={`transfer-task-${task.id}`}
                                     className="rounded-2xl border border-slate-100 bg-slate-50/80 p-3.5 space-y-2.5"
                                 >
-                                    <div className="flex items-start justify-between gap-2">
+                                    <div className="flex items-center gap-3">
+                                        <div className="relative w-12 h-12 rounded-xl overflow-hidden shrink-0 bg-slate-200/70 flex items-center justify-center ring-1 ring-black/5">
+                                            {task.coverUrl ? (
+                                                <LazyImage
+                                                    src={task.coverUrl}
+                                                    alt={task.title}
+                                                    className="w-full h-full object-cover"
+                                                    fallback={<Music size={18} className="text-slate-400" />}
+                                                />
+                                            ) : (
+                                                <Music size={18} className="text-slate-400" />
+                                            )}
+                                            {!terminal && (
+                                                <div className="absolute inset-0 bg-slate-900/35 flex items-center justify-center">
+                                                    <Loader2 size={16} className="animate-spin text-white" />
+                                                </div>
+                                            )}
+                                        </div>
                                         <div className="min-w-0 flex-1">
-                                            <div className="text-sm font-bold text-slate-800 truncate">{task.title}</div>
+                                            <div className="flex items-center gap-1.5 min-w-0">
+                                                <span className="text-sm font-bold text-slate-800 truncate">{task.title}</span>
+                                                {(task.resolvedQuality || task.requestedQuality) && (
+                                                    <span className="shrink-0 rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-bold text-blue-600">
+                                                        {MOBILE_QUALITY_LABELS[(task.resolvedQuality || task.requestedQuality).toLowerCase()] || task.resolvedQuality || task.requestedQuality}
+                                                    </span>
+                                                )}
+                                            </div>
                                             <div className="text-xs text-slate-500 truncate mt-0.5">
                                                 {task.artist} · {task.sourceName}{task.targetPath ? ` (${task.targetPath})` : ''}
                                             </div>

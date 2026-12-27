@@ -541,6 +541,9 @@ test('6. KugouTransferPanel disables delete for active tasks and plays completed
     if (name === './KugouTransferModal') {
       return { KugouTransferModal: () => null, formatTransferError: (m) => m };
     }
+    if (name === '../common/LazyImage') {
+      return { LazyImage: (p) => React.createElement('img', p) };
+    }
   });
 
   harness.beginRender();

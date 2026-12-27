@@ -105,6 +105,23 @@ def resolve_direct_audio_url(token: str) -> str:
     return _prefer_https_audio_url(url)
 
 
+def extract_approved_image_url(raw_url: str | None) -> str | None:
+    """Extract an approved upstream image URL from either a protected /api/kugou/media/<token> path or direct URL."""
+    if not isinstance(raw_url, str):
+        return None
+    cleaned = raw_url.strip()
+    if not cleaned:
+        return None
+    if cleaned.startswith("/api/kugou/media/"):
+        token = cleaned[len("/api/kugou/media/"):]
+        try:
+            kind, url = _decrypt_media_token(token)
+            return url if kind == "image" else None
+        except HTTPException:
+            return None
+    return cleaned if kugou_client.is_approved_media_url(cleaned) else None
+
+
 def serve(token, range_header, *, allow_redirect=False):
     kind, url = _decrypt_media_token(token)
 

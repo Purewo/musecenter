@@ -7,6 +7,7 @@ from werkzeug.exceptions import HTTPException
 
 from app.extensions import db
 from app.models.kugou_transfer import KugouTransferTask
+from app.models.media import MediaFile
 from app.models.storage import StorageSource
 from app.services import kugou_client, kugou_media as media, kugou_transfer_service
 from app.services.kugou_access import owner_id
@@ -210,6 +211,33 @@ def kugou_comment_replies():
         return api_error("回复加载失败", code=50200, http_status=502)
 
 
+def _serialize_transfer_tasks(rows: list[KugouTransferTask]) -> list[dict]:
+    """Attach library coverUrl for completed songs or protected KuGou artwork URL for active tasks."""
+    song_ids = [r.song_id for r in rows if r.song_id is not None]
+    cover_by_song_id = {}
+    if song_ids:
+        for media_row in MediaFile.query.filter(MediaFile.id.in_(song_ids)).all():
+            cid = media_row.effective_cover_id
+            if cid:
+                cover_by_song_id[media_row.id] = f"/api/library/covers/{cid}"
+
+    serialized = []
+    needs_protect = []
+    for row in rows:
+        item = row.to_dict()
+        lib_cover = cover_by_song_id.get(row.song_id) if row.song_id is not None else None
+        if lib_cover:
+            item["coverUrl"] = lib_cover
+        elif row.cover_url:
+            item["coverUrl"] = row.cover_url
+            needs_protect.append(item)
+        serialized.append(item)
+
+    if needs_protect:
+        media.protect_artwork(needs_protect)
+    return serialized
+
+
 @bp.route("/transfer", methods=["POST"])
 @require_role("admin")
 @_require_owner
@@ -260,13 +288,14 @@ def kugou_transfer():
                 album_audio_id=item.get("albumAudioId"),
                 year=item.get("year"),
                 duration=int(item.get("duration") or 0),
+                cover_url=item.get("coverUrl") or item.get("coverUrlHd"),
                 quality=quality,
                 source_id=source_id,
                 target_path=target_path,
                 actor=actor,
                 auto_lyrics=auto_lyrics,
             )
-            created.append(task.to_dict())
+            created.extend(_serialize_transfer_tasks([task]))
         except (ValueError, TypeError) as exc:
             errors.append({"title": item.get("title"), "error": str(exc)})
 
@@ -289,7 +318,7 @@ def list_kugou_transfers():
         return api_error("limit must be an integer", code=BizCode.PARAM_ERROR, http_status=400)
     rows = (KugouTransferTask.query.filter_by(actor=current_user_id())
             .order_by(KugouTransferTask.created_at.desc()).limit(limit).all())
-    return api_response(data={"list": [r.to_dict() for r in rows]})
+    return api_response(data={"list": _serialize_transfer_tasks(rows)})
 
 
 @bp.route("/transfers/<string:task_id>", methods=["DELETE"])

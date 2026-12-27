@@ -11,7 +11,7 @@ from app.extensions import db
 from app.models.kugou_transfer import KugouTransferTask
 from app.models.media import MediaFile
 from app.models.storage import StorageSource
-from app.services import kugou_client
+from app.services import kugou_client, kugou_media
 from app.services.kugou_access import owner_id, worker_actor
 from app.services.audio_tagger import embed_audio_tags
 from app.services.library_uploads import WRITABLE_SOURCE_TYPES, _process_one_upload
@@ -107,6 +107,8 @@ def _process_transfer(task, auto_lyrics):
         year = task.year or (album_info or {}).get("year")
         genre = (album_info or {}).get("genre")
         hd_cover_url = (album_info or {}).get("coverUrl")
+        if hd_cover_url and not task.cover_url and kugou_client.is_approved_media_url(hd_cover_url):
+            _update_task(task_id, cover_url=hd_cover_url)
         cover_pack = kugou_client.download_image_bytes(hd_cover_url)
         cover_bytes, cover_mime = cover_pack if cover_pack else (None, "image/jpeg")
 
@@ -240,6 +242,7 @@ def enqueue_transfer(
     album_audio_id: str | None = None,
     year: str | None = None,
     duration: int = 0,
+    cover_url: str | None = None,
     quality: str | None = None,
     source_id: str | None = None,
     target_path: str | None = None,
@@ -257,6 +260,7 @@ def enqueue_transfer(
     clean_path = _sanitize_target_path(target_path, source)
 
     chain = kugou_client.build_quality_chain(quality)
+    approved_cover = kugou_media.extract_approved_image_url(cover_url)
     task = KugouTransferTask(
         song_hash=song_hash.strip(),
         album_id=str(album_id).strip() if album_id else None,
@@ -266,6 +270,7 @@ def enqueue_transfer(
         album=(album or "").strip(),
         year=kugou_client.extract_year(year),
         duration=int(duration or 0),
+        cover_url=approved_cover,
         requested_quality=chain[0],
         source_id=source.id,
         source_name=source.name,

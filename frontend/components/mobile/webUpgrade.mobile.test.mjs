@@ -363,6 +363,7 @@ test('MobileTransferTasksSheet: plays completed song, retries failed task, block
             };
         }
         if (name === './mobileWebUpgradeHelpers') return helpers;
+        if (name === '../common/LazyImage') return { LazyImage: p => react.createElement('img', p) };
         return require(name);
     });
 

@@ -121,10 +121,15 @@ export interface KugouTransferTask {
     hash: string;
     title: string;
     artist: string;
+    album?: string;
+    duration?: number;
+    coverUrl?: string | null;
     songId: string | null;
     error: string | null;
     requestedQuality: string;
     resolvedQuality: string | null;
+    resolvedExt?: string | null;
+    fileSize?: number;
     sourceId: string;
     sourceName: string;
     targetPath: string;
