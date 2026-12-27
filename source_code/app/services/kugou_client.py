@@ -602,8 +602,9 @@ def resolve_song_url(
         trial_marker = res.get("isTrial")
         is_trial = ((trial_marker is not None and trial_marker is not False) or
                     (expected_duration >= 90 and 0 < time_len <= 65))
+        explicit_download_flag = res.get("downloadAllowed")
         download_allowed = (
-            res.get("downloadAllowed") is True and not is_trial and time_len > 0
+            (explicit_download_flag is not False) and not is_trial and time_len > 0
             and can_fetch_media(urls[0])
         )
         if for_download and not download_allowed:

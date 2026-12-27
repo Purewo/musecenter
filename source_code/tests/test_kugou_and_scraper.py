@@ -161,7 +161,6 @@ def test_directory_list_and_kugou_transfer_pipeline(kugou_bound, app, client, ad
             "status": 1,
             "url": ["https://cdn.example.com/song.mp3"],
             "extName": "mp3",
-            "downloadAllowed": True,
             "fileSize": len(fake_audio),
             "bitRate": 320000,
             "timeLength": 210,
