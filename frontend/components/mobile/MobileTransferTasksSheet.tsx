@@ -42,6 +42,20 @@ export const MobileTransferTasksSheet: React.FC<MobileTransferTasksSheetProps> =
     const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
     const [actionError, setActionError] = useState<string | null>(null);
     const abortRef = useRef<AbortController | null>(null);
+    const stableCoversRef = useRef<Map<string, string>>(new Map());
+
+    const getStableCoverUrl = (task: KugouTransferTask): string | null => {
+        const raw = task.coverUrl || null;
+        if (!raw) return stableCoversRef.current.get(task.id) ?? null;
+        const cached = stableCoversRef.current.get(task.id);
+        if (raw.startsWith('/api/library/covers/')) {
+            if (cached !== raw) stableCoversRef.current.set(task.id, raw);
+            return raw;
+        }
+        if (cached) return cached;
+        stableCoversRef.current.set(task.id, raw);
+        return raw;
+    };
 
     useEffect(() => {
         if (!isOpen) {
@@ -173,6 +187,7 @@ export const MobileTransferTasksSheet: React.FC<MobileTransferTasksSheetProps> =
                             const terminal = isTransferTaskTerminal(task);
                             const isBusy = busyTaskId === task.id;
                             const pct = Math.max(0, Math.min(100, Math.round(task.progress || 0)));
+                            const coverUrl = getStableCoverUrl(task);
 
                             return (
                                 <div
@@ -181,10 +196,10 @@ export const MobileTransferTasksSheet: React.FC<MobileTransferTasksSheetProps> =
                                     className="rounded-2xl border border-slate-100 bg-slate-50/80 p-3.5 space-y-2.5"
                                 >
                                     <div className="flex items-center gap-3">
-                                        <div className="relative w-12 h-12 rounded-xl overflow-hidden shrink-0 bg-slate-200/70 flex items-center justify-center ring-1 ring-black/5">
-                                            {task.coverUrl ? (
+                                        <div className={`relative w-12 h-12 rounded-xl overflow-hidden shrink-0 bg-slate-200/70 flex items-center justify-center ${!terminal ? 'ring-2 ring-blue-400/50' : 'ring-1 ring-black/5'}`}>
+                                            {coverUrl ? (
                                                 <LazyImage
-                                                    src={task.coverUrl}
+                                                    src={coverUrl}
                                                     alt={task.title}
                                                     className="w-full h-full object-cover"
                                                     fallback={<Music size={18} className="text-slate-400" />}
@@ -193,8 +208,8 @@ export const MobileTransferTasksSheet: React.FC<MobileTransferTasksSheetProps> =
                                                 <Music size={18} className="text-slate-400" />
                                             )}
                                             {!terminal && (
-                                                <div className="absolute inset-0 bg-slate-900/35 flex items-center justify-center">
-                                                    <Loader2 size={16} className="animate-spin text-white" />
+                                                <div className="absolute bottom-0.5 right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-blue-600/90 ring-2 ring-white">
+                                                    <Loader2 size={9} className="animate-spin text-white" />
                                                 </div>
                                             )}
                                         </div>

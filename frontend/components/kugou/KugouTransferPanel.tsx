@@ -68,6 +68,7 @@ export const KugouTransferPanel: React.FC<KugouTransferPanelProps> = ({
     const [deletingTaskId, setDeletingTaskId] = useState<string | null>(null);
     const [retryItem, setRetryItem] = useState<TransferItem | null>(null);
     const playControllerRef = useRef<AbortController | null>(null);
+    const stableCoversRef = useRef<Map<string, string>>(new Map());
 
     useEffect(() => {
         if (!isOpen) {
@@ -80,6 +81,25 @@ export const KugouTransferPanel: React.FC<KugouTransferPanelProps> = ({
             playControllerRef.current = null;
         };
     }, [isOpen, core.session.generation]);
+
+    useEffect(() => {
+        stableCoversRef.current.clear();
+    }, [core.session.generation]);
+
+    const getStableCoverUrl = (task: KugouTransferTask): string | null => {
+        const raw = task.coverUrl || null;
+        if (!raw) return stableCoversRef.current.get(task.id) ?? null;
+        const cached = stableCoversRef.current.get(task.id);
+        // Permanent library cover always wins once ingested; for rotating /api/kugou/media/<fernet> tokens,
+        // keep the first resolved token per task so 2.5s polling never causes poster reload flicker.
+        if (raw.startsWith('/api/library/covers/')) {
+            if (cached !== raw) stableCoversRef.current.set(task.id, raw);
+            return raw;
+        }
+        if (cached) return cached;
+        stableCoversRef.current.set(task.id, raw);
+        return raw;
+    };
 
     if (!canTransfer) {
         return (
@@ -197,6 +217,7 @@ export const KugouTransferPanel: React.FC<KugouTransferPanelProps> = ({
                     const sizeText = formatFileSize(task.fileSize);
                     const extText = task.resolvedExt ? task.resolvedExt.toUpperCase() : null;
                     const canQuickPlay = task.status === 'completed' && !!task.songId;
+                    const coverUrl = getStableCoverUrl(task);
 
                     return (
                         <div
@@ -208,12 +229,12 @@ export const KugouTransferPanel: React.FC<KugouTransferPanelProps> = ({
                             }`}
                         >
                             {/* Soft ambient poster tint wash on the left */}
-                            {task.coverUrl && (
+                            {coverUrl && (
                                 <div
                                     aria-hidden="true"
                                     className="pointer-events-none absolute -left-8 top-1/2 -translate-y-1/2 h-36 w-36 rounded-full opacity-[0.14] blur-2xl transition-opacity duration-500 group-hover:opacity-[0.22]"
                                 >
-                                    <LazyImage src={task.coverUrl} className="h-full w-full rounded-full object-cover" />
+                                    <LazyImage src={coverUrl} className="h-full w-full rounded-full object-cover" />
                                 </div>
                             )}
 
@@ -225,13 +246,13 @@ export const KugouTransferPanel: React.FC<KugouTransferPanelProps> = ({
 
                                 <div
                                     onClick={() => canQuickPlay && void handlePlayTransferred(task)}
-                                    className={`relative h-14 w-14 shrink-0 overflow-hidden rounded-2xl bg-gradient-to-br from-slate-100 to-blue-50/70 shadow-sm ring-1 ring-black/5 ${
-                                        canQuickPlay ? 'cursor-pointer' : ''
-                                    }`}
+                                    className={`relative h-14 w-14 shrink-0 overflow-hidden rounded-2xl bg-gradient-to-br from-slate-100 to-blue-50/70 shadow-sm ${
+                                        active ? 'ring-2 ring-blue-400/50' : 'ring-1 ring-black/5'
+                                    } ${canQuickPlay ? 'cursor-pointer' : ''}`}
                                 >
-                                    {task.coverUrl ? (
+                                    {coverUrl ? (
                                         <LazyImage
-                                            src={task.coverUrl}
+                                            src={coverUrl}
                                             alt={task.title}
                                             className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
                                             fallback={
@@ -247,8 +268,8 @@ export const KugouTransferPanel: React.FC<KugouTransferPanelProps> = ({
                                     )}
 
                                     {active && (
-                                        <div className="absolute inset-0 bg-slate-950/35 backdrop-blur-[1px] flex items-center justify-center">
-                                            <Loader2 size={20} className="animate-spin text-white drop-shadow" />
+                                        <div className="absolute bottom-1 right-1 flex h-4 w-4 items-center justify-center rounded-full bg-blue-600/90 shadow-md ring-2 ring-white">
+                                            <Loader2 size={10} className="animate-spin text-white" />
                                         </div>
                                     )}
 
