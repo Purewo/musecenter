@@ -90,10 +90,11 @@ const SectionHeader = ({ title, moreAction }: { title: string, moreAction?: () =
 );
 
 const computeOnlinePageSize = (containerHeight: number) => {
-    const overhead = 344;
-    const rowHeight = 64;
+    // Account for header, tabs, card chrome, and floating pagination dock below the card
+    const overhead = 448;
+    const rowHeight = 66;
     const rows = Math.floor((containerHeight - overhead) / rowHeight);
-    return Math.max(5, Math.min(20, rows));
+    return Math.max(5, Math.min(18, rows));
 };
 
 const buildPageNumbers = (current: number, total: number): Array<number | 'ellipsis'> => {
@@ -232,45 +233,53 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
       if (!showOnlinePagination) return null;
       const pages = buildPageNumbers(onlinePage, onlineTotalPages);
       return (
-          <nav aria-label="在线搜索分页" className="flex flex-wrap items-center justify-center gap-1.5 py-4 px-4 border-t border-slate-100/80">
-              <button
-                  type="button"
-                  disabled={onlinePage <= 1 || kugouSearch.loading}
-                  onClick={() => handleOnlinePageChange(onlinePage - 1)}
-                  className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-bold text-slate-600 hover:border-blue-200 hover:bg-blue-50/50 hover:text-blue-600 disabled:opacity-40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-              >
-                  <ChevronLeft size={14} /> 上一页
-              </button>
-              <div className="flex items-center gap-1 mx-1">
-                  {pages.map((item, idx) =>
-                      item === 'ellipsis' ? (
-                          <span key={`e-${idx}`} className="px-1.5 text-xs font-bold text-slate-300 select-none">…</span>
-                      ) : (
-                          <button
-                              key={item}
-                              type="button"
-                              disabled={kugouSearch.loading || item === onlinePage}
-                              aria-current={item === onlinePage ? 'page' : undefined}
-                              onClick={() => handleOnlinePageChange(item)}
-                              className={`min-w-[30px] h-[30px] rounded-full text-xs font-bold tabular-nums transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
-                                  item === onlinePage
-                                      ? 'bg-blue-600 text-white shadow-sm shadow-blue-200'
-                                      : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800'
-                              }`}
-                          >
-                              {item}
-                          </button>
-                      )
-                  )}
+          <nav aria-label="在线搜索分页" className="mt-5 mb-1 flex items-center justify-center">
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-white/90 backdrop-blur-xl px-2.5 py-2 shadow-[0_12px_32px_-8px_rgba(37,99,235,0.18),0_2px_10px_rgba(15,23,42,0.06)] ring-1 ring-slate-200/80">
+                  <button
+                      type="button"
+                      aria-label="上一页"
+                      title="上一页"
+                      disabled={onlinePage <= 1 || kugouSearch.loading}
+                      onClick={() => handleOnlinePageChange(onlinePage - 1)}
+                      className="group flex h-9 w-9 items-center justify-center rounded-full bg-slate-50 text-slate-600 ring-1 ring-slate-200/80 transition-all duration-200 hover:scale-105 hover:bg-blue-50 hover:text-blue-600 hover:ring-blue-300/80 hover:shadow-[0_4px_14px_-2px_rgba(59,130,246,0.35)] active:scale-95 disabled:pointer-events-none disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+                  >
+                      <ChevronLeft size={16} className="transition-transform duration-200 group-hover:-translate-x-0.5" />
+                      <span className="sr-only">上一页</span>
+                  </button>
+                  <div className="flex items-center gap-1 px-1">
+                      {pages.map((item, idx) =>
+                          item === 'ellipsis' ? (
+                              <span key={`e-${idx}`} className="flex h-9 w-6 items-center justify-center text-xs font-bold text-slate-300 select-none">•••</span>
+                          ) : (
+                              <button
+                                  key={item}
+                                  type="button"
+                                  disabled={kugouSearch.loading || item === onlinePage}
+                                  aria-current={item === onlinePage ? 'page' : undefined}
+                                  onClick={() => handleOnlinePageChange(item)}
+                                  className={`flex h-9 w-9 items-center justify-center rounded-full text-xs font-bold tabular-nums transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                                      item === onlinePage
+                                          ? 'scale-105 bg-gradient-to-br from-blue-500 via-blue-600 to-indigo-600 text-white shadow-[0_6px_18px_-3px_rgba(37,99,235,0.6)] ring-2 ring-blue-200/90'
+                                          : 'text-slate-500 ring-1 ring-transparent hover:scale-105 hover:bg-blue-50/90 hover:text-blue-600 hover:ring-blue-200/80 active:scale-95'
+                                  }`}
+                              >
+                                  {item}
+                              </button>
+                          )
+                      )}
+                  </div>
+                  <button
+                      type="button"
+                      aria-label="下一页"
+                      title="下一页"
+                      disabled={(!onlinePagination?.hasNextPage && onlinePage >= onlineTotalPages) || kugouSearch.loading}
+                      onClick={() => handleOnlinePageChange(onlinePage + 1)}
+                      className="group flex h-9 w-9 items-center justify-center rounded-full bg-slate-50 text-slate-600 ring-1 ring-slate-200/80 transition-all duration-200 hover:scale-105 hover:bg-blue-50 hover:text-blue-600 hover:ring-blue-300/80 hover:shadow-[0_4px_14px_-2px_rgba(59,130,246,0.35)] active:scale-95 disabled:pointer-events-none disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+                  >
+                      <ChevronRight size={16} className="transition-transform duration-200 group-hover:translate-x-0.5" />
+                      <span className="sr-only">下一页</span>
+                  </button>
               </div>
-              <button
-                  type="button"
-                  disabled={(!onlinePagination?.hasNextPage && onlinePage >= onlineTotalPages) || kugouSearch.loading}
-                  onClick={() => handleOnlinePageChange(onlinePage + 1)}
-                  className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-bold text-slate-600 hover:border-blue-200 hover:bg-blue-50/50 hover:text-blue-600 disabled:opacity-40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-              >
-                  下一页 <ChevronRight size={14} />
-              </button>
           </nav>
       );
   };
@@ -452,10 +461,10 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
     <div className="flex flex-col h-full min-h-0 bg-[#f8fafc] overflow-hidden animate-in fade-in slide-in-from-bottom-4 duration-500">
       <KugouTransferModal isOpen={!!transferTrack} items={transferTrack ? [{ hash: transferTrack.hash, albumId: transferTrack.albumId, albumAudioId: transferTrack.albumAudioId, duration: transferTrack.duration, title: transferTrack.title, artist: transferTrack.artist, album: transferTrack.album, year: transferTrack.year, coverUrl: transferTrack.coverUrl }] : []} onClose={() => setTransferTrack(null)} onNavigateTransfers={onNavigateTransfers} />
       <div ref={navigation.scrollRef} onScroll={saveScroll} className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden custom-scrollbar">
-        <div className="p-6 md:p-8 max-w-7xl mx-auto w-full">
+        <div className="px-6 pt-5 pb-4 md:px-8 md:pt-6 md:pb-5 max-w-7xl mx-auto w-full">
             
             {/* Header Title */}
-            <div className="flex flex-col gap-1 mb-6">
+            <div className="flex flex-col gap-1 mb-4">
                 <div className="text-xs font-black text-slate-400 uppercase tracking-widest pl-1">搜索结果</div>
                 <h1 className="text-4xl font-black text-slate-800 flex items-center gap-3 truncate">
                     "{query}"
@@ -486,7 +495,7 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
             {((!error && !isLoading) || activeTab === 'online' || activeTab === 'all' && isOnlineBound) && (
                 <>
                     {/* Tabs - Sticky Top */}
-                    <div role="tablist" aria-label="搜索分类" className="flex flex-wrap items-center gap-3 mb-8 sticky top-0 bg-[#f8fafc]/95 backdrop-blur-sm z-20 py-2 -mx-2 px-2">
+                    <div role="tablist" aria-label="搜索分类" className="flex flex-wrap items-center gap-3 mb-5 sticky top-0 bg-[#f8fafc]/95 backdrop-blur-sm z-20 py-2 -mx-2 px-2">
                         <CuteTab id="all" label="全部" icon={LayoutGrid} activeTab={activeTab} onClick={selectTab} />
                         <CuteTab id="songs" label="单曲" icon={Music} activeTab={activeTab} onClick={selectTab} />
                         <CuteTab id="artists" label="歌手" icon={User} activeTab={activeTab} onClick={selectTab} />
@@ -557,31 +566,31 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
                             )}
 
                             {isOnlineBound && !isGlobalEmpty && (
-                                <section className="bg-white rounded-[32px] p-2 shadow-sm border border-slate-100 overflow-hidden mt-6">
-                                    <div className="px-6 pt-5 pb-3 flex justify-between items-center">
-                                        <h3 className="text-lg font-black text-slate-800 flex items-center gap-2">
-                                            <Cloud size={18} className="text-blue-500" /> 在线曲库{onlinePagination ? `（${onlinePagination.total} 首）` : ''}
-                                            {kugouSearch.loading && <Loader2 size={15} className="animate-spin text-blue-400" />}
-                                        </h3>
-                                        {onlinePagination && onlineTotalPages > 1 && (
-                                            <span className="text-xs font-semibold text-slate-400 tabular-nums">
-                                                第 {onlinePage} / {onlineTotalPages} 页
-                                            </span>
-                                        )}
-                                    </div>
-                                    {kugouSearch.error ? (
-                                        <div role="alert" className="px-6 pb-5 flex items-center justify-between text-xs text-rose-500"><span>在线搜索失败：{String(kugouSearch.error)}</span><button type="button" onClick={() => void kugouSearch.refresh()} className="font-bold text-blue-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 rounded">重试</button></div>
-                                    ) : kugouSearch.loading && onlineTracks.length === 0 ? (
-                                        <div role="status" className="px-6 pb-6 text-xs text-slate-400 flex items-center gap-2"><Loader2 size={14} className="animate-spin" /> 正在搜索在线曲库…</div>
-                                    ) : onlineTracks.length === 0 ? (
-                                        <div className="px-6 pb-6 text-xs text-slate-400">暂无在线结果</div>
-                                    ) : (
-                                        <>
+                                <>
+                                    <section className={`bg-white rounded-[32px] p-2 shadow-sm border border-slate-100 overflow-hidden ${hasLocalHits ? 'mt-6' : 'mt-1'}`}>
+                                        <div className="px-6 pt-4 pb-2.5 flex justify-between items-center">
+                                            <h3 className="text-lg font-black text-slate-800 flex items-center gap-2">
+                                                <Cloud size={18} className="text-blue-500" /> 在线曲库{onlinePagination ? `（${onlinePagination.total} 首）` : ''}
+                                                {kugouSearch.loading && <Loader2 size={15} className="animate-spin text-blue-400" />}
+                                            </h3>
+                                            {onlinePagination && onlineTotalPages > 1 && (
+                                                <span className="text-xs font-semibold text-slate-400 tabular-nums">
+                                                    第 {onlinePage} / {onlineTotalPages} 页
+                                                </span>
+                                            )}
+                                        </div>
+                                        {kugouSearch.error ? (
+                                            <div role="alert" className="px-6 pb-5 flex items-center justify-between text-xs text-rose-500"><span>在线搜索失败：{String(kugouSearch.error)}</span><button type="button" onClick={() => void kugouSearch.refresh()} className="font-bold text-blue-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 rounded">重试</button></div>
+                                        ) : kugouSearch.loading && onlineTracks.length === 0 ? (
+                                            <div role="status" className="px-6 pb-6 text-xs text-slate-400 flex items-center gap-2"><Loader2 size={14} className="animate-spin" /> 正在搜索在线曲库…</div>
+                                        ) : onlineTracks.length === 0 ? (
+                                            <div className="px-6 pb-6 text-xs text-slate-400">暂无在线结果</div>
+                                        ) : (
                                             <KugouOnlineTrackList tracks={onlineTracks} startIndex={onlineStartIndex} currentSongId={currentSongId} isPlaying={isPlaying} canTransfer={canTransfer} showOnlineBadge={true} onPlayTrack={handlePlayOnlineTrack} onPlayNextTrack={t => handleQueueOnlineTrack(t, true)} onAddTrackToQueue={t => handleQueueOnlineTrack(t, false)} onTransferTrack={t => setTransferTrack(t)} />
-                                            {renderOnlinePagination()}
-                                        </>
-                                    )}
-                                </section>
+                                        )}
+                                    </section>
+                                    {onlineTracks.length > 0 && renderOnlinePagination()}
+                                </>
                             )}
 
                             {isGlobalEmpty && (
@@ -638,24 +647,29 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
                     )}
 
                     {activeTab === 'online' && isOnlineBound && (
-                        <div className="bg-white rounded-[32px] p-2 shadow-sm border border-slate-100 min-h-[50vh]">
-                            <div className="px-6 py-4 flex items-center justify-between border-b border-slate-50">
-                                <h3 className="font-bold text-slate-700 flex items-center gap-2"><Cloud size={16} className="text-blue-500" /> 在线曲库{onlinePagination ? <span className="text-xs font-medium text-slate-400">（共 {onlinePagination.total} 首）</span> : null}</h3>
-                                <button type="button" onClick={() => void kugouSearch.refresh()} disabled={kugouSearch.loading} className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-blue-600 disabled:opacity-50"><RefreshCw size={13} className={kugouSearch.loading ? 'animate-spin' : ''} /> 刷新</button>
-                            </div>
-                            {kugouSearch.error ? (
-                                <div role="alert" className="py-16 text-center space-y-3"><p className="text-sm font-semibold text-rose-500">{String(kugouSearch.error)}</p><button type="button" onClick={() => void kugouSearch.refresh()} className="rounded-full bg-slate-800 px-5 py-2 text-xs font-bold text-white hover:bg-black">重试</button></div>
-                            ) : kugouSearch.loading && onlineTracks.length === 0 ? (
-                                <div role="status" className="py-20 flex items-center justify-center gap-2 text-sm text-slate-400"><Loader2 size={18} className="animate-spin text-blue-500" /> 正在搜索在线曲库…</div>
-                            ) : onlineTracks.length === 0 ? (
-                                <div className="py-20 text-center text-sm font-bold text-slate-400">暂无在线匹配结果</div>
-                            ) : (
-                                <>
+                        <>
+                            <div className="bg-white rounded-[32px] p-2 shadow-sm border border-slate-100">
+                                <div className="px-6 py-3.5 flex items-center justify-between border-b border-slate-50">
+                                    <h3 className="font-bold text-slate-700 flex items-center gap-2"><Cloud size={16} className="text-blue-500" /> 在线曲库{onlinePagination ? <span className="text-xs font-medium text-slate-400">（共 {onlinePagination.total} 首）</span> : null}</h3>
+                                    <div className="flex items-center gap-3">
+                                        {onlinePagination && onlineTotalPages > 1 && (
+                                            <span className="text-xs font-semibold text-slate-400 tabular-nums">第 {onlinePage} / {onlineTotalPages} 页</span>
+                                        )}
+                                        <button type="button" onClick={() => void kugouSearch.refresh()} disabled={kugouSearch.loading} className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-blue-600 disabled:opacity-50"><RefreshCw size={13} className={kugouSearch.loading ? 'animate-spin' : ''} /> 刷新</button>
+                                    </div>
+                                </div>
+                                {kugouSearch.error ? (
+                                    <div role="alert" className="py-16 text-center space-y-3"><p className="text-sm font-semibold text-rose-500">{String(kugouSearch.error)}</p><button type="button" onClick={() => void kugouSearch.refresh()} className="rounded-full bg-slate-800 px-5 py-2 text-xs font-bold text-white hover:bg-black">重试</button></div>
+                                ) : kugouSearch.loading && onlineTracks.length === 0 ? (
+                                    <div role="status" className="py-20 flex items-center justify-center gap-2 text-sm text-slate-400"><Loader2 size={18} className="animate-spin text-blue-500" /> 正在搜索在线曲库…</div>
+                                ) : onlineTracks.length === 0 ? (
+                                    <div className="py-20 text-center text-sm font-bold text-slate-400">暂无在线匹配结果</div>
+                                ) : (
                                     <KugouOnlineTrackList tracks={onlineTracks} startIndex={onlineStartIndex} currentSongId={currentSongId} isPlaying={isPlaying} canTransfer={canTransfer} showOnlineBadge={false} onPlayTrack={handlePlayOnlineTrack} onPlayNextTrack={t => handleQueueOnlineTrack(t, true)} onAddTrackToQueue={t => handleQueueOnlineTrack(t, false)} onTransferTrack={t => setTransferTrack(t)} />
-                                    {renderOnlinePagination()}
-                                </>
-                            )}
-                        </div>
+                                )}
+                            </div>
+                            {onlineTracks.length > 0 && renderOnlinePagination()}
+                        </>
                     )}
                 </>
             )}

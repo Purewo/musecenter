@@ -209,7 +209,7 @@ def load_cookie_header(cookie_file: str) -> str:
             if _cookie_cache["path"] == cookie_file and _cookie_cache["mtime"] == mtime:
                 return _cookie_cache["header"]
             jar = http.cookiejar.MozillaCookieJar()
-            jar.load(cookie_file, ignore_discard=True, ignore_expires=False)
+            jar.load(cookie_file, ignore_discard=True, ignore_expires=True)
             header = "; ".join(f"{c.name}={c.value}" for c in jar if c.name)
             _cookie_cache.update(path=cookie_file, mtime=mtime, header=header)
             return header
