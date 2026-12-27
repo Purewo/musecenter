@@ -57,7 +57,7 @@ export const MetadataEditorDialog: React.FC<MetadataEditorDialogProps> = ({ edit
                             year: editor.form.year,
                         }}
                         disabled={disabled}
-                        onApplied={() => { void editor.reload(); }}
+                        onApplied={() => { void (editor.syncAfterExternalEdit ? editor.syncAfterExternalEdit() : editor.reload()); }}
                     />
                 )}
                 {editor.isLoading && <div role="status" className="text-xs text-blue-500 flex items-center gap-2"><Loader2 size={14} className="animate-spin" />加载中</div>}

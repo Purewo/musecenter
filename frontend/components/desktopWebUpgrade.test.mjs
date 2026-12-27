@@ -275,6 +275,7 @@ test('2. ExternalSourcesPanel requires editable fields even for an administrator
       };
     }
     if (name === '../../contexts/ToastContext') return { useToast: () => ({ showToast: () => {} }) };
+    if (name === '../../utils/apiClient') return { apiClient: { refreshSongLyrics: () => {} } };
   });
 
   harness.beginRender();
@@ -591,6 +592,7 @@ test('7. MetadataScrapeSection previews and confirms match only for admin with b
       };
     }
     if (name === '../../contexts/ToastContext') return { useToast: () => ({ showToast: () => {} }) };
+    if (name === '../../utils/apiClient') return { apiClient: { refreshSongLyrics: () => {} } };
   });
 
   const render = () => {
@@ -604,7 +606,7 @@ test('7. MetadataScrapeSection previews and confirms match only for admin with b
 
   let tree = render();
   let nodes = collect(tree);
-  const triggerBtn = nodes.find((n) => n.type === 'button' && textOf(n).trim() === '智能匹配');
+  const triggerBtn = nodes.find((n) => n.type === 'button' && textOf(n).trim() === '开始刮削');
   triggerBtn.props.onClick();
   await new Promise((r) => setTimeout(r, 0));
 
@@ -850,6 +852,7 @@ test('11. BatchScrapeModal starts directory scrape and stops running scrape', as
       };
     }
     if (name === '../../contexts/ToastContext') return { useToast: () => ({ showToast: () => {} }) };
+    if (name === '../../utils/apiClient') return { apiClient: { refreshSongLyrics: () => {} } };
   });
 
   const render = () => {

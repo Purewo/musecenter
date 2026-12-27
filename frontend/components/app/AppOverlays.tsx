@@ -36,17 +36,27 @@ export function AppOverlays({ overlays, generation, isMobile, player, syncWithFa
               onClose={() => setContextMenu({ ...contextMenu, isOpen: false })}
               onPlay={() => handlePlaySong(contextMenu.song!, false, contextMenu.context ?? undefined)}
               onPlayNext={(s) => { player.handlePlayNext(syncWithFavorites(s)); showToast("下一首播放", "play_next"); }}
+              onAddToQueue={(s) => { player.handleAddToQueue([syncWithFavorites(s)]); showToast("已加入播放队列", "success"); }}
+              onAccompaniment={(s) => {
+                  const activeId = (player as { currentSong?: Song | null }).currentSong?.id;
+                  if (activeId !== s.id) {
+                      handlePlaySong(s, false, contextMenu.context ?? undefined);
+                      window.setTimeout(() => { void player.setAccompanimentEnabled(true); }, 120);
+                  } else {
+                      void player.setAccompanimentEnabled(true);
+                  }
+              }}
               onDownload={(s) => startDesktopDownloadWithFeedback(s, downloads, showToast)}
               playlists={playlists.playlists}
-              onAddToPlaylist={(pid, s) => playlists.addToPlaylist(pid, s).then(ok => ok && showToast("Added to playlist", "success"))}
+              onAddToPlaylist={(pid, s) => playlists.addToPlaylist(pid, s).then(ok => ok && showToast("已添加到歌单", "success"))}
               onCreatePlaylist={openCreateModal}
               onRemoveFromPlaylist={
                   (contextMenu.theme !== 'dark' && currentView === View.PLAYLIST_DETAIL && activePlaylistId && !activePlaylistId.startsWith('album-'))
-                  ? (s) => playlists.removeFromPlaylist(activePlaylistId!, s).then(ok => ok && showToast("Removed", "success")) : undefined
+                  ? (s) => playlists.removeFromPlaylist(activePlaylistId!, s).then(ok => ok && showToast("已移出歌单", "success")) : undefined
               }
               onRemoveLocal={currentView === View.CLOUD_DISK ? (s) => {
                   if (currentView === View.CLOUD_DISK) { webDavLibrary.removeSong(s.id); window.dispatchEvent(new CustomEvent('delete-local-song', { detail: { id: s.id } })); }
-                  showToast("Removed from list", "success");
+                  showToast("已从列表移除", "success");
               } : undefined}
               onToggleLike={handleToggleLike}
               onInfo={(s) => { setInfoModalState({ isOpen: true, song: s }); setContextMenu(prev => ({ ...prev, isOpen: false })); }}

@@ -293,7 +293,7 @@ export const usePlayer = () => {
       if (!song || (song.source !== 'backend' && song.source !== 'kugou-preview')) return;
       if (enabled === (accompanimentMode.current === 'accompaniment')) return;
       if (enabled && song.source === 'kugou-preview' && previewTrial.current !== false) {
-          setAccompaniment({ ...original, error: '????????????' });
+          setAccompaniment({ ...original, error: '试听片段暂不支持伴奏模式' });
           return;
       }
       const session = accountSession.getSnapshot();

@@ -53,7 +53,7 @@ export function createSongMetadataEditor(initialSong: Song, overrides: Partial<M
     const controller = {
         getSnapshot: () => state,
         subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
-        load: async (preserveDraft = false) => {
+        load: async (preserveDraft = false, publishUpdate = false) => {
             if (saving || deps.getContext() !== context) return;
             if (initialSong.source === 'webdav' || initialSong.source === 'local' || initialSong.source === 'kugou-preview') {
                 emit({ phase: 'error', error: new MetadataEditorError('该歌曲暂不支持编辑', 'validation') }); return;
@@ -73,6 +73,7 @@ export function createSongMetadataEditor(initialSong: Song, overrides: Partial<M
                 const form = metadataForm(data.song);
                 for (const field of Object.keys(dirty) as (keyof MetadataForm)[]) form[field] = draft[field];
                 emit({ phase: 'ready', saved: data, form, cover, coverUrl: preview(data, cover), error: null, needsReload: false });
+                if (publishUpdate) deps.publish(data, context);
             } catch (error) {
                 if (current(version, signal)) emit({ phase: keepDraft ? 'ready' : 'error', error: toMetadataEditorError(error), needsReload: keepDraft });
             }

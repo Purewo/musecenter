@@ -25,7 +25,9 @@ export function useSongMetadataEditor(song: Song) {
         error, busy, isLoading: sameContext && (auth.status === 'loading' || (auth.status === 'ready' && ['idle', 'loading'].includes(state.phase))), isValidating: state.phase === 'validating',
         isSaving: state.phase === 'saving', canSave: sameContext && auth.status === 'ready' && state.phase === 'ready' && !!state.saved && !state.needsReload, editor,
         setField: editor.setField, upload: editor.upload, restore: editor.restore, clear: editor.clear,
-        save: editor.save, cancel: editor.cancel, reload: () => sameContext && auth.status === 'ready' ? editor.load(true) : Promise.resolve(),
+        save: editor.save, cancel: editor.cancel,
+        reload: () => sameContext && auth.status === 'ready' ? editor.load(true) : Promise.resolve(),
+        syncAfterExternalEdit: () => sameContext && auth.status === 'ready' ? editor.load(false, true) : Promise.resolve(),
         coverProps: {
             coverUrl: sameContext && auth.status === 'ready' ? state.coverUrl : null,
             canRestore: sameContext && auth.status === 'ready' && !!state.saved?.cover.canRestore,

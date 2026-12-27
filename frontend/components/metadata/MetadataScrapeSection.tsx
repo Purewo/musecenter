@@ -3,6 +3,7 @@ import { KugouArtwork } from '../common/KugouArtwork';
 import { Check, ChevronDown, ChevronUp, Loader2, Music, Sparkles, Wand2 } from 'lucide-react';
 import { useKugouStatus, useWebUpgrade } from '../../contexts/WebUpgradeContext';
 import { useToast } from '../../contexts/ToastContext';
+import { apiClient } from '../../utils/apiClient';
 import type { ScrapeCandidate, ScrapeOptions, ScrapePreview } from '../../webUpgradeTypes';
 
 export interface MetadataScrapeSectionProps {
@@ -43,7 +44,7 @@ export const MetadataScrapeSection: React.FC<MetadataScrapeSectionProps> = ({
     const [expanded, setExpanded] = useState(false);
     const [mode, setMode] = useState<NonNullable<ScrapeOptions['mode']>>('fill_missing');
     const [includeCover, setIncludeCover] = useState(true);
-    const [includeLyrics, setIncludeLyrics] = useState(false);
+    const [includeLyrics, setIncludeLyrics] = useState(true);
     const [loading, setLoading] = useState(false);
     const [applying, setApplying] = useState(false);
     const [preview, setPreview] = useState<ScrapePreview | null>(null);
@@ -126,7 +127,10 @@ export const MetadataScrapeSection: React.FC<MetadataScrapeSectionProps> = ({
             previewRef.current = null;
             setPreview(null);
             if (result.status === 'updated') {
-                showToast('已应用所选智能匹配结果', 'success');
+                if (includeLyrics || result.lyricsUpdated) {
+                    apiClient.refreshSongLyrics?.(songId);
+                }
+                showToast('智能刮削已应用', 'success');
                 onApplied();
             } else if (result.status === 'skipped') {
                 showToast('当前字段已完整，未产生改动', 'info');
@@ -155,12 +159,13 @@ export const MetadataScrapeSection: React.FC<MetadataScrapeSectionProps> = ({
                             setExpanded(false);
                         } else {
                             setExpanded(true);
+                            if (!preview && !loading) void runPreview();
                         }
                     }}
                     className="flex items-center gap-2 text-xs font-bold text-blue-700"
                 >
                     <Sparkles size={14} className="text-blue-500" />
-                    智能匹配（确认后写入）
+                    智能刮削
                     {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
                 </button>
                 <button
@@ -170,7 +175,7 @@ export const MetadataScrapeSection: React.FC<MetadataScrapeSectionProps> = ({
                     className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-50"
                 >
                     {loading ? <Loader2 size={13} className="animate-spin" /> : <Wand2 size={13} />}
-                    智能匹配
+                    开始刮削
                 </button>
             </div>
 

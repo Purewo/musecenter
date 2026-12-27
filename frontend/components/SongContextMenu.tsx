@@ -4,6 +4,8 @@ import {
   Play,
   SkipForward,
   Plus,
+  ListPlus,
+  FileText,
   Mic2,
   Download,
   Share2,
@@ -16,9 +18,6 @@ import {
   Heart,
   Edit3,
   ChevronLeft,
-  X,
-  Copy,
-  LayoutGrid
 } from 'lucide-react';
 import { Song, Playlist } from '../types';
 import { LazyImage } from './common/LazyImage';
@@ -32,6 +31,8 @@ interface SongContextMenuProps {
   onDownload?: (song: Song) => void;
   onPlay?: (song: Song) => void;
   onPlayNext?: (song: Song) => void;
+  onAddToQueue?: (song: Song) => void;
+  onAccompaniment?: (song: Song) => void;
   playlists?: Playlist[];
   onAddToPlaylist?: (playlistId: string, song: Song) => void;
   onCreatePlaylist?: () => void;
@@ -175,10 +176,12 @@ const SubMenuItem = ({ icon: Icon, label, onClick, color = 'slate', themeMode = 
 };
 
 export const SongContextMenu: React.FC<SongContextMenuProps> = ({
-    x, y, song, onClose, onDownload, onPlay, onPlayNext, playlists, onAddToPlaylist, onCreatePlaylist, onRemoveFromPlaylist,
+    x, y, song, onClose, onDownload, onPlay, onPlayNext, onAddToQueue, onAccompaniment, playlists, onAddToPlaylist, onCreatePlaylist, onRemoveFromPlaylist,
     onRemoveLocal, onToggleLike, onInfo, onShare, onEdit, theme = 'light', isMobile = false
 }) => {
   const lyricsEditor = useManualLyrics();
+  const isLibrarySong = song.source !== 'kugou-preview' && /^\d+$/.test(String(song.song_id || song.id));
+  const canEditLibrarySong = lyricsEditor.canEdit && isLibrarySong;
   const [activeSubmenu, setActiveSubmenu] = useState<string | null>(null);
   const [mobileView, setMobileView] = useState<'main' | 'add_to'>('main');
   const menuRef = useRef<HTMLDivElement>(null);
@@ -298,47 +301,31 @@ export const SongContextMenu: React.FC<SongContextMenuProps> = ({
                     <div className="animate-in fade-in slide-in-from-left-4 duration-300">
 
                         <div className="grid grid-cols-4 gap-y-6 gap-x-2">
-                            <MobileGridItem icon={Play} label="立即播放" color="pink" onClick={() => { onPlay && onPlay(song); onClose(); }} />
-                            <MobileGridItem icon={SkipForward} label="下一首播放" color="purple" onClick={() => { onPlayNext && onPlayNext(song); onClose(); }} />
-                            <MobileGridItem icon={Plus} label="添加到..." color="blue" onClick={() => setMobileView('add_to')} />
-                            <MobileGridItem icon={Download} label="下载歌曲" color="emerald" onClick={() => { onDownload && onDownload(song); onClose(); }} />
-
-                            <MobileGridItem icon={Heart} label="喜欢" color="red" onClick={() => { onToggleLike && onToggleLike(song); onClose(); }} />
-                            <MobileGridItem icon={Share2} label="分享" color="indigo" onClick={() => { onShare && onShare(song); onClose(); }} />
-
-                            {onRemoveFromPlaylist ? (
-                                <MobileGridItem icon={MinusCircle} label="移除" color="orange" onClick={() => { onRemoveFromPlaylist(song); onClose(); }} />
-                            ) : (
-                                <MobileGridItem icon={Info} label="歌曲信息" color="slate" onClick={() => { onInfo && onInfo(song); onClose(); }} />
+                            <MobileGridItem icon={Play} label="立即播放" color="pink" themeMode={theme} onClick={() => { onPlay && onPlay(song); onClose(); }} />
+                            <MobileGridItem icon={SkipForward} label="下一首播放" color="purple" themeMode={theme} onClick={() => { onPlayNext && onPlayNext(song); onClose(); }} />
+                            {onAddToQueue && (
+                                <MobileGridItem icon={ListPlus} label="加入队列" color="blue" themeMode={theme} onClick={() => { onAddToQueue(song); onClose(); }} />
                             )}
+                            <MobileGridItem icon={Mic2} label="伴奏模式" color="blue" themeMode={theme} onClick={() => { onAccompaniment && onAccompaniment(song); onClose(); }} />
 
-                            <MobileGridItem icon={Edit3} label="修改元数据" color="cyan" onClick={() => { onEdit && onEdit(song); onClose(); }} />
+                            <MobileGridItem icon={Plus} label="加入歌单" color="indigo" themeMode={theme} onClick={() => setMobileView('add_to')} />
+                            <MobileGridItem icon={Heart} label={song.isFavorite ? '取消喜欢' : '喜欢'} color="red" themeMode={theme} onClick={() => { onToggleLike && onToggleLike(song); onClose(); }} />
+                            <MobileGridItem icon={Download} label="下载歌曲" color="emerald" themeMode={theme} onClick={() => { onDownload && onDownload(song); onClose(); }} />
+                            <MobileGridItem icon={Share2} label="分享歌曲" color="indigo" themeMode={theme} onClick={() => { onShare && onShare(song); onClose(); }} />
 
-                            <MobileGridItem icon={Mic2} label="伴奏模式" color="rose" onClick={() => onClose()} redDot />
+                            <MobileGridItem icon={Info} label="歌曲信息" color="slate" themeMode={theme} onClick={() => { onInfo && onInfo(song); onClose(); }} />
+                            {canEditLibrarySong && onEdit && (
+                                <MobileGridItem icon={Edit3} label="编辑元数据" color="cyan" themeMode={theme} onClick={() => { onEdit(song); onClose(); }} />
+                            )}
+                            {canEditLibrarySong && (
+                                <MobileGridItem icon={FileText} label="编辑歌词" color="orange" themeMode={theme} onClick={() => { lyricsEditor.open(song); onClose(); }} />
+                            )}
+                            {onRemoveFromPlaylist && (
+                                <MobileGridItem icon={MinusCircle} label="移出歌单" color="red" themeMode={theme} onClick={() => { onRemoveFromPlaylist(song); onClose(); }} />
+                            )}
                             {!onRemoveFromPlaylist && onRemoveLocal && (
-                                <MobileGridItem icon={Trash2} label="删除" color="red" onClick={() => { onRemoveLocal(song); onClose(); }} />
+                                <MobileGridItem icon={Trash2} label="移除" color="red" themeMode={theme} onClick={() => { onRemoveLocal(song); onClose(); }} />
                             )}
-                        </div>
-
-                        {/* Secondary Info Section */}
-                        <div className="mt-8 pt-6 border-t border-slate-100 px-2">
-                            <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-4">相关信息</h4>
-                            <div className="flex gap-4 overflow-x-auto hide-scrollbar pb-2">
-                                <div className="flex items-center gap-3 p-3 bg-white rounded-xl shadow-sm border border-slate-100 min-w-[140px]">
-                                    <div className="p-2 bg-slate-100 rounded-lg text-slate-500"><LayoutGrid size={16}/></div>
-                                    <div className="flex flex-col">
-                                        <span className="text-xs font-bold text-slate-700">版本</span>
-                                        <span className="text-[10px] text-slate-400">2 个版本</span>
-                                    </div>
-                                </div>
-                                <div className="flex items-center gap-3 p-3 bg-white rounded-xl shadow-sm border border-slate-100 min-w-[140px]">
-                                    <div className="p-2 bg-slate-100 rounded-lg text-slate-500"><Music size={16}/></div>
-                                    <div className="flex flex-col">
-                                        <span className="text-xs font-bold text-slate-700">相似</span>
-                                        <span className="text-[10px] text-slate-400">电台</span>
-                                    </div>
-                                </div>
-                            </div>
                         </div>
                     </div>
                 )}
@@ -398,22 +385,23 @@ export const SongContextMenu: React.FC<SongContextMenuProps> = ({
         <div className="py-1 px-1 space-y-0.5">
             <MenuItem icon={Play} label="立即播放" themeColor="pink" onClick={() => onPlay && onPlay(song)} {...menuProps} />
             <MenuItem icon={SkipForward} label="下一首播放" themeColor="purple" onClick={() => onPlayNext && onPlayNext(song)} {...menuProps} />
-            <MenuItem icon={Plus} label="添加到" themeColor="blue" hasSubmenu submenuId="add_to" {...menuProps}>
+            {onAddToQueue && <MenuItem icon={ListPlus} label="加入队列" themeColor="blue" onClick={() => onAddToQueue(song)} {...menuProps} />}
+            <MenuItem icon={Plus} label="加入歌单" themeColor="indigo" hasSubmenu submenuId="add_to" {...menuProps}>
                 <PlaylistSubmenuContent playlists={playlists} onAddToPlaylist={onAddToPlaylist} onCreatePlaylist={onCreatePlaylist} onToggleLike={onToggleLike} song={song} onClose={onClose} theme={theme} textColor={textColor} subTextColor={subTextColor} dividerColor={dividerColor} isDark={isDark} />
             </MenuItem>
-            {onRemoveFromPlaylist && <MenuItem icon={MinusCircle} label="从歌单移除" danger onClick={() => onRemoveFromPlaylist(song)} {...menuProps} />}
+            {onRemoveFromPlaylist && <MenuItem icon={MinusCircle} label="移出歌单" danger onClick={() => onRemoveFromPlaylist(song)} {...menuProps} />}
             <div className={`my-2 h-[1px] mx-4 rounded-full ${dividerColor}`}></div>
-            {lyricsEditor.canEdit && /^\d+$/.test(String(song.song_id || song.id)) && <button className="w-full text-left px-5 py-3 text-xs font-bold text-blue-500 rounded-xl hover:bg-blue-500/10" onClick={() => { lyricsEditor.open(song); onClose(); }}>上传 / 粘贴歌词</button>}
-            <MenuItem icon={Mic2} label="伴奏模式" themeColor="rose" redDot {...menuProps} />
+            <MenuItem icon={Mic2} label="伴奏模式" themeColor="blue" onClick={() => onAccompaniment && onAccompaniment(song)} {...menuProps} />
             <MenuItem icon={Download} label="下载歌曲" themeColor="emerald" onClick={() => onDownload && onDownload(song)} {...menuProps} />
-            <MenuItem icon={Share2} label="分享" themeColor="indigo" onClick={() => onShare && onShare(song)} {...menuProps} />
+            <MenuItem icon={Share2} label="分享歌曲" themeColor="indigo" onClick={() => onShare && onShare(song)} {...menuProps} />
             <div className={`my-2 h-[1px] mx-4 rounded-full ${dividerColor}`}></div>
-            <MenuItem icon={Edit3} label="修改元数据" themeColor="cyan" onClick={() => onEdit && onEdit(song)} {...menuProps} />
+            {canEditLibrarySong && onEdit && <MenuItem icon={Edit3} label="编辑元数据" themeColor="cyan" onClick={() => onEdit(song)} {...menuProps} />}
+            {canEditLibrarySong && <MenuItem icon={FileText} label="编辑歌词" themeColor="orange" onClick={() => lyricsEditor.open(song)} {...menuProps} />}
             <MenuItem icon={Info} label="歌曲信息" themeColor="slate" onClick={() => onInfo && onInfo(song)} {...menuProps} />
-            {!onRemoveFromPlaylist && (
+            {!onRemoveFromPlaylist && onRemoveLocal && (
                 <>
                     <div className={`my-2 h-[1px] mx-4 rounded-full ${dividerColor}`}></div>
-                    <MenuItem icon={Trash2} label="从列表删除" danger onClick={() => onRemoveLocal && onRemoveLocal(song)} {...menuProps} />
+                    <MenuItem icon={Trash2} label="从列表移除" danger onClick={() => onRemoveLocal(song)} {...menuProps} />
                 </>
             )}
         </div>
