@@ -4,6 +4,7 @@ import base64
 import hmac
 import json
 import re
+from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet, InvalidToken
 
@@ -74,7 +75,16 @@ def protect_audio(data):
     return {**data, "url": urls[0], "backupUrls": urls[1:]}
 
 
-def serve(token, range_header, *, allow_redirect=False):
+def _prefer_https_audio_url(url: str) -> str:
+    """Upgrade KuGou audio CDN http:// URLs to https:// so HTTPS browsers stream directly without mixed-content blocks."""
+    if url.startswith("http://"):
+        host = (urlsplit(url).hostname or "").lower()
+        if host.endswith(".kugou.com") and not host.endswith(".bssdl.kugou.com"):
+            return "https://" + url[len("http://"):]
+    return url
+
+
+def _decrypt_media_token(token: str):
     scope = _scope()
     if not scope or len(token) > 4400:
         raise NotFound()
@@ -84,12 +94,25 @@ def serve(token, range_header, *, allow_redirect=False):
         raise NotFound() from None
     if scope != issued_scope or kind not in ("audio", "image") or not kugou_client.is_approved_media_url(url):
         raise NotFound()
+    return kind, url
+
+
+def resolve_direct_audio_url(token: str) -> str:
+    """Resolve an owner-scoped audio media token to its direct CDN URL without proxying audio bytes."""
+    kind, url = _decrypt_media_token(token)
+    if kind != "audio":
+        raise NotFound()
+    return _prefer_https_audio_url(url)
+
+
+def serve(token, range_header, *, allow_redirect=False):
+    kind, url = _decrypt_media_token(token)
 
     # For direct-streaming clients (e.g. Android ExoPlayer opting in via X-Muse-Redirect: 1),
     # issue a 302 redirect straight to the verified KuGou CDN URL so heavy audio streams
     # never consume the user's home-server upload bandwidth!
     if allow_redirect and kind == "audio":
-        resp = redirect(url, code=302)
+        resp = redirect(_prefer_https_audio_url(url), code=302)
         resp.headers["Cache-Control"] = "no-store"
         resp.headers["Referrer-Policy"] = "no-referrer"
         return resp

@@ -5,7 +5,7 @@ import { createSleepTimer } from './sleepTimer';
 import type { SleepTimerState } from '../types';
 import { Song, PlayMode } from '../types';
 import { resolveAudioUrl, cleanupAudio } from '../utils/audioPlayer';
-import { apiClient, fetchKugouMedia } from '../utils/apiClient';
+import { apiClient, fetchKugouMedia, resolveKugouAudioUrl } from '../utils/apiClient';
 import { accountSession } from '../utils/accountSession';
 import { readAudioProgress, seekAudio } from '../utils/audioPlayback';
 import { useSongMetadataUpdates } from './useSongMetadataUpdates';
@@ -226,6 +226,16 @@ export const usePlayer = () => {
       let address = 0;
       const controller = libraryPlaybackBuffer(audio, alternate || song.kugouTrack ? async (_, signal) => {
           const loadMedia = async (path: string, audioTrack?: number) => {
+              try {
+                  const directUrl = await resolveKugouAudioUrl(path, signal);
+                  signal.throwIfAborted();
+                  return { playbackUrl: directUrl, audioTrack };
+              } catch (err: any) {
+                  if (signal.aborted || err?.name === 'AbortError' || err?.reason === 'stale' ||
+                      (err instanceof ApiError && (err.status === 401 || err.status === 403))) {
+                      throw err;
+                  }
+              }
               const blob = await fetchKugouMedia(path, 'audio', signal);
               signal.throwIfAborted();
               const playbackUrl = URL.createObjectURL(blob);

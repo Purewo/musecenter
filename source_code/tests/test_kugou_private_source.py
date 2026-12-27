@@ -223,6 +223,34 @@ def test_media_audio_redirect_mode_skips_server_proxy(kugou_bound, client, app, 
     assert client.get(path, headers={**admin_headers, "X-Muse-Redirect": "1"}).status_code == 404
 
 
+def test_media_audio_resolve_json_mode_returns_https_direct_url(kugou_bound, client, app, admin_headers,
+                                                                auth_headers, db, monkeypatch):
+    monkeypatch.setitem(app.config, "KUGOU_MEDIA_ORIGINS", ["http://*.kugou.com", "https://*.kugou.com"])
+    approved_http_url = "http://fsandroid.tx.kugou.com/track.flac?key=direct"
+    monkeypatch.setattr(kugou_client, "_kugou_get", lambda *args, **kwargs: {
+        "status": 1, "url": [approved_http_url], "extName": "flac", "timeLength": 240, "backupUrl": [],
+    })
+    monkeypatch.setattr(requests.Session, "get", lambda *a, **kw: pytest.fail("X-Muse-Resolve must not proxy audio"))
+
+    preview = client.get("/api/kugou/preview?hash=fixture", headers=admin_headers)
+    assert preview.status_code == 200
+    path = preview.json["data"]["url"]
+    assert path.startswith("/api/kugou/media/")
+
+    assert client.get(path, headers={"X-Muse-Resolve": "1"}).status_code == 401
+    assert client.get(path, headers={**auth_headers, "X-Muse-Resolve": "1"}).status_code == 403
+
+    resolved = client.get(path, headers={**admin_headers, "X-Muse-Resolve": "1"})
+    assert resolved.status_code == 200
+    assert resolved.json["data"]["url"] == "https://fsandroid.tx.kugou.com/track.flac?key=direct"
+    assert resolved.headers["Cache-Control"] == "no-store"
+
+    # Revoking binding immediately invalidates direct URL resolution too
+    kugou_bound.enabled = False
+    db.session.commit()
+    assert client.get(path, headers={**admin_headers, "X-Muse-Resolve": "1"}).status_code == 404
+
+
 def test_wildcard_kugou_media_origins_allow_kugou_subdomains_and_block_others(app, monkeypatch):
     monkeypatch.setitem(
         app.config,

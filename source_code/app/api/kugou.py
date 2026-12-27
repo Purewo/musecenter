@@ -312,6 +312,12 @@ def delete_kugou_transfer(task_id: str):
 def kugou_media(token):
     if request.args:
         return api_error("无效媒体请求", code=BizCode.PARAM_ERROR, http_status=400)
+    if (request.headers.get("X-Muse-Resolve") or "").strip() == "1":
+        try:
+            direct_url = media.resolve_direct_audio_url(token)
+            return api_response(data={"url": direct_url})
+        except HTTPException as error:
+            return api_error("酷狗媒体不可用", code=50200, http_status=error.code)
     allow_redirect = (request.headers.get("X-Muse-Redirect") or "").strip() == "1"
     try:
         return media.serve(token, request.headers.get("Range"), allow_redirect=allow_redirect)

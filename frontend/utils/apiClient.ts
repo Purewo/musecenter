@@ -110,6 +110,32 @@ export const setAuthToken = (token: string | null) => {
     notifySessionChanged();
 };
 
+export async function resolveKugouAudioUrl(path: string, signal: AbortSignal): Promise<string> {
+    if (!isKugouMediaPath(path)) throw new ApiError('Invalid KuGou media path', 0, undefined, 'contract');
+    const backend = BACKEND_BASE_URL;
+    const epoch = sessionEpoch;
+    const token = localStorage.getItem(TOKEN_KEY);
+    if (!token) throw new ApiError('KuGou media requires login', 401);
+    signal.throwIfAborted();
+    const response = await fetch(backend + path.slice('/api'.length), {
+        headers: { Authorization: 'Bearer ' + token, 'X-Muse-Resolve': '1' },
+        credentials: 'omit', cache: 'no-store', redirect: 'error', signal,
+    });
+    if (!response.ok) {
+        throw new ApiError('KuGou direct audio unavailable', response.status);
+    }
+    const payload = await response.json();
+    signal.throwIfAborted();
+    if (epoch !== sessionEpoch || token !== localStorage.getItem(TOKEN_KEY) || backend !== BACKEND_BASE_URL) {
+        throw new ApiError('Account or backend changed; stale response ignored', 0, undefined, 'stale');
+    }
+    const directUrl = typeof payload?.data?.url === 'string' ? payload.data.url.trim() : '';
+    if (!/^https?:\/\//i.test(directUrl)) {
+        throw new ApiError('Invalid KuGou direct audio URL', 0, undefined, 'contract');
+    }
+    return directUrl;
+}
+
 export async function fetchKugouMedia(path: string, kind: 'audio' | 'image', signal: AbortSignal): Promise<Blob> {
     if (!isKugouMediaPath(path)) throw new ApiError('Invalid KuGou media path', 0, undefined, 'contract');
     const backend = BACKEND_BASE_URL;
@@ -122,7 +148,7 @@ export async function fetchKugouMedia(path: string, kind: 'audio' | 'image', sig
         credentials: 'omit', cache: 'no-store', redirect: 'error', signal,
     });
     const mime = response.headers.get('Content-Type')?.split(';')[0].toLowerCase() ?? '';
-    const limit = (kind === 'image' ? 8 : 64) * 1024 * 1024;
+    const limit = (kind === 'image' ? 8 : 256) * 1024 * 1024;
     if (!response.ok || !response.body || Number(response.headers.get('Content-Length')) > limit ||
         (kind === 'image' && !['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(mime))) {
         await response.body?.cancel();
