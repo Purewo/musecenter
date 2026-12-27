@@ -24,6 +24,9 @@ import {
   getTransferIconVisualSpec
 } from './transfer/transferIndicatorHelpers';
 import { PlaylistContextMenu } from './common/PlaylistContextMenu'; // Import Menu
+import type { ToastType } from './common/Toast';
+
+export const SIDEBAR_UNDEVELOPED_NAV_MESSAGE = '正在努力开发中，敬请期待';
 
 interface SidebarProps {
   activeView: View;
@@ -39,6 +42,7 @@ interface SidebarProps {
   onDeletePlaylist?: (id: string) => void;
   onRenamePlaylist?: (id: string) => void;
   showToast?: (msg: string, type?: any) => void; // Helper for UI-only actions
+  showUndevelopedNavToast?: (msg: string, type?: ToastType) => void;
   // Playing state for Context Menu Play/Pause toggle
   playingPlaylistId?: string | null;
   isPlaying?: boolean;
@@ -58,6 +62,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     onDeletePlaylist,
     onRenamePlaylist,
     showToast,
+    showUndevelopedNavToast,
     playingPlaylistId,
     isPlaying,
     onReorderPlaylist
@@ -95,6 +100,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const handleComingSoon = () => {
       if (showToast) showToast("该功能即将上线！", "info");
+  };
+
+  const handleUndevelopedNavClick = () => {
+      showUndevelopedNavToast?.(SIDEBAR_UNDEVELOPED_NAV_MESSAGE, 'info');
   };
 
   // DnD Handlers
@@ -150,8 +159,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
             active={activeView === View.HOME}
             onClick={() => onNavigate(View.HOME)} 
           />
-          <SidebarItem icon={<Radio size={20} className="w-[1.2em] h-[1.2em]" />} label="播客" />
-          <SidebarItem icon={<Disc size={20} className="w-[1.2em] h-[1.2em]" />} label="现场" />
+          <SidebarItem
+            icon={<Radio size={20} className="w-[1.2em] h-[1.2em]" />}
+            label="播客"
+            onClick={handleUndevelopedNavClick}
+          />
+          <SidebarItem
+            icon={<Disc size={20} className="w-[1.2em] h-[1.2em]" />}
+            label="现场"
+            onClick={handleUndevelopedNavClick}
+          />
         </div>
 
         {/* My Collection */}

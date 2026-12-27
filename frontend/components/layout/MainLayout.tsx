@@ -151,6 +151,7 @@ export const MainLayout: React.FC<MainLayoutProps> = (props) => {
                 onAddToQueue={(id) => props.executePlaylistAction(id, 'Add to Queue', (songs) => player.handleAddToQueue(songs))}
                 onDeletePlaylist={props.openDeleteModal}
                 onRenamePlaylist={props.openEditModal}
+                showUndevelopedNavToast={showToast}
                 playingPlaylistId={null}
                 isPlaying={player.isPlaying}
                 onReorderPlaylist={props.playlists.reorderPlaylists}

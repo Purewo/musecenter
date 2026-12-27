@@ -123,8 +123,11 @@ function createMobilePlayerHarness() {
             };
         }
         if (name === 'lucide-react') return lucideStub;
-        if (name === '../../types') return { PlayMode: { SEQUENCE: 'sequence', SINGLE_LOOP: 'single_loop', SHUFFLE: 'shuffle' } };
-        if (name === '../../hooks/usePlayerSubscriptions') return { usePlayerProgress: () => ({ currentTime: 0, duration: 200 }), usePlayerQueue: () => ({ playQueue: [] }) };
+        if (name === '../../types') return { PlayMode: { SEQUENCE: 'sequence', SINGLE_LOOP: 'single_loop', SHUFFLE: 'shuffle' }, BackgroundMode: { SQUARE: 'SQUARE', PORTRAIT: 'PORTRAIT', RHYTHM: 'RHYTHM', STARRY: 'STARRY', LYRICS: 'LYRICS', LIGHT_DISC: 'LIGHT_DISC', VINYL: 'VINYL', AI_ART: 'AI_ART' } };
+        if (name === '../../hooks/usePlayerSubscriptions') return { usePlayerProgress: () => ({ currentTime: 0, duration: 200 }), usePlayerQueue: () => ({ playQueue: [] }), usePlayerState: () => ({}), usePlayerActions: () => ({}) };
+        if (name === '../common/ProgressSpectrum') return { ProgressSpectrum: () => null };
+        if (name === './MobileAppearanceSheet') return { MobileAppearanceSheet: () => null };
+        if (name === './MobileStageVisual') return { MobileStageVisual: props => ({ type: 'MobileStageVisual', props }) };
         if (name === '../NowPlayingBackgrounds') return { DynamicBackground: () => null };
         if (name === '../common/LazyImage') return { LazyImage: () => null };
         if (name === '../../utils/formatters') return { formatDuration: s => String(s) };

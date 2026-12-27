@@ -10,6 +10,8 @@ import re
 import threading
 import time
 
+from sqlalchemy import update
+from sqlalchemy.exc import IntegrityError
 from werkzeug.datastructures import FileStorage
 
 from app.extensions import db
@@ -18,6 +20,7 @@ from app.models.metadata_audit import MetadataEditAudit
 from app.models.scrape_job import ScrapeState
 from app.models.storage import StorageSource
 from app.services import kugou_client
+from app.services.kugou_access import owner_id, worker_actor
 from app.services.song_cover_service import image_data, persist_asset, snapshot_existing
 from app.utils.cache import save_lyrics_file
 
@@ -193,7 +196,9 @@ def scrape_single_song(
     overwrite_manual_cover: bool = False,
     min_score: float = 42.0,
 ) -> dict:
-    """Scrape metadata for one song from KuGouMusicApi in db_only mode with full audit logging."""
+    """Scrape metadata for one song in db_only mode with audit logging."""
+    if owner_id(admin=True) != actor or not kugou_client.is_kugou_enabled():
+        raise PermissionError("酷狗外部源不可用")
     mode = "overwrite" if mode == "overwrite" else "fill_missing"
     query, exp_title, exp_artist = build_search_query(media)
 
@@ -210,7 +215,9 @@ def scrape_single_song(
             chosen = ranked_candidates[0]
     else:
         sc = score_candidate(media, chosen, exp_title, exp_artist)
-        chosen = {**chosen, "matchScore": sc}
+        # A round-tripped UI candidate is metadata, never an upstream fetch target.
+        chosen = {key: chosen.get(key) for key in ("hash", "albumId", "title", "artist", "album", "duration", "year", "ext")}
+        chosen["matchScore"] = sc
         ranked_candidates = [chosen]
 
     if not chosen:
@@ -233,6 +240,7 @@ def scrape_single_song(
     can_update_cover = bool(
         include_cover
         and hd_cover_url
+        and kugou_client.can_fetch_media(hd_cover_url)
         and (
             not media.effective_cover_id
             or (mode == "overwrite" and (overwrite_manual_cover or not media.manual_cover_id))
@@ -428,11 +436,13 @@ def request_stop_scrape() -> bool:
 
 
 def _batch_scrape_worker(app, song_ids: list[int], actor: str, mode: str, include_cover: bool, include_lyrics: bool):
-    with app.app_context():
+    with app.app_context(), worker_actor(actor, admin=True):
         recent = []
         errors = []
         try:
             for sid in song_ids:
+                if owner_id(admin=True) != actor or not kugou_client.is_kugou_enabled():
+                    break
                 state = db.session.get(ScrapeState, 1)
                 if state and state.stop_requested:
                     break
@@ -485,9 +495,9 @@ def _batch_scrape_worker(app, song_ids: list[int], actor: str, mode: str, includ
                         state.recent_results_json = json.dumps(recent, ensure_ascii=False)
                         state.last_updated_at = datetime.utcnow()
                         db.session.commit()
-                except Exception as exc:
+                except Exception:
                     db.session.rollback()
-                    errors.append(f"[{media.id}] {media.title or media.file_name}: {str(exc)[:140]}")
+                    errors.append(f"[{sid}] 刮削失败")
                     errors = errors[-25:]
                     state = db.session.get(ScrapeState, 1)
                     if state:
@@ -522,11 +532,7 @@ def start_batch_scrape(
     include_lyrics: bool = False,
 ) -> dict:
     row = db.session.get(ScrapeState, 1)
-    if row is None:
-        row = ScrapeState.default()
-        db.session.add(row)
-        db.session.flush()
-    if row.is_scraping:
+    if row is not None and row.is_scraping:
         raise RuntimeError("SCRAPE_BUSY")
 
     mode = "overwrite" if mode == "overwrite" else "fill_missing"
@@ -534,43 +540,47 @@ def start_batch_scrape(
     selected_source = source_map.get(source_id) if source_id else None
     dir_prefix = _normalize_dir_prefix(target_path, source=selected_source) if target_path else None
 
-    if song_ids:
+    q = MediaFile.query
+    if source_id:
+        q = q.filter_by(source_id=source_id)
+    if song_ids is not None:
         target_ids = [int(x) for x in song_ids if str(x).isdigit()]
-        media_list = MediaFile.query.filter(MediaFile.id.in_(target_ids)).all()
-    else:
-        q = MediaFile.query
-        if source_id:
-            q = q.filter_by(source_id=source_id)
-        all_rows = q.order_by(MediaFile.id.asc()).all()
-        if dir_prefix and dir_prefix != "/":
-            media_list = [
-                m for m in all_rows
-                if _matches_directory(m.file_path, dir_prefix, source=source_map.get(m.source_id))
-            ]
-        else:
-            media_list = all_rows
+        q = q.filter(MediaFile.id.in_(target_ids))
+    media_list = q.order_by(MediaFile.id.asc()).all()
+    if dir_prefix and dir_prefix != "/":
+        media_list = [
+            m for m in media_list
+            if _matches_directory(m.file_path, dir_prefix, source=source_map.get(m.source_id))
+        ]
 
     ids_to_process = [m.id for m in media_list]
     if not ids_to_process:
         raise ValueError("指定范围内未找到可刮削的歌曲")
 
-    row.is_scraping = True
-    row.mode = mode
-    row.source_id = source_id
-    row.target_path = dir_prefix
-    row.current_song_id = None
-    row.current_song_title = ""
-    row.total_count = len(ids_to_process)
-    row.processed_count = 0
-    row.updated_count = 0
-    row.skipped_count = 0
-    row.failed_count = 0
-    row.stop_requested = False
-    row.errors_json = "[]"
-    row.recent_results_json = "[]"
-    row.started_at = datetime.utcnow()
-    row.last_updated_at = datetime.utcnow()
+    if row is None:
+        try:
+            with db.session.begin_nested():
+                db.session.add(ScrapeState.default())
+        except IntegrityError:
+            if db.session.get(ScrapeState, 1) is None:
+                raise
+    now = datetime.utcnow()
+    claim = db.session.execute(
+        update(ScrapeState)
+        .where(ScrapeState.id == 1, ScrapeState.is_scraping.is_(False))
+        .values(
+            is_scraping=True, mode=mode, source_id=source_id, target_path=dir_prefix,
+            current_song_id=None, current_song_title="", total_count=len(ids_to_process),
+            processed_count=0, updated_count=0, skipped_count=0, failed_count=0,
+            stop_requested=False, errors_json="[]", recent_results_json="[]",
+            started_at=now, last_updated_at=now,
+        )
+    )
+    if claim.rowcount != 1:
+        db.session.rollback()
+        raise RuntimeError("SCRAPE_BUSY")
     db.session.commit()
+    state = get_scrape_state_dict()
 
     worker = threading.Thread(
         target=_batch_scrape_worker,
@@ -578,5 +588,12 @@ def start_batch_scrape(
         daemon=True,
         name="muse-metadata-scraper",
     )
-    worker.start()
-    return row.to_dict()
+    try:
+        worker.start()
+    except RuntimeError:
+        row = db.session.get(ScrapeState, 1)
+        row.is_scraping = False
+        row.last_updated_at = datetime.utcnow()
+        db.session.commit()
+        raise RuntimeError("SCRAPE_START_FAILED") from None
+    return state

@@ -3,9 +3,11 @@ import { X, Save, Loader2, Music, User, Disc, Tag, Calendar, ListOrdered, Rotate
 import type { useSongMetadataEditor } from '../../hooks/useSongMetadataEditor';
 import type { MetadataForm } from '../../utils/metadataEditor';
 import { MetadataCoverEditor } from './MetadataCoverEditor';
+import { MetadataScrapeSection } from './MetadataScrapeSection';
 
 export interface MetadataEditorDialogProps {
     editor: ReturnType<typeof useSongMetadataEditor>;
+    songId?: string;
     formId: string;
     dialogRef: React.Ref<HTMLDivElement>;
     closeRef: React.Ref<HTMLButtonElement>;
@@ -22,7 +24,7 @@ const fields = [
     { name: 'trackNumber', label: '音轨号 (Track No.)', icon: ListOrdered },
 ] as const;
 
-export const MetadataEditorDialog: React.FC<MetadataEditorDialogProps> = ({ editor, formId, dialogRef, closeRef, onClose, onSubmit }) => {
+export const MetadataEditorDialog: React.FC<MetadataEditorDialogProps> = ({ editor, songId, formId, dialogRef, closeRef, onClose, onSubmit }) => {
     const disabled = editor.busy || !editor.saved || editor.phase === 'error';
     const field = ({ name, label, icon: Icon }: typeof fields[number]) => <div key={name} className="min-w-0">
         <label htmlFor={`${formId}-${name}`} className="text-xs font-bold text-slate-500 mb-1.5 flex items-center gap-1"><Icon size={12} aria-hidden="true" />{label}</label>
@@ -45,6 +47,19 @@ export const MetadataEditorDialog: React.FC<MetadataEditorDialogProps> = ({ edit
             </header>
             <form id={formId} onSubmit={event => { event.preventDefault(); void onSubmit(); }} className="min-h-0 flex-1 overflow-y-auto overscroll-contain custom-scrollbar p-5 sm:p-6 space-y-5">
                 <MetadataCoverEditor {...editor.coverProps} disabled={disabled} />
+                {songId && (
+                    <MetadataScrapeSection
+                        songId={songId}
+                        currentValues={{
+                            title: editor.form.title,
+                            artist: editor.form.artist,
+                            album: editor.form.album,
+                            year: editor.form.year,
+                        }}
+                        disabled={disabled}
+                        onApplied={() => { void editor.reload(); }}
+                    />
+                )}
                 {editor.isLoading && <div role="status" className="text-xs text-blue-500 flex items-center gap-2"><Loader2 size={14} className="animate-spin" />加载中</div>}
                 {editor.error && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 text-xs text-rose-500">
                     <span>{editor.error.message}</span>

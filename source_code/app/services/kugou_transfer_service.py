@@ -12,6 +12,7 @@ from app.models.kugou_transfer import KugouTransferTask
 from app.models.media import MediaFile
 from app.models.storage import StorageSource
 from app.services import kugou_client
+from app.services.kugou_access import owner_id, worker_actor
 from app.services.audio_tagger import embed_audio_tags
 from app.services.library_uploads import WRITABLE_SOURCE_TYPES, _process_one_upload
 from app.utils.cache import save_lyrics_file
@@ -49,134 +50,147 @@ def _update_task(task_id: str, **fields):
 def _run_transfer_worker(app, task_id: str, auto_lyrics: bool = True):
     with app.app_context():
         task = db.session.get(KugouTransferTask, task_id)
-        if not task:
+        if task:
+            with worker_actor(task.actor, admin=True):
+                _process_transfer(task, auto_lyrics)
+
+
+def _process_transfer(task, auto_lyrics):
+    task_id = task.id
+    source = db.session.get(StorageSource, task.source_id)
+    if not source or source.type not in WRITABLE_SOURCE_TYPES:
+        _update_task(task_id, status="failed", stage_message="目标存储源不可写", error="invalid writable source")
+        return
+
+    try:
+        reason = kugou_client.transfer_availability()
+        if reason:
+            raise PermissionError(reason)
+        _update_task(task_id, status="downloading", progress=5, stage_message="正在解析最高可用音质...")
+        resolved = kugou_client.resolve_song_url(
+            song_hash=task.song_hash,
+            album_id=task.album_id,
+            album_audio_id=task.album_audio_id,
+            preferred_quality=task.requested_quality,
+            expected_duration=task.duration,
+            for_download=True,
+        )
+        q_label = resolved["qualityLabel"]
+        ext = resolved["ext"]
+        filename = sanitize_filename(task.artist, task.title, ext)
+        _update_task(
+            task_id,
+            resolved_quality=resolved["quality"],
+            resolved_ext=ext,
+            file_size=resolved.get("fileSize") or 0,
+            filename=filename,
+            progress=10,
+            stage_message=f"正在下载 {q_label} ({ext.upper()})...",
+        )
+
+        def on_dl_progress(frac: float):
+            pct = 10 + int(frac * 50)
+            try:
+                _update_task(task_id, progress=pct, stage_message=f"正在下载 {q_label} ({int(frac * 100)}%)...")
+            except Exception:
+                db.session.rollback()
+
+        raw_audio = kugou_client.download_audio_bytes(
+            resolved["url"],
+            backup_urls=resolved.get("backupUrls"),
+            progress_cb=on_dl_progress,
+        )
+
+        # Enrich album year/genre/HD cover and embed into file before cloud upload
+        _update_task(task_id, status="tagging", progress=64, stage_message="正在写入内嵌标签与高清封面...")
+        album_info = kugou_client.get_album_detail(task.album_id)
+        year = task.year or (album_info or {}).get("year")
+        genre = (album_info or {}).get("genre")
+        hd_cover_url = (album_info or {}).get("coverUrl")
+        cover_pack = kugou_client.download_image_bytes(hd_cover_url)
+        cover_bytes, cover_mime = cover_pack if cover_pack else (None, "image/jpeg")
+
+        tagged_audio = embed_audio_tags(
+            raw_audio,
+            ext,
+            title=task.title,
+            artist=task.artist,
+            album=task.album or (album_info or {}).get("albumName"),
+            year=year,
+            genre=genre,
+            cover_bytes=cover_bytes,
+            cover_mime=cover_mime,
+        )
+
+        _update_task(
+            task_id,
+            status="uploading",
+            progress=74,
+            file_size=len(tagged_audio),
+            year=year,
+            stage_message=f"正在上传至 {source.name} ({task.target_path})...",
+        )
+
+        reason = kugou_client.transfer_availability()
+        if reason:
+            raise PermissionError(reason)
+        storage_obj = FileStorage(
+            stream=io.BytesIO(tagged_audio),
+            filename=filename,
+            content_type="audio/flac" if ext == "flac" else "audio/mpeg",
+        )
+        ok_payload, err_payload = _process_one_upload(
+            storage_obj,
+            source,
+            task.target_path,
+            task.actor,
+        )
+        if err_payload or not ok_payload:
+            _update_task(task_id, status="failed", progress=74, stage_message="上传失败", error="上传至云盘失败")
             return
-        source = db.session.get(StorageSource, task.source_id)
-        if not source or source.type not in WRITABLE_SOURCE_TYPES:
-            _update_task(task_id, status="failed", stage_message="目标存储源不可写", error="invalid writable source")
-            return
 
-        try:
-            _update_task(task_id, status="downloading", progress=5, stage_message="正在解析最高可用音质...")
-            resolved = kugou_client.resolve_song_url(
-                song_hash=task.song_hash,
-                album_id=task.album_id,
-                album_audio_id=task.album_audio_id,
-                preferred_quality=task.requested_quality,
-                expected_duration=task.duration,
-            )
-            q_label = resolved["qualityLabel"]
-            ext = resolved["ext"]
-            filename = sanitize_filename(task.artist, task.title, ext)
-            _update_task(
-                task_id,
-                resolved_quality=resolved["quality"],
-                resolved_ext=ext,
-                file_size=resolved.get("fileSize") or 0,
-                filename=filename,
-                progress=10,
-                stage_message=f"正在下载 {q_label} ({ext.upper()})...",
-            )
+        song_id = ok_payload.get("id")
+        if song_id is not None:
+            media = db.session.get(MediaFile, int(song_id))
+            if media:
+                # Ensure clean scraped title/artist/album/year even if mutagen couldn't read a container
+                if task.title and (not media.title or media.title == filename):
+                    media.title = task.title
+                if task.artist and (not media.artist or media.artist == "Unknown Artist"):
+                    media.artist = task.artist
+                if task.album and (not media.album or media.album == "Unknown Album"):
+                    media.album = task.album
+                if year and not media.year:
+                    media.year = year
+                if genre and not media.genre:
+                    media.genre = genre
+                if auto_lyrics and not media.manual_lyrics_id:
+                    lrc = kugou_client.fetch_kugou_lyrics(task.song_hash, f"{task.artist} - {task.title}")
+                    if lrc:
+                        lid = save_lyrics_file(lrc)
+                        if lid:
+                            media.manual_lyrics_id = lid
+                            media.lyrics_source = "manual"
+                db.session.commit()
 
-            def on_dl_progress(frac: float):
-                pct = 10 + int(frac * 50)
-                try:
-                    _update_task(task_id, progress=pct, stage_message=f"正在下载 {q_label} ({int(frac * 100)}%)...")
-                except Exception:
-                    db.session.rollback()
-
-            raw_audio = kugou_client.download_audio_bytes(
-                resolved["url"],
-                backup_urls=resolved.get("backupUrls"),
-                progress_cb=on_dl_progress,
-            )
-
-            # Enrich album year/genre/HD cover and embed into file before cloud upload
-            _update_task(task_id, status="tagging", progress=64, stage_message="正在写入内嵌标签与高清封面...")
-            album_info = kugou_client.get_album_detail(task.album_id)
-            year = task.year or (album_info or {}).get("year")
-            genre = (album_info or {}).get("genre")
-            hd_cover_url = (album_info or {}).get("coverUrl") or kugou_client.normalize_cover_url(task.cover_url, size=800)
-            cover_pack = kugou_client.download_image_bytes(hd_cover_url)
-            cover_bytes, cover_mime = cover_pack if cover_pack else (None, "image/jpeg")
-
-            tagged_audio = embed_audio_tags(
-                raw_audio,
-                ext,
-                title=task.title,
-                artist=task.artist,
-                album=task.album or (album_info or {}).get("albumName"),
-                year=year,
-                genre=genre,
-                cover_bytes=cover_bytes,
-                cover_mime=cover_mime,
-            )
-
-            _update_task(
-                task_id,
-                status="uploading",
-                progress=74,
-                file_size=len(tagged_audio),
-                year=year,
-                stage_message=f"正在上传至 {source.name} ({task.target_path})...",
-            )
-
-            storage_obj = FileStorage(
-                stream=io.BytesIO(tagged_audio),
-                filename=filename,
-                content_type="audio/flac" if ext == "flac" else "audio/mpeg",
-            )
-            ok_payload, err_payload = _process_one_upload(
-                storage_obj,
-                source,
-                task.target_path,
-                task.actor,
-            )
-            if err_payload or not ok_payload:
-                err_msg = (err_payload or {}).get("error") or "上传至云盘失败"
-                _update_task(task_id, status="failed", progress=74, stage_message="上传失败", error=err_msg)
-                return
-
-            song_id = ok_payload.get("id")
-            if song_id is not None:
-                media = db.session.get(MediaFile, int(song_id))
-                if media:
-                    # Ensure clean scraped title/artist/album/year even if mutagen couldn't read a container
-                    if task.title and (not media.title or media.title == filename):
-                        media.title = task.title
-                    if task.artist and (not media.artist or media.artist == "Unknown Artist"):
-                        media.artist = task.artist
-                    if task.album and (not media.album or media.album == "Unknown Album"):
-                        media.album = task.album
-                    if year and not media.year:
-                        media.year = year
-                    if genre and not media.genre:
-                        media.genre = genre
-                    if auto_lyrics and not media.manual_lyrics_id:
-                        lrc = kugou_client.fetch_kugou_lyrics(task.song_hash, f"{task.artist} - {task.title}")
-                        if lrc:
-                            lid = save_lyrics_file(lrc)
-                            if lid:
-                                media.manual_lyrics_id = lid
-                                media.lyrics_source = "manual"
-                    db.session.commit()
-
-            _update_task(
-                task_id,
-                status="completed",
-                progress=100,
-                song_id=int(song_id) if song_id is not None else None,
-                stage_message=f"已转存 {q_label} 并入库",
-                error=None,
-            )
-        except Exception as exc:
-            db.session.rollback()
-            _update_task(
-                task_id,
-                status="failed",
-                stage_message="转存失败",
-                error=str(exc)[:500],
-            )
+        _update_task(
+            task_id,
+            status="completed",
+            progress=100,
+            song_id=int(song_id) if song_id is not None else None,
+            stage_message=f"已转存 {q_label} 并入库",
+            error=None,
+        )
+    except Exception as exc:
+        db.session.rollback()
+        _update_task(
+            task_id,
+            status="failed",
+            stage_message="转存失败",
+            error=str(exc) if isinstance(exc, PermissionError) and str(exc) in {
+                "OWNER_REQUIRED", "PROVIDER_UNBOUND", "TRANSFER_DISABLED", "TRACK_DOWNLOAD_NOT_AUTHORIZED",
+            } else "TRANSFER_FAILED",
+        )
 
 
 def _sanitize_target_path(target_path: str | None, source: StorageSource) -> str:
@@ -208,6 +222,10 @@ def _sanitize_target_path(target_path: str | None, source: StorageSource) -> str
         elif raw.startswith(root_cfg + "/"):
             raw = raw[len(root_cfg):]
 
+    if (len(raw) > 1024 or any(ch in raw for ch in ("%", ":", "?", "#"))
+            or any(ord(ch) < 32 for ch in raw)
+            or any(part in (".", "..") or part.endswith((" ", ".")) for part in raw.split("/"))):
+        raise ValueError("invalid target directory")
     return raw if raw.startswith("/") else "/" + raw
 
 
@@ -222,13 +240,14 @@ def enqueue_transfer(
     album_audio_id: str | None = None,
     year: str | None = None,
     duration: int = 0,
-    cover_url: str | None = None,
     quality: str | None = None,
     source_id: str | None = None,
     target_path: str | None = None,
     actor: str = "admin",
     auto_lyrics: bool = True,
 ) -> KugouTransferTask:
+    if owner_id(admin=True) != actor or kugou_client.transfer_availability():
+        raise ValueError("酷狗转存不可用")
     source = db.session.get(StorageSource, source_id) if source_id else default_writable_source()
     if not source:
         raise ValueError("未找到可用的可写云盘存储源（local / webdav）")
@@ -247,7 +266,6 @@ def enqueue_transfer(
         album=(album or "").strip(),
         year=kugou_client.extract_year(year),
         duration=int(duration or 0),
-        cover_url=kugou_client.normalize_cover_url(cover_url, size=480),
         requested_quality=chain[0],
         source_id=source.id,
         source_name=source.name,
@@ -263,5 +281,8 @@ def enqueue_transfer(
         daemon=True,
         name=f"kugou-transfer-{task.id[:8]}",
     )
-    worker.start()
+    try:
+        worker.start()
+    except RuntimeError:
+        _update_task(task.id, status="failed", stage_message="转存失败", error="TRANSFER_START_FAILED")
     return task

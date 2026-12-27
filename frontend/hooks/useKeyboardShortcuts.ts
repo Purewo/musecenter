@@ -24,9 +24,16 @@ export const useKeyboardShortcuts = (
 
     useEffect(() => {
         const handleKeyDown = (e: KeyboardEvent) => {
-            // Ignore if typing in an input or textarea
-            const target = e.target as HTMLElement;
-            if (['INPUT', 'TEXTAREA'].includes(target.tagName) || target.isContentEditable) {
+            // Ignore if typing in a form field or editable element
+            const target = e.target as HTMLElement | null;
+            if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)) {
+                return;
+            }
+            const hasActiveDialog = typeof document !== 'undefined' && !!document.querySelector('[role="dialog"], [aria-modal="true"]');
+            if (e.code !== 'Escape' && hasActiveDialog) {
+                return;
+            }
+            if (e.code === 'Space' && target?.closest('button, a, [role="button"], [role="tab"], [role="radio"]')) {
                 return;
             }
 

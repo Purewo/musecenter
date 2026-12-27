@@ -35,11 +35,17 @@ class Config:
     # Empty means external avatar URLs are omitted; no remote avatar requests occur.
     SONG_SHARE_PUBLIC_AVATAR_ORIGINS = [v.strip() for v in os.environ.get('MUSECENTER_PUBLIC_AVATAR_ORIGINS', '').split(',') if v.strip()]
 
-    # KuGouMusicApi integration (local service on self-hosted server 2)
-    KUGOU_API_BASE_URL = (None if isolated else os.environ.get('KUGOU_API_BASE_URL')) or 'http://127.0.0.1:13500'
-    KUGOU_COOKIES_FILE = (None if isolated else os.environ.get('KUGOU_COOKIES_FILE')) or '/home/pureworld/KuGouMusicApi/.kugou_cookies.txt'
-    KUGOU_REAL_IP = (None if isolated else os.environ.get('KUGOU_REAL_IP')) or '114.114.114.114'
+    # Optional provider endpoint and session are set by the server operator.
+    KUGOU_API_BASE_URL = '' if isolated else os.environ.get('KUGOU_API_BASE_URL', '')
+    KUGOU_OWNER_USER_ID = '' if isolated else os.environ.get('KUGOU_OWNER_USER_ID', '')
+    KUGOU_SIGNING_SECRET = '' if isolated else os.environ.get('KUGOU_SIGNING_SECRET')
+    KUGOU_COOKIES_FILE = '' if isolated else os.environ.get('KUGOU_COOKIES_FILE', '')
     KUGOU_DEFAULT_TARGET_PATH = (None if isolated else os.environ.get('KUGOU_DEFAULT_TARGET_PATH')) or '/'
+    KUGOU_ALLOW_TRANSFER = not isolated and os.environ.get('KUGOU_ALLOW_TRANSFER') == '1'
+    KUGOU_MEDIA_ORIGINS = [] if isolated else [
+        origin.strip() for origin in os.environ.get('KUGOU_MEDIA_ORIGINS', '').split(',')
+        if origin.strip()
+    ]
 
     # Load local overrides (config_local.py is gitignored, never commit it)
     try:

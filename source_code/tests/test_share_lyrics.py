@@ -400,3 +400,27 @@ def test_ordinary_timeout_and_busy_contract(client, grant, app):
     finally:
         release.set()
         coordinator.pool.shutdown(wait=True)
+
+def test_private_provider_result_never_reused_by_public_or_share(
+    kugou_bound, client, grant, admin_headers, auth_headers, monkeypatch,
+):
+    song, _, _, route = grant
+    private = Mock(return_value="[00:00.00] Synthetic private")
+    public = Mock(return_value="[00:00.00] Synthetic public")
+    monkeypatch.setattr(lyrics.kugou_client, 'fetch_kugou_lyrics', private)
+    monkeypatch.setattr(lyrics.syncedlyrics, 'search', public)
+
+    regular = f'/api/lyrics/fetch?trackId={song.id}'
+    owner = client.get(regular, headers=admin_headers)
+    assert owner.json['data']['source'] == 'KuGou'
+    for endpoint, headers in ((regular, {}), (regular, auth_headers),
+                              (route + '/lyrics', {}), (route + '/lyrics', admin_headers)):
+        response = client.get(endpoint, headers=headers)
+        assert response.json['data']['source'] == 'Aggregated'
+        assert b'Synthetic private' not in response.data
+    assert private.call_count == 1
+
+    kugou_bound.enabled = False
+    db.session.commit()
+    assert client.get(regular, headers=admin_headers).json['data']['source'] == 'Aggregated'
+    assert private.call_count == 1

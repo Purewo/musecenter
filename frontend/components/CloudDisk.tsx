@@ -11,7 +11,9 @@ import { apiClient } from '../utils/apiClient';
 import { CloudSourceGrid } from './cloud/CloudSourceGrid';
 import { CloudFileBrowser } from './cloud/CloudFileBrowser';
 import { AddSourceModal } from './cloud/AddSourceModal';
+import { BatchScrapeModal } from './cloud/BatchScrapeModal';
 import { ConfirmModal } from './common/ConfirmModal';
+import { useKugouStatus, useWebUpgrade } from '../contexts/WebUpgradeContext';
 import { useStorageSources } from '../hooks/useStorageSources';
 import { UploadDestination, UploadDestinationModal } from './UploadDestinationModal';
 
@@ -80,8 +82,12 @@ export const CloudDisk: React.FC<CloudDiskProps> = ({
   
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [showAddSourceModal, setShowAddSourceModal] = useState(false);
+  const [showBatchScrapeModal, setShowBatchScrapeModal] = useState(false);
   const [showWebDavConfig, setShowWebDavConfig] = useState(false); // Legacy WebDAV
   const [showUploadDestinationModal, setShowUploadDestinationModal] = useState(false);
+  const core = useWebUpgrade();
+  const kugouStatus = useKugouStatus(true);
+  const canBatchScrape = core.session.identity?.role === 'admin' && kugouStatus.data?.bound === true;
   
   // Delete Confirmation State
   const [deleteConfirmState, setDeleteConfirmState] = useState<{ isOpen: boolean; id: string | null }>({ isOpen: false, id: null });
@@ -394,6 +400,16 @@ export const CloudDisk: React.FC<CloudDiskProps> = ({
                 fetchStorageSources();
             }}
             isRefreshingSources={storageLoading}
+            onOpenBatchScrape={canBatchScrape ? () => setShowBatchScrapeModal(true) : undefined}
+        />
+
+        <BatchScrapeModal
+            isOpen={showBatchScrapeModal}
+            onClose={() => setShowBatchScrapeModal(false)}
+            onCompleted={() => {
+                fetchStorageSources();
+                void backend.refresh();
+            }}
         />
 
         <AddSourceModal 

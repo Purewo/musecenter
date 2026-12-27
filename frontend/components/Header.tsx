@@ -4,7 +4,9 @@ import { useRankedSearch } from '../hooks/useRankedSearch';
 import type { useProfileCollections } from '../hooks/useProfileCollections';
 import type { CollectionKey } from '../types';
 
-import React, { useRef, useEffect } from 'react';
+import React, { useRef, useEffect, useState } from 'react';
+import { apiClient, resolveFileUrl } from '../utils/apiClient';
+import { accountSession } from '../utils/accountSession';
 import { Search, Shirt, Bell, Settings } from 'lucide-react';
 import { View } from '../types';
 import { SearchPopup } from './SearchPopup';
@@ -43,6 +45,28 @@ export const Header: React.FC<HeaderProps> = ({
   const selectSuggestion = (item: (typeof ranked.suggestions)[number]) => { ranked.selectSuggestion(item); setIsSearchOpen(false); };
   useEffect(() => { ranked.query(inputValue); }, [inputValue, ranked.query]);
   const searchRef = useRef<HTMLDivElement>(null);
+  const [headerProfile, setHeaderProfile] = useState<{ nickname: string; avatarUrl: string | null } | null>(null);
+  useEffect(() => {
+      const captured = profileData.session;
+      const controller = new AbortController();
+      setHeaderProfile(null);
+      if (captured.status === 'ready') {
+          apiClient.getMe(controller.signal).then(res => {
+              if (!controller.signal.aborted && accountSession.isCurrent(captured)) {
+                  setHeaderProfile({ nickname: res.user.nickname, avatarUrl: (res.user as any).avatarUrl ?? null });
+              }
+          }).catch(() => {});
+      }
+      return () => controller.abort();
+  }, [profileData.session.generation, profileData.session.status]);
+  useEffect(() => {
+      const onUpdated = (e: Event) => {
+          const detail = (e as CustomEvent).detail;
+          if (detail) setHeaderProfile({ nickname: detail.nickname, avatarUrl: detail.avatarUrl ?? null });
+      };
+      window.addEventListener('profile:updated', onUpdated);
+      return () => window.removeEventListener('profile:updated', onUpdated);
+  }, []);
 
   // Close search popup when clicking outside
   useEffect(() => {
@@ -102,8 +126,8 @@ export const Header: React.FC<HeaderProps> = ({
 
       <div className="flex items-center justify-end gap-5 w-64 text-slate-500 relative">
           <div className="flex items-center gap-2 cursor-pointer hover:opacity-80 relative" onClick={() => setIsProfileOpen(!isProfileOpen)}>
-              <img src="https://picsum.photos/id/64/40/40" className="w-7 h-7 rounded-full border border-slate-300" alt="Avatar" />
-              <span className="text-xs font-medium text-slate-700">个人资料</span>
+              <img src={headerProfile?.avatarUrl ? resolveFileUrl(headerProfile.avatarUrl) : `https://ui-avatars.com/api/?name=${encodeURIComponent(headerProfile?.nickname || '用户')}&background=random`} className="w-7 h-7 rounded-full border border-slate-300 object-cover bg-slate-100" alt="Avatar" />
+              <span className="text-xs font-medium text-slate-700 max-w-[96px] truncate">{headerProfile?.nickname || '个人资料'}</span>
           </div>
           {isProfileOpen && <UserProfilePopup key={profileData.session.generation} data={profileData} onCollection={onProfileCollection} onClose={() => setIsProfileOpen(false)} />}
           <div className="h-4 w-[1px] bg-slate-300"></div>

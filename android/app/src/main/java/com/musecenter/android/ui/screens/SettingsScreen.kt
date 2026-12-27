@@ -459,8 +459,6 @@ private fun ExternalSourceBindDialog(
     var baseUrl by remember(source.provider) {
         mutableStateOf(source.baseUrl.ifBlank { source.defaultBaseUrl })
     }
-    var cookiesFile by remember(source.provider) { mutableStateOf(source.cookiesFile) }
-    var showAdvanced by remember(source.provider) { mutableStateOf(false) }
     var testing by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf<MuseApiClient.ExternalSourceTestResult?>(null) }
@@ -490,40 +488,6 @@ private fun ExternalSourceBindDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                // Collapsible optional server cookie path so normal binding stays 1-field clean
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { showAdvanced = !showAdvanced }
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "高级选项（Cookie 路径）",
-                        fontSize = 12.sp,
-                        color = colors.textSecondary
-                    )
-                    Icon(
-                        if (showAdvanced) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                        contentDescription = null,
-                        tint = colors.textMuted,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-
-                if (showAdvanced) {
-                    OutlinedTextField(
-                        value = cookiesFile,
-                        onValueChange = { cookiesFile = it },
-                        label = { Text("服务端 Cookie 文件路径（可选）") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-
                 // Live test connection row
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -541,8 +505,7 @@ private fun ExternalSourceBindDialog(
                                 runCatching {
                                     repo.api.testExternalSource(
                                         provider = source.provider,
-                                        baseUrl = baseUrl,
-                                        cookiesFile = cookiesFile.ifBlank { null }
+                                        baseUrl = baseUrl
                                     )
                                 }.onSuccess { res ->
                                     testResult = res
@@ -611,8 +574,7 @@ private fun ExternalSourceBindDialog(
                             repo.api.saveExternalSource(
                                 provider = source.provider,
                                 baseUrl = baseUrl,
-                                enabled = true,
-                                cookiesFile = if (showAdvanced) cookiesFile else null
+                                enabled = true
                             )
                         }.onSuccess { updated ->
                             repo.emitToast("${source.name}外部源已绑定", ToastStyle.SUCCESS)

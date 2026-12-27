@@ -1,12 +1,22 @@
-import { usePlayerProgress, usePlayerQueue } from '../hooks/usePlayerSubscriptions';
+import { usePlayerActions, usePlayerProgress, usePlayerQueue, usePlayerState } from '../hooks/usePlayerSubscriptions';
+import { useKugouStatus } from '../contexts/WebUpgradeContext';
+import { KugouCommentsDrawer } from './player/KugouCommentsDrawer';
+import { NowPlayingLyricsSearch } from './player/NowPlayingLyricsSearch';
+import { KugouTransferModal } from './kugou/KugouTransferModal';
+import type { LyricLine } from '../types';
+import { Cloud, MessageSquareText, Mic2, Search } from 'lucide-react';
 import { createLyricFollower, positionLyric } from './lyrics/follow';
 
 import React, { useState, useRef, useEffect, useMemo, useLayoutEffect } from 'react';
 import { ChevronDown, Maximize, Minimize, Settings, Check, Disc, Image as ImageIcon, Music, Aperture, Sparkles, Paintbrush, Send, Loader2 } from 'lucide-react';
 import { Song, BackgroundMode } from '../types';
+import { KugouArtwork, useKugouArtwork } from './common/KugouArtwork';
 import { BackgroundRenderer, DynamicBackground } from './NowPlayingBackgrounds';
 import { apiClient } from '../utils/apiClient';
 import { activeLyricIndex } from '../utils/lyrics';
+import { usePlayerBackground, useProgressSpectrumPreference } from '../hooks/usePlayerAppearance';
+import { useSpectrumAvailability } from './common/ProgressSpectrum';
+import { useLyricsSearch } from '../hooks/useLyricsSearch';
 import { useSongLyrics } from '../hooks/useSongLyrics';
 import { useManualLyrics } from '../contexts/ManualLyricsContext';
 
@@ -29,14 +39,10 @@ const BG_OPTIONS = [
     { id: BackgroundMode.PORTRAIT, label: '歌手写真', icon: <Aperture size={24} />, color: 'from-blue-400 to-blue-600' },
     { id: BackgroundMode.RHYTHM, label: '炫音律动', icon: <Music size={24} />, color: 'from-pink-400 to-rose-600' },
     { id: BackgroundMode.STARRY, label: '弥散星空', icon: <Sparkles size={24} />, color: 'from-blue-400 to-sky-600' },
-    { id: BackgroundMode.AI_ART, label: 'AI画报', icon: <Paintbrush size={24} />, badge: '限免', color: 'from-emerald-400 to-teal-600' },
-    { id: BackgroundMode.LYRICS, label: '风中信笺', icon: <Send size={24} />, badge: 'VIP', color: 'from-amber-400 to-orange-600' },
+    { id: BackgroundMode.LYRICS, label: '风中信笺', icon: <Send size={24} />, color: 'from-amber-400 to-orange-600' },
     { id: BackgroundMode.LIGHT_DISC, label: '光晕封面', icon: <Disc size={24} className="opacity-50" />, color: 'from-cyan-400 to-blue-500' },
     { id: BackgroundMode.VINYL, label: '炫胶唱片', icon: <Disc size={24} />, color: 'from-slate-500 to-slate-700' },
-];
-
-const STORAGE_KEY_BG = 'muse_now_playing_bg_mode';
-
+] as const;
 
 export const NowPlaying: React.FC<NowPlayingProps> = ({
     song,
@@ -51,23 +57,58 @@ export const NowPlaying: React.FC<NowPlayingProps> = ({
     isImmersive = false,
     onToggleImmersive
 }) => {
-  const [bgMode, setBgMode] = useState<BackgroundMode>(() => {
-      const stored = localStorage.getItem(STORAGE_KEY_BG);
-      return (stored as BackgroundMode) || BackgroundMode.SQUARE;
-  });
+  const coverUrl = useKugouArtwork(song.coverUrl);
+  const artworkSong = coverUrl === song.coverUrl ? song : { ...song, coverUrl };
+  const [bgMode, setBgMode] = usePlayerBackground();
+  const [spectrum, setSpectrum] = useProgressSpectrumPreference();
+  const spectrumAvailable = useSpectrumAvailability();
 
   const [showSettings, setShowSettings] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<'background' | 'spectrum'>('background');
   const [activeTab, setActiveTab] = useState<'lyrics' | 'queue'>('lyrics');
+  const [sideDrawer, setSideDrawer] = useState<'none' | 'comments' | 'lyrics_search'>('none');
+  const [commentCountBadge, setCommentCountBadge] = useState<string | null>(null);
+  const [transferModalOpen, setTransferModalOpen] = useState(false);
+  const prefersReducedMotion = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      : false;
+
+  const playerState = usePlayerState();
+  const playerActions = usePlayerActions();
+  const kugouStatus = useKugouStatus(true);
+  const isOnlineBound = kugouStatus.data?.bound === true;
+  const isKugouPreview = song.source === 'kugou-preview';
+  const canTransfer = isKugouPreview && kugouStatus.data?.capabilities.canTransfer === true;
+  const previewDetails = isKugouPreview ? playerState.previewDetails : null;
+  const accomp = playerState.accompaniment;
+
+  useEffect(() => {
+      setCommentCountBadge(null);
+      setSideDrawer(prev => (prev === 'lyrics_search' ? 'none' : prev));
+  }, [song.id, song.song_id]);
 
   const lyric = useSongLyrics(song);
   const editor = useManualLyrics();
-  const { lines: lyrics, loading: lyricsLoading } = lyric;
-  const lyricsSource = lyric.data?.source || '';
-  const supplement = editor.canEdit && /^\d+$/.test(String(song.song_id || song.id)) ? <button className="rounded-full px-5 py-2 bg-white/10 hover:bg-white/20 text-white text-sm focus-visible:ring-2" onClick={() => editor.open(song)}>上传 / 粘贴歌词</button> : null;
-  const activeLineIndex = Math.max(0, activeLyricIndex(lyrics, currentTime));
+  const lyricsSearch = useLyricsSearch(song, sideDrawer === 'lyrics_search' && isOnlineBound, editor.canEdit);
+  const previewLyrics = lyricsSearch.preview;
+  const lyrics = previewLyrics ? previewLyrics.lines : lyric.lines;
+  const plainText = previewLyrics ? previewLyrics.plainText : lyric.plainText;
+  const lyricsLoading = previewLyrics ? false : lyric.loading;
+  const lyricsSource = previewLyrics ? 'preview' : (lyric.data?.source || '');
+  const isLibrarySong = !isKugouPreview && /^\d+$/.test(String(song.song_id || song.id));
+  const supplement = editor.canEdit && isLibrarySong ? <button className="rounded-full px-5 py-2 bg-white/10 hover:bg-white/20 text-white text-sm focus-visible:ring-2" onClick={() => editor.open(song)}>上传 / 粘贴歌词</button> : null;
+  const activeLineIndex = activeLyricIndex(lyrics, currentTime);
+  const isInstrumental = !lyricsLoading && lyrics.length === 0 && !!plainText && /纯音乐/.test(plainText);
 
   const settingsRef = useRef<HTMLDivElement>(null);
   const settingsBtnRef = useRef<HTMLButtonElement>(null);
+  const lyricsSearchBtnRef = useRef<HTMLButtonElement>(null);
+  const commentsBtnRef = useRef<HTMLButtonElement>(null);
+  const selectedBgOptionRef = useRef<HTMLButtonElement>(null);
+  const settingsTabRefs = useRef<Record<'background' | 'spectrum', HTMLButtonElement | null>>({
+      background: null,
+      spectrum: null,
+  });
   const activeQueueItemRef = useRef<HTMLDivElement>(null);
   const lyricsContainerRef = useRef<HTMLDivElement>(null);
   const lyricsScrollRef = useRef<HTMLDivElement>(null);
@@ -75,9 +116,6 @@ export const NowPlaying: React.FC<NowPlayingProps> = ({
   const activeLineIndexRef = useRef(activeLineIndex);
   const follower = useMemo(() => createLyricFollower(instant =>
       positionLyric(lyricsScrollRef.current, lyricsContainerRef.current, activeLineIndexRef.current, instant)), []);
-  useEffect(() => {
-      localStorage.setItem(STORAGE_KEY_BG, bgMode);
-  }, [bgMode]);
 
   // Each mounted page/tab/data session starts fresh, before paint. Cleanup also
   // cancels manual-browse timers on tab exit, track change and unmount.
@@ -102,9 +140,51 @@ export const NowPlaying: React.FC<NowPlayingProps> = ({
   }, [follower, activeTab, lyricsLoading, lyrics, isImmersive]);
 
   const handleUserInteraction = () => follower.interact();
-  const handleSetBgMode = (mode: BackgroundMode, label: string) => {
-      setBgMode(mode);
+
+  const closeSideDrawer = (restoreFocus = false) => {
+      const closing = sideDrawer;
+      setSideDrawer('none');
+      if (restoreFocus) {
+          requestAnimationFrame(() => {
+              if (closing === 'lyrics_search') lyricsSearchBtnRef.current?.focus();
+              else if (closing === 'comments') commentsBtnRef.current?.focus();
+          });
+      }
   };
+
+  const closeSettingsPanel = (restoreFocus = false) => {
+      setShowSettings(false);
+      if (restoreFocus) {
+          requestAnimationFrame(() => settingsBtnRef.current?.focus());
+      }
+  };
+
+  useEffect(() => {
+    if (showSettings && settingsTab === 'background') {
+        requestAnimationFrame(() => selectedBgOptionRef.current?.focus());
+    }
+  }, [showSettings, settingsTab]);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+        if (event.key !== 'Escape') return;
+        if (sideDrawer !== 'none') {
+            event.preventDefault();
+            event.stopPropagation();
+            closeSideDrawer(true);
+            return;
+        }
+        if (showSettings) {
+            event.preventDefault();
+            event.stopPropagation();
+            closeSettingsPanel(true);
+        }
+    };
+    if (sideDrawer !== 'none' || showSettings) {
+        document.addEventListener('keydown', handleKeyDown, true);
+    }
+    return () => document.removeEventListener('keydown', handleKeyDown, true);
+  }, [sideDrawer, showSettings]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -162,10 +242,15 @@ export const NowPlaying: React.FC<NowPlayingProps> = ({
     <div className={containerStyle}>
         <div className={`px-4 shrink-0 ${isImmersive ? 'mb-10' : 'mb-8'}`}>
             <h1 className={titleClass} title={song.title}>{song.title}</h1>
-            <div className="flex items-center justify-center gap-3 text-white/60">
+            <div className="flex flex-wrap items-center justify-center gap-2.5 text-white/60">
                 <span className={artistClass}>{song.artist}</span>
-                {song.quality && (
+                {isKugouPreview ? (
+                    <span className={qualityClass}>{previewDetails?.isTrial ? '片段试听' : (previewDetails?.qualityLabel || song.quality || '在线试听')}</span>
+                ) : song.quality ? (
                     <span className={qualityClass}>{song.quality}</span>
+                ) : null}
+                {canTransfer && (
+                    <button type="button" onClick={() => setTransferModalOpen(true)} title="转存到个人库" className="inline-flex items-center gap-1 rounded-full bg-sky-500/20 px-2.5 py-0.5 text-xs font-bold text-sky-300 hover:bg-sky-500/30 transition-colors"><Cloud size={12} /> 转存</button>
                 )}
             </div>
         </div>
@@ -189,17 +274,22 @@ export const NowPlaying: React.FC<NowPlayingProps> = ({
                     <div className="flex items-center justify-center h-full text-white/50 gap-2 text-lg">
                         <Loader2 className="animate-spin" /> 歌词加载中...
                     </div>
-                ) : lyric.plainText ? (
+                ) : isInstrumental ? (
+                    <div className="flex flex-col gap-4 items-center justify-center h-full text-white/60 text-lg">
+                        <p>纯音乐，请欣赏</p>
+                        {supplement}
+                    </div>
+                ) : plainText ? (
                     <div className="py-16 text-center space-y-6">
                         <p className="text-white/50 text-sm">纯文本歌词 · 无时间轴，无法同步滚动</p>
-                        <div className="whitespace-pre-wrap text-white/90 text-xl leading-loose">{lyric.plainText}</div>
+                        <div className="whitespace-pre-wrap text-white/90 text-xl leading-loose">{plainText}</div>
                         {supplement}
                     </div>
                 ) : lyrics.length > 0 ? (
                     <div ref={lyricsContainerRef} className={`space-y-6 text-center transition-all duration-300 w-full ${isImmersive ? 'py-[40%]' : 'py-[50%]'}`}>
                         {lyricsSource && (
                             <div className="text-[10px] text-white/20 font-medium tracking-widest mb-8 select-none">
-                                {lyricsSource.toLowerCase() === 'manual' ? 'USER LYRICS' : 'AUTO LYRICS'}
+                                {lyricsSource === 'preview' ? 'PREVIEW LYRICS' : lyricsSource.toLowerCase() === 'manual' ? 'USER LYRICS' : 'AUTO LYRICS'}
                             </div>
                         )}
                         {supplement}
@@ -244,7 +334,7 @@ export const NowPlaying: React.FC<NowPlayingProps> = ({
                     >
                         <div className="relative w-12 h-12 rounded-lg bg-white/10 overflow-hidden shrink-0">
                             {s.coverUrl ? (
-                                <img src={s.coverUrl} className={`w-full h-full object-cover ${s.id === song.id ? 'opacity-100' : 'opacity-70 group-hover:opacity-100'}`} />
+                                <KugouArtwork src={s.coverUrl} className={`w-full h-full object-cover ${s.id === song.id ? 'opacity-100' : 'opacity-70 group-hover:opacity-100'}`} />
                             ) : (
                                 <div className="w-full h-full flex items-center justify-center"><Music size={16} className="text-white/30"/></div>
                             )}
@@ -274,7 +364,7 @@ export const NowPlaying: React.FC<NowPlayingProps> = ({
     // OPTIMIZATION: replaced transition-all with specific property transitions to avoid width/height jank
     <div className={`flex flex-col bg-slate-900 text-white/90 overflow-hidden animate-in slide-in-from-bottom-12 duration-300 transition-[transform,opacity,border-radius] ${containerClasses}`}>
 
-      <DynamicBackground song={song} bgMode={bgMode} isPlaying={isPlaying} />
+      <DynamicBackground song={artworkSong} bgMode={bgMode} isPlaying={isPlaying} />
 
       <div className="relative z-50 flex items-center justify-between px-6 py-4 h-20 shrink-0 select-none">
         <button
@@ -300,18 +390,72 @@ export const NowPlaying: React.FC<NowPlayingProps> = ({
            </button>
         </div>
 
-        <div className="flex items-center gap-4 relative">
+        <div className="flex items-center gap-2.5 relative">
+           {(song.source === 'backend' || isKugouPreview) && (
+               <button
+                   type="button"
+                   onClick={() => {
+                       if (accomp.pending) {
+                           playerActions.cancelAccompaniment();
+                           return;
+                       }
+                       void playerActions.setAccompanimentEnabled(accomp.mode === 'original');
+                   }}
+                   aria-pressed={accomp.mode === 'accompaniment'}
+                   className={`flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full backdrop-blur-sm transition-all border ${accomp.mode === 'accompaniment' ? 'bg-sky-500/25 text-sky-300 border-sky-400/40' : 'bg-black/10 text-white/70 hover:text-white hover:bg-black/30 border-white/5'}`}
+                   title={accomp.pending ? '正在切换伴奏（点击取消）' : (accomp.mode === 'accompaniment' ? '切换回原唱' : '切换伴奏')}
+               >
+                   {accomp.pending ? <Loader2 size={14} className="animate-spin" /> : <Mic2 size={14} />}
+                   <span className="hidden sm:inline">{accomp.mode === 'accompaniment' ? '伴奏中' : '伴奏'}</span>
+               </button>
+           )}
+           {isOnlineBound && (
+               <button
+                   ref={lyricsSearchBtnRef}
+                   type="button"
+                   aria-expanded={sideDrawer === 'lyrics_search'}
+                   onClick={() => {
+                       setShowSettings(false);
+                       setSideDrawer(prev => (prev === 'lyrics_search' ? 'none' : 'lyrics_search'));
+                   }}
+                   className={`flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full backdrop-blur-sm transition-all border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${sideDrawer === 'lyrics_search' ? 'bg-white/25 text-white border-white/20' : 'bg-black/10 text-white/70 hover:text-white hover:bg-black/30 border-white/5'}`}
+               >
+                   <Search size={14} /> <span className="hidden sm:inline">搜歌词</span>
+               </button>
+           )}
+           {isOnlineBound && (
+               <button
+                   ref={commentsBtnRef}
+                   type="button"
+                   aria-expanded={sideDrawer === 'comments'}
+                   onClick={() => {
+                       setShowSettings(false);
+                       setSideDrawer(prev => (prev === 'comments' ? 'none' : 'comments'));
+                   }}
+                   className={`flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full backdrop-blur-sm transition-all border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${sideDrawer === 'comments' ? 'bg-white/25 text-white border-white/20' : 'bg-black/10 text-white/70 hover:text-white hover:bg-black/30 border-white/5'}`}
+               >
+                   <MessageSquareText size={14} />
+                   <span className="hidden sm:inline">评论</span>
+                   {commentCountBadge && <span className="rounded-full bg-white/15 px-1.5 text-[10px]">{commentCountBadge}</span>}
+               </button>
+           )}
            <button
                 ref={settingsBtnRef}
-                onClick={() => setShowSettings(!showSettings)}
-                className={`flex items-center gap-2 text-xs font-medium px-3 py-1.5 rounded-full backdrop-blur-sm transition-all border border-white/5 ${showSettings ? 'bg-white/20 text-white' : 'bg-black/10 text-white/60 hover:text-white hover:bg-black/30'}`}
+                type="button"
+                aria-expanded={showSettings}
+                onClick={() => {
+                    setSideDrawer('none');
+                    setShowSettings(prev => !prev);
+                }}
+                className={`flex items-center gap-2 text-xs font-medium px-3 py-1.5 rounded-full backdrop-blur-sm transition-all border border-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${showSettings ? 'bg-white/20 text-white' : 'bg-black/10 text-white/60 hover:text-white hover:bg-black/30'}`}
            >
               <Settings size={16} /> <span className="hidden sm:inline">背景设置</span>
            </button>
 
            <button
+                type="button"
                 onClick={onToggleImmersive}
-                className="p-2 hover:bg-white/10 rounded-full text-white/50 hover:text-white transition-colors"
+                className="p-2 hover:bg-white/10 rounded-full text-white/50 hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
                 title={isImmersive ? "退出全屏" : "全屏"}
            >
               {isImmersive ? <Minimize size={20} /> : <Maximize size={20} />}
@@ -320,45 +464,122 @@ export const NowPlaying: React.FC<NowPlayingProps> = ({
             {showSettings && (
                 <div
                     ref={settingsRef}
-                    className="absolute top-12 right-0 w-[580px] bg-[#1e2124]/95 backdrop-blur-xl border border-white/10 rounded-xl shadow-2xl z-50 p-6 animate-in fade-in zoom-in-95 duration-200 origin-top-right text-left"
+                    role="dialog"
+                    aria-label="背景与频谱设置"
+                    className="absolute top-12 right-0 w-[540px] max-w-[calc(100vw-2rem)] bg-[#1e2124]/95 backdrop-blur-xl border border-white/10 rounded-xl shadow-2xl z-[85] p-6 animate-in fade-in zoom-in-95 duration-200 origin-top-right text-left"
                 >
-                    <div className="flex items-center gap-6 mb-6 text-sm font-bold border-b border-white/5 pb-1">
-                        <span className="text-white border-b-2 border-blue-500 pb-3 cursor-pointer">背景模式</span>
-                        <span className="text-white/40 hover:text-white/80 pb-3 cursor-pointer transition-colors">进度条频谱</span>
+                    <div role="tablist" aria-label="外观设置" className="flex items-center gap-6 mb-6 text-sm font-bold border-b border-white/10">
+                        <button
+                            ref={el => { settingsTabRefs.current.background = el; }}
+                            type="button"
+                            role="tab"
+                            aria-selected={settingsTab === 'background'}
+                            onClick={() => setSettingsTab('background')}
+                            onKeyDown={e => {
+                                if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+                                    e.preventDefault();
+                                    setSettingsTab('spectrum');
+                                    settingsTabRefs.current.spectrum?.focus();
+                                }
+                            }}
+                            className={`pb-3 transition-colors border-b-2 -mb-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 rounded-t ${
+                                settingsTab === 'background' ? 'text-white border-blue-500' : 'text-white/55 border-transparent hover:text-white/85'
+                            }`}
+                        >
+                            背景模式
+                        </button>
+                        <button
+                            ref={el => { settingsTabRefs.current.spectrum = el; }}
+                            type="button"
+                            role="tab"
+                            aria-selected={settingsTab === 'spectrum'}
+                            onClick={() => setSettingsTab('spectrum')}
+                            onKeyDown={e => {
+                                if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+                                    e.preventDefault();
+                                    setSettingsTab('background');
+                                    settingsTabRefs.current.background?.focus();
+                                }
+                            }}
+                            className={`pb-3 transition-colors border-b-2 -mb-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 rounded-t ${
+                                settingsTab === 'spectrum' ? 'text-white border-blue-500' : 'text-white/55 border-transparent hover:text-white/85'
+                            }`}
+                        >
+                            进度条频谱
+                        </button>
                     </div>
 
-                    <div className="grid grid-cols-4 gap-4">
-                        {BG_OPTIONS.map((option) => (
-                            <div
-                                key={option.id}
-                                onClick={() => handleSetBgMode(option.id, option.label)}
-                                className="group cursor-pointer hover:bg-white/5 rounded-lg p-1 transition-colors"
-                            >
-                                <div className={`relative aspect-video rounded-lg mb-2 overflow-hidden border-2 transition-all duration-200 ${bgMode === option.id ? 'border-blue-500 shadow-[0_0_15px_rgba(59,130,246,0.3)]' : 'border-transparent group-hover:border-white/20'}`}>
-                                    <div className={`w-full h-full bg-gradient-to-br ${option.color} flex items-center justify-center opacity-80 group-hover:opacity-100 transition-opacity`}>
-                                        {bgMode === option.id ? (
-                                            <div className="w-8 h-8 bg-blue-500 rounded-full flex items-center justify-center shadow-lg animate-in zoom-in duration-300">
-                                                <Check size={16} className="text-white" />
+                    {settingsTab === 'background' ? (
+                        <div role="radiogroup" aria-label="背景模式" className="grid grid-cols-4 gap-4">
+                            {BG_OPTIONS.map((option) => {
+                                const selected = bgMode === option.id;
+                                return (
+                                    <button
+                                        ref={selected ? selectedBgOptionRef : undefined}
+                                        type="button"
+                                        role="radio"
+                                        aria-checked={selected}
+                                        key={option.id}
+                                        onClick={() => setBgMode(option.id)}
+                                        className="group cursor-pointer hover:bg-white/5 rounded-lg p-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+                                    >
+                                        <div className={`relative aspect-video rounded-lg mb-2 overflow-hidden border-2 transition-all duration-200 ${selected ? 'border-blue-500 shadow-[0_0_15px_rgba(59,130,246,0.3)]' : 'border-transparent group-hover:border-white/20'}`}>
+                                            <div className={`w-full h-full bg-gradient-to-br ${option.color} flex items-center justify-center opacity-80 group-hover:opacity-100 transition-opacity`}>
+                                                {selected ? (
+                                                    <div className="w-8 h-8 bg-blue-500 rounded-full flex items-center justify-center shadow-lg animate-in zoom-in duration-300">
+                                                        <Check size={16} className="text-white" />
+                                                    </div>
+                                                ) : (
+                                                    <div className="text-white/80 transform group-hover:scale-110 transition-transform duration-300">
+                                                        {option.icon}
+                                                    </div>
+                                                )}
                                             </div>
-                                        ) : (
-                                            <div className="text-white/80 transform group-hover:scale-110 transition-transform duration-300">
-                                                {option.icon}
-                                            </div>
-                                        )}
-                                    </div>
-
-                                    {option.badge && (
-                                        <div className={`absolute top-1 right-1 text-[8px] px-1 py-0.5 rounded font-bold text-white shadow-sm ${option.badge === 'VIP' ? 'bg-gradient-to-r from-amber-500 to-orange-600' : 'bg-blue-500'}`}>
-                                            {option.badge}
                                         </div>
-                                    )}
-                                </div>
-                                <div className={`text-center text-xs transition-colors ${bgMode === option.id ? 'text-blue-400 font-bold' : 'text-white/60 group-hover:text-white/90'}`}>
-                                    {option.label}
-                                </div>
+                                        <div className={`text-center text-xs transition-colors ${selected ? 'text-blue-400 font-bold' : 'text-white/60 group-hover:text-white/90'}`}>
+                                            {option.label}
+                                        </div>
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    ) : (
+                        <div className="space-y-4">
+                            <div role="radiogroup" aria-label="进度条频谱" className="grid grid-cols-2 gap-3">
+                                <button
+                                    type="button"
+                                    role="radio"
+                                    aria-checked={!spectrum}
+                                    onClick={() => setSpectrum(false)}
+                                    className={`flex items-center justify-between rounded-xl border px-4 py-3 text-sm font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                                        !spectrum ? 'border-blue-500 bg-blue-500/15 text-blue-300' : 'border-white/10 bg-white/5 text-white/70 hover:bg-white/10'
+                                    }`}
+                                >
+                                    <span>关闭</span>
+                                    {!spectrum && <Check size={16} className="text-blue-400" />}
+                                </button>
+                                <button
+                                    type="button"
+                                    role="radio"
+                                    aria-checked={spectrum}
+                                    disabled={!spectrumAvailable && !spectrum}
+                                    onClick={() => setSpectrum(true)}
+                                    className={`flex items-center justify-between rounded-xl border px-4 py-3 text-sm font-bold transition-colors disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                                        spectrum ? 'border-blue-500 bg-blue-500/15 text-blue-300' : 'border-white/10 bg-white/5 text-white/70 hover:bg-white/10'
+                                    }`}
+                                >
+                                    <span>开启</span>
+                                    {spectrum && <Check size={16} className="text-blue-400" />}
+                                </button>
                             </div>
-                        ))}
-                    </div>
+                            {!spectrumAvailable && (
+                                <p className="text-xs text-white/50">当前音源不支持实时频谱</p>
+                            )}
+                            {prefersReducedMotion && (
+                                <p className="text-xs text-white/50">已开启系统减少动态效果</p>
+                            )}
+                        </div>
+                    )}
                 </div>
             )}
         </div>
@@ -367,7 +588,7 @@ export const NowPlaying: React.FC<NowPlayingProps> = ({
       <div className="relative z-10 flex-1 flex items-center justify-center min-h-0 pb-20 overflow-hidden">
          <BackgroundRenderer
             key={song.id}
-            song={song}
+            song={artworkSong}
             isPlaying={isPlaying}
             isBuffering={isBuffering}
             bgMode={bgMode}
@@ -377,6 +598,35 @@ export const NowPlaying: React.FC<NowPlayingProps> = ({
              {renderSidePanel()}
          </BackgroundRenderer>
       </div>
+
+      <KugouCommentsDrawer
+          isOpen={sideDrawer === 'comments' && isOnlineBound}
+          song={song}
+          onClose={() => closeSideDrawer(true)}
+          onCountChange={setCommentCountBadge}
+      />
+      <NowPlayingLyricsSearch
+          isOpen={sideDrawer === 'lyrics_search' && isOnlineBound}
+          search={lyricsSearch}
+          isManualLyrics={lyricsSearch.manual ?? lyric.data?.source?.toLowerCase() === 'manual'}
+          onClose={() => closeSideDrawer(true)}
+      />
+      {isKugouPreview && song.kugouTrack && (
+          <KugouTransferModal
+              isOpen={transferModalOpen}
+              items={[{
+                  hash: song.kugouTrack.hash,
+                  albumId: song.kugouTrack.albumId,
+                  albumAudioId: song.kugouTrack.albumAudioId,
+                  duration: song.kugouTrack.duration ?? song.durationSec,
+                  title: song.title,
+                  artist: song.artist,
+                  album: song.album,
+                  coverUrl: song.coverUrl,
+              }]}
+              onClose={() => setTransferModalOpen(false)}
+          />
+      )}
 
     </div>
   );

@@ -5,10 +5,14 @@ import type { LyricLine } from '../types';
  */
 export function parseLrc(content: string): LyricLine[] {
     const lines: LyricLine[] = [];
-    for (const row of content.replace(/\r\n?/g, '\n').split('\n')) {
-        const tags = [...row.matchAll(/\[(\d{1,3}):([0-5]\d(?:\.\d{1,3})?)\]/g)];
-        const text = row.replace(/\[(\d{1,3}):([0-5]\d(?:\.\d{1,3})?)\]/g, '').trim();
-        for (const tag of tags) lines.push({ time: Number(tag[1]) * 60 + Number(tag[2]), text });
+    const rows = content.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n');
+    const offsets = rows.flatMap(row => [...row.matchAll(/^\s*\[offset\s*:\s*([+-]?\d+)\]\s*$/gi)]);
+    const offsetMs = Number(offsets.at(-1)?.[1] ?? 0);
+    const offset = Number.isSafeInteger(offsetMs) ? offsetMs / 1000 : 0;
+    for (const row of rows) {
+        const tags = [...row.matchAll(/\[(\d{1,3}):([0-5]\d(?:[.:]\d{1,3})?)\]/g)];
+        const text = row.replace(/\[(\d{1,3}):([0-5]\d(?:[.:]\d{1,3})?)\]/g, '').trim();
+        for (const tag of tags) lines.push({ time: Math.max(0, Number(tag[1]) * 60 + Number(tag[2].replace(':', '.')) - offset), text });
     }
     return lines.sort((a, b) => a.time - b.time);
 }

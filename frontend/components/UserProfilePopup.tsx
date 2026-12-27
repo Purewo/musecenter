@@ -13,9 +13,12 @@ import {
   ChevronRight,
   Gem,
   Coins,
-  Loader2
+  Loader2,
+  Camera,
+  Edit3
 } from 'lucide-react';
-import { apiClient } from '../utils/apiClient';
+import { apiClient, resolveFileUrl } from '../utils/apiClient';
+import { ProfileEditModal } from './profile/ProfileEditModal';
 import { accountSession } from '../utils/accountSession';
 import { ProfileCollectionGrid } from './profile/ProfileCollectionGrid';
 import type { useProfileCollections } from '../hooks/useProfileCollections';
@@ -25,8 +28,9 @@ import type { CollectionKey } from '../types';
 import { useSettingsNavigation } from '../contexts/SettingsNavigationContext';
 
 export const UserProfilePopup: React.FC<{ onClose: () => void; data: ReturnType<typeof useProfileCollections>; onCollection: (key: CollectionKey) => void }> = ({ onClose, data, onCollection }) => {
-  const [profile, setProfile] = useState<{ id: string, username: string, nickname: string, vipLevel: number, role?: string } | null>(null);
+  const [profile, setProfile] = useState<{ id: string, username: string, nickname: string, vipLevel: number, role?: string, avatarUrl?: string | null } | null>(null);
   const [loading, setLoading] = useState(true);
+  const [editOpen, setEditOpen] = useState(false);
   const { onOpenSettings } = useSettingsNavigation();
 
   const [profileError, setProfileError] = useState<string | null>(null);
@@ -40,7 +44,16 @@ export const UserProfilePopup: React.FC<{ onClose: () => void; data: ReturnType<
       }).catch(() => { if (!controller.signal.aborted) setProfileError('资料读取失败'); }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
       return () => controller.abort();
   }, [data.session.generation, data.session.status]);
-  const user = profile || { id: data.session.identity?.userId || '', nickname: loading || data.session.status === 'loading' ? '加载中…' : profileError || (data.session.status === 'error' ? '账号验证失败' : '未登录'), vipLevel: 0 };
+  useEffect(() => {
+      const onUpdated = (e: Event) => {
+          const detail = (e as CustomEvent).detail;
+          if (detail) setProfile(prev => ({ ...(prev || { id: detail.id, username: '', vipLevel: detail.vipLevel ?? 0 }), nickname: detail.nickname, avatarUrl: detail.avatarUrl }));
+      };
+      window.addEventListener('profile:updated', onUpdated);
+      return () => window.removeEventListener('profile:updated', onUpdated);
+  }, []);
+  const user = profile || { id: data.session.identity?.userId || '', nickname: loading || data.session.status === 'loading' ? '加载中…' : profileError || (data.session.status === 'error' ? '账号验证失败' : '未登录'), vipLevel: 0, avatarUrl: null };
+  const avatarSrc = user.avatarUrl ? resolveFileUrl(user.avatarUrl) : `https://ui-avatars.com/api/?name=${encodeURIComponent(user.nickname)}&background=random`;
 
   return (
     <>
@@ -53,12 +66,20 @@ export const UserProfilePopup: React.FC<{ onClose: () => void; data: ReturnType<
       <div className="p-5 pb-2">
         <div className="flex items-start justify-between mb-3">
            <div className="flex gap-4">
-              <div className="relative shrink-0">
-                 <img src={`https://ui-avatars.com/api/?name=${user.nickname}&background=random`} alt="Avatar" className="w-14 h-14 rounded-full border-2 border-white shadow-sm" />
-              </div>
+              <button type="button" onClick={() => profile && setEditOpen(true)} title="编辑个人资料" aria-label="编辑头像与昵称" className="relative shrink-0 group rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500">
+                 <img src={avatarSrc} alt="Avatar" className="w-14 h-14 rounded-full border-2 border-white shadow-sm object-cover bg-slate-100" />
+                 {profile && (
+                     <span className="absolute inset-0 rounded-full bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
+                         <Camera size={16} />
+                     </span>
+                 )}
+              </button>
               <div>
                  <div className="flex items-center gap-1.5 mb-2 mt-0.5">
-                    <span className="text-lg font-bold text-slate-800">{user.nickname}</span>
+                    <button type="button" onClick={() => profile && setEditOpen(true)} className="text-lg font-bold text-slate-800 hover:text-blue-600 transition-colors inline-flex items-center gap-1">
+                        <span>{user.nickname}</span>
+                        {profile && <Edit3 size={12} className="text-slate-400" />}
+                    </button>
                     <div className="bg-sky-500 text-white p-[1px] rounded-full" title="Verified">
                        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
                     </div>
@@ -122,6 +143,13 @@ export const UserProfilePopup: React.FC<{ onClose: () => void; data: ReturnType<
 
     </div>
 
+    <ProfileEditModal
+        isOpen={editOpen}
+        initialNickname={profile?.nickname || ''}
+        initialAvatarUrl={profile?.avatarUrl ?? null}
+        onClose={() => setEditOpen(false)}
+        onSaved={updated => setProfile(prev => ({ ...(prev || { id: updated.id, username: '', vipLevel: updated.vipLevel }), nickname: updated.nickname, avatarUrl: updated.avatarUrl }))}
+    />
 
     </>
   );

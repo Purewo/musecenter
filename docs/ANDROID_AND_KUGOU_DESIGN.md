@@ -88,12 +88,12 @@ MuseCenter 的每一个交互都在追求**克制、通透、有温度**：
 
 MuseCenter 核心与第三方音乐接口（如 `KuGouMusicApi`）保持**纯 HTTP 旁路插件式解耦**，不耦合源码、不共享数据库：
 
-- **持久化配置表**：[`ExternalSourceConfig`](../source_code/app/models/external_source.py)（`external_source_configs` 表），按 `provider`（如 `kugou`）存储 `enabled`、`base_url` 与可选扩展参数（`cookiesFile`、`realIp`）。
+- **持久化配置表**：[`ExternalSourceConfig`](../source_code/app/models/external_source.py)（`external_source_configs` 表），按 `provider`（如 `kugou`）存储 `enabled` 和 `base_url`。可选会话文件由服务端进程配置。
 - **管理接口**（[`external_sources.py`](../source_code/app/api/external_sources.py)）：
-  - `GET /api/external-sources`：查询外部源列表与实时探测状态（管理员可见绑定地址与路径，普通/匿名用户仅见脱敏后的绑定/在线状态）。
-  - `POST /api/external-sources/<provider>/test`（管理员）：实时测试任意 `http(s)://` 地址连通性、延迟与 Cookie 状态。
-  - `PUT /api/external-sources/<provider>`（管理员）：绑定或更新外部源地址，立即失效配置缓存生效，无需重启服务。
-  - `DELETE /api/external-sources/<provider>`（管理员）：一键解绑。
+  - `GET /api/external-sources`：查询当前授权账号可用的外部源。仅授权账号具备管理员角色时可见绑定地址及探测状态。
+  - `POST /api/external-sources/<provider>/test`（授权管理员）：测试获准回环地址的连通性、延迟和服务端 Cookie 文件状态。
+  - `PUT /api/external-sources/<provider>`（授权管理员）：保存核准的回环地址并启用酷狗。指定 `?probe=0` 可仅保存绑定，此时响应中的 `online` 为 `false`，表示本次未探测。
+  - `DELETE /api/external-sources/<provider>`（授权管理员）：解绑酷狗。
 - **未绑定零延迟短路**：当外部源未绑定或被解绑时，`kugou_client.is_kugou_enabled()` 直接返回 `False`——在线搜歌返回空、歌词直接走原有聚合源、伴奏直接走本地实时 DSP、评论静默返回空，**0ms 短路不等待网络超时**。
 - **安卓端入口**：在 **设置 → 外部源**（[`SettingsScreen.kt`](../android/app/src/main/java/com/musecenter/android/ui/screens/SettingsScreen.kt)）中直接查看酷狗在线状态，管理员点击「绑定 / 管理」填写服务地址、测试连接即可一键完成绑定或解绑。
 
@@ -102,7 +102,7 @@ MuseCenter 核心与第三方音乐接口（如 `KuGouMusicApi`）保持**纯 HT
 ## 五、统一搜索、酷狗直链与选源转存
 
 1. **统一搜索**（[`SearchScreen.kt`](../android/app/src/main/java/com/musecenter/android/ui/screens/SearchScreen.kt)）：输入实时联想下拉提示，提交后本地曲库秒出并在后台无缝追加酷狗结果，统一 `SongListRow` 样式。
-2. **直链播放与中转隔离**（[`PlayerController.kt`](../android/app/src/main/java/com/musecenter/android/player/PlayerController.kt)）：中转模式只管自有曲库；酷狗在线曲目始终走 `GET /api/kugou/preview` 直链播放，音质降级链为 `viper_clear → high → flac → 320 → 128`（严格排除 `viper_tape`）。
+2. **直链播放与中转隔离**（[`PlayerController.kt`](../android/app/src/main/java/com/musecenter/android/player/PlayerController.kt)）：中转模式只管自有曲库；酷狗在线曲目通过 `GET /api/kugou/preview` 获取 MuseCenter 媒体引用，通过 `GET /api/kugou/media/{token}` 携带本人 Bearer 读取，音质降级链为 `viper_clear → high → flac → 320 → 128`（严格排除 `viper_tape`）。
 3. **选源转存与元数据刮削**（[`kugou_transfer_service.py`](../source_code/app/services/kugou_transfer_service.py)、[`metadata_scraper.py`](../source_code/app/services/metadata_scraper.py)）：支持下载 → `mutagen` 写标签与 800px 封面 → 上传至所选可写存储源 → 自动入库并同步歌词；单曲与目录批量刮削结果通过 `MuseRepository.songUpdated` 实时广播刷新前端。
 
 ---
@@ -149,3 +149,18 @@ cd android
 .\gradlew.bat assembleDebug
 # 输出产物：android/app/build/outputs/apk/debug/app-debug.apk
 ```
+
+
+### 组织集成环境的外部源配置
+
+服务端通过 `KUGOU_API_BASE_URL` 指定一个回环源，例如 `http://127.0.0.1:13500`。
+显式端口限在 1024–65535。配置使用 `localhost` 时固定连接 IPv4，使用 `[::1]` 时固定连接 IPv6。
+输入 `localhost` 会映射到当前核准的地址族。协议和端口必须匹配服务端配置。
+`KUGOU_OWNER_USER_ID` 填写本人 MuseCenter 用户 ID。绑定、测试、解绑、刮削和转存还要求该账号具有管理员角色。
+用至少 32 字节的独立随机值配置 `KUGOU_SIGNING_SECRET`。仅在未设置该变量时兼容原有的密钥选择，并仍要求至少 32 字节。显式配置为空或过短会禁用媒体。
+原登录继续使用现有的 `JWT_SECRET_KEY` 或 `SECRET_KEY`。本人状态和授权管理员绑定不依赖媒体密钥。
+授权管理员保存绑定后，业务请求才会访问酷狗。可选的 `KUGOU_COOKIES_FILE` 仅供核准的本机业务请求使用。
+媒体回源由 `KUGOU_MEDIA_ORIGINS` 指定，以逗号分隔填写精确 HTTPS CDN origin。留空时关闭媒体回源。
+媒体引用有效期一小时，每个请求仍会检查 Bearer、绑定和媒体回源配置。
+`KUGOU_ALLOW_TRANSFER=1` 启用转存能力，`KUGOU_DEFAULT_TARGET_PATH` 默认为 `/`。预览隔离模式忽略这些酷狗环境配置。
+相关测试使用模拟响应及合成素材。配置指定的本人账号可调用酷狗读取接口，且须具备管理员角色才可管理外部源和转存记录。公开分享沿用分享令牌。

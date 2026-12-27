@@ -1,6 +1,5 @@
 """Tests for user profile nickname & avatar upload + song share avatar integration."""
 import io
-from pathlib import Path
 
 from app.extensions import db
 from app.models.media import MediaFile
@@ -14,7 +13,8 @@ TINY_PNG = (
 )
 
 
-def test_update_nickname_and_upload_avatar_flows_into_share(client, auth_headers, default_user, app):
+def test_update_nickname_and_upload_avatar_flows_into_share(client, auth_headers, default_user, app, tmp_path, monkeypatch):
+    monkeypatch.setattr(app, "static_folder", str(tmp_path))
     # 1. Update nickname
     res = client.put('/api/user/profile', json={'nickname': '云端乐评人'}, headers=auth_headers)
     assert res.status_code == 200
@@ -42,6 +42,7 @@ def test_update_nickname_and_upload_avatar_flows_into_share(client, auth_headers
     img_res = client.get(avatar_url)
     assert img_res.status_code == 200
     assert len(img_res.data) > 0
+    img_res.close()
 
     # 4. /api/auth/me reflects updated nickname & avatarUrl
     me = client.get('/api/auth/me', headers=auth_headers).get_json()['data']['user']
@@ -62,6 +63,7 @@ def test_update_nickname_and_upload_avatar_flows_into_share(client, auth_headers
     assert share_data['sharer']['avatarUrl'] == f"/api/shares/{share_data['shareToken']}/avatar"
     share_avatar_res = client.get(share_data['sharer']['avatarUrl'])
     assert share_avatar_res.status_code == 200
+    share_avatar_res.close()
 
     # 6. Reject non-image uploads & path traversal
     bad = client.post(
@@ -74,9 +76,3 @@ def test_update_nickname_and_upload_avatar_flows_into_share(client, auth_headers
     assert client.get('/api/user/avatars/..%2F..%2Fetc%2Fpasswd').status_code in (400, 404, 405)
     assert client.get('/api/user/avatars/..secret.png').status_code == 404
     assert client.get('/api/user/avatars/missing.png').status_code == 404
-
-    # Cleanup uploaded avatar file created under test static folder
-    fname = avatar_url.rsplit('/', 1)[-1]
-    p = Path(app.static_folder) / 'avatars' / fname
-    if p.exists():
-        p.unlink()

@@ -261,7 +261,8 @@ export interface Song {
   quality?: string;
   fileSize?: string;
   sizeBytes?: number; // Raw size in bytes for download progress
-  source?: 'backend' | 'webdav' | 'local';
+  source?: 'backend' | 'webdav' | 'local' | 'kugou-preview';
+  kugouTrack?: import('./webUpgradeTypes').KugouTrackRef;
   sourceId?: string;
   sourceType?: 'local' | 'smb' | 'ftp' | 'webdav';
   path?: string;

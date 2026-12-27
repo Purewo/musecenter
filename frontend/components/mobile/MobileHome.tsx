@@ -338,7 +338,9 @@ export const MobileHome: React.FC<MobileHomeProps> = memo(({
                 </div>
                 
                 <div className="flex items-center gap-3">
-                    <button 
+                    <button
+                        type="button"
+                        aria-label="搜索"
                         onClick={onSearchClick} 
                         className="w-11 h-11 bg-white rounded-full flex items-center justify-center text-slate-400 shadow-sm border border-slate-100 active:scale-90 transition-transform active:bg-slate-50"
                     >

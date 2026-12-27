@@ -12,6 +12,7 @@ from app import create_app, initialize_defaults
 from app.api import library
 from app.extensions import db
 from app.models.scan_state import ScanState
+from app.models.user import User
 from app.services.health_monitor import check_all_sources
 from app.services.storage_engine import StorageEngine
 from app.utils.jwt import encode_token
@@ -43,6 +44,8 @@ def empty_storage_app(tmp_path, monkeypatch):
     with application.app_context():
         upgrade()
         initialize_defaults()
+        db.session.add_all([User(id='storage-admin', role='admin'), User(id='storage-check', role='user')])
+        db.session.commit()
     yield application
     with application.app_context():
         db.session.remove()
@@ -52,7 +55,7 @@ def empty_storage_app(tmp_path, monkeypatch):
 def admin_headers(application):
     # A synthetic JWT exists only in this isolated check, never in the preview DB.
     with application.app_context():
-        return {'Authorization': 'Bearer ' + encode_token('storage-check', 'admin')}
+        return {'Authorization': 'Bearer ' + encode_token('storage-admin', 'admin')}
 
 
 def capture_worker(monkeypatch):
@@ -162,9 +165,6 @@ def test_empty_startup_and_missing_playback(empty_storage_app):
     for mode in ('proxy', 'redirect'):
         response = client.get('/api/player/stream?id=999999&mode=' + mode, headers={'Range': 'bytes=0-3'})
         assert response.status_code == 404
-        if mode == 'proxy':
-            assert response.json['code'] == 40401 and response.json['data'] is None
-        else:
-            assert response.data == b'Song not found in library'
+        assert response.json['code'] == 40401 and response.json['data'] is None
     detail = client.get('/api/library/songs/999999')
     assert detail.status_code == 404 and detail.json['code'] == 40002

@@ -23,7 +23,7 @@ def config(tmp_path, auto=False):
     return Isolated
 
 
-@pytest.mark.parametrize('old', ['005_scan_upload_state', '007_song_share', '007_song_cover_state', '008_merge_share_cover'])
+@pytest.mark.parametrize('old', ['005_scan_upload_state', '007_song_share', '007_song_cover_state', '008_merge_share_cover', '014_agent_library_scope'])
 def test_old_graph_upgrade_seed_and_reopen_preserve(tmp_path, old):
     cfg = config(tmp_path)
     app = create_app(cfg)
@@ -38,7 +38,10 @@ def test_old_graph_upgrade_seed_and_reopen_preserve(tmp_path, old):
         for _ in range(2):
             upgrade_and_seed()
             initialize_defaults()
-        assert db.session.execute(text('SELECT version_num FROM alembic_version')).scalar() == '009_play_count'
+        assert db.session.execute(text('SELECT version_num FROM alembic_version')).scalar() == '015_external_music_sources'
+        tables = set(inspect(db.engine).get_table_names())
+        assert {'external_source_configs', 'kugou_transfer_tasks', 'scrape_state'} <= tables
+        assert db.session.execute(text('SELECT id FROM scrape_state')).scalar() == 1
         assert dict(db.session.execute(text('SELECT * FROM scan_state')).mappings().one()) == before
         assert db.session.execute(text("SELECT password_hash FROM user WHERE id='default-user'")).scalar() == 'synthetic-password-hash'
         assert db.session.execute(text('SELECT title FROM media_file WHERE id=1')).scalar() == 'Keep song'
@@ -67,11 +70,55 @@ def test_empty_explicit_and_legacy_defaults(tmp_path):
         assert db.session.execute(text('SELECT count(*) FROM user')).scalar() == 1
         db.session.remove()
         db.engine.dispose()
-    # The compatibility factory still seeds by default, without being a migration runner.
-    legacy = create_app(config(tmp_path / 'legacy', auto=True))
+
+
+def test_015_adopts_matching_tables_created_by_legacy_startup(tmp_path):
+    from flask_migrate import downgrade
+
+    cfg = config(tmp_path)
+    app = create_app(cfg)
+    with app.app_context():
+        upgrade_schema('014_agent_library_scope')
+        db.session.execute(text("INSERT INTO user(id,role) VALUES ('keep-account','user')"))
+        db.session.commit()
+    legacy = create_app(config(tmp_path, auto=True))
     with legacy.app_context():
-        assert db.session.execute(text('SELECT count(*) FROM user')).scalar() == 1
+        db.session.execute(text("UPDATE scrape_state SET processed_count=42 WHERE id=1"))
+        db.session.commit()
+        upgrade_and_seed()
+        upgrade_and_seed()
+        assert db.session.execute(text('SELECT processed_count FROM scrape_state')).scalar() == 42
+        downgrade(directory=str(ROOT / 'migrations'), revision='014_agent_library_scope')
+        assert 'scrape_state' not in inspect(db.engine).get_table_names()
+        assert db.session.execute(text("SELECT role FROM user WHERE id='keep-account'")).scalar() == 'user'
+        upgrade_and_seed()
+        assert db.session.execute(text('SELECT processed_count FROM scrape_state')).scalar() == 0
+        db.session.remove()
+        db.engine.dispose()
+
+
+def test_unversioned_legacy_database_is_not_stamped(tmp_path):
+    app = create_app(config(tmp_path, auto=True))
+    with app.app_context():
+        with pytest.raises(RuntimeError, match="Unversioned MuseCenter schema"):
+            upgrade_and_seed()
         assert 'alembic_version' not in inspect(db.engine).get_table_names()
+        assert db.session.execute(text("SELECT nickname FROM user WHERE id='default-user'")).scalar() == 'MusicLover'
+        db.session.remove()
+        db.engine.dispose()
+
+
+def test_015_rejects_an_incompatible_existing_table(tmp_path, caplog):
+    app = create_app(config(tmp_path))
+    with app.app_context():
+        upgrade_schema('014_agent_library_scope')
+        db.session.execute(text('CREATE TABLE external_source_configs (provider INTEGER PRIMARY KEY)'))
+        db.session.commit()
+        with pytest.raises(SystemExit) as failure:
+            upgrade_and_seed()
+        assert failure.value.code == 1
+        assert 'Incompatible existing table for migration 015' in caplog.text
+        assert db.session.execute(text('SELECT version_num FROM alembic_version')).scalar() == '014_agent_library_scope'
         db.session.remove()
         db.engine.dispose()
 
@@ -107,7 +154,7 @@ def test_preview_entry_in_synthetic_root(tmp_path, monkeypatch):
     assert (tmp_path / 'cache/preview/preview.db').is_file()
     assert first['app'].test_client().get('/api/health').status_code == 200
     with second['app'].app_context():
-        assert db.session.execute(text('SELECT version_num FROM alembic_version')).scalar() == '009_play_count'
+        assert db.session.execute(text('SELECT version_num FROM alembic_version')).scalar() == '015_external_music_sources'
         assert db.session.execute(text('SELECT count(*) FROM user')).scalar() == 1
         db.session.remove()
         db.engine.dispose()

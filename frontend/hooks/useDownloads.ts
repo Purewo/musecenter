@@ -60,7 +60,7 @@ export const useDownloads = () => {
   };
 
   const executeDownload = useCallback(async (item: DownloadItem, resume: boolean = false) => {
-      if (downloadControllers.current.has(item.id)) return;
+      if (item.song.source === 'kugou-preview' || downloadControllers.current.has(item.id)) return;
       const auth = taskSessions.current.get(item.id);
       if (!auth || !accountSession.isCurrent(auth)) return;
       const config = getConfig();
@@ -339,6 +339,7 @@ export const useDownloads = () => {
   }, [confirmed.reportError]);
 
   const handleStartDownload = (song: Song) => {
+      if (song.source === 'kugou-preview') return;
       const auth = accountSession.getSnapshot();
       if (auth.status !== 'ready' || starting.current.has(song.id) || downloadControllers.current.has(song.id)) return;
       const existing = downloadQueue.find(d => d.id === song.id);

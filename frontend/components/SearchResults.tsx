@@ -1,4 +1,5 @@
 import type { SongContextHandler } from '../utils/playbackInteractions';
+import { useSearchResultsNavigation, useSearchResultsScroll } from '../hooks/useSearchResultsNavigation';
 import { useRankedSearch } from '../hooks/useRankedSearch';
 import { SearchPagination } from './SearchPagination';
 import type { SearchPage } from '../types';
@@ -26,6 +27,13 @@ import {
 } from 'lucide-react';
 import { apiClient, mapApiSongToSong, resolveFileUrl } from '../utils/apiClient';
 import { LazyImage } from './common/LazyImage';
+import { Cloud, ChevronLeft } from 'lucide-react';
+import { useKugouStatus, useWebUpgrade } from '../contexts/WebUpgradeContext';
+import { useKugouSearch } from '../hooks/useWebUpgradeQueries';
+import { useToast } from '../contexts/ToastContext';
+import { KugouOnlineTrackList } from './kugou/KugouOnlineTrackList';
+import { KugouTransferModal } from './kugou/KugouTransferModal';
+import type { KugouTrack } from '../webUpgradeTypes';
 
 interface SearchResultsProps {
   query: string;
@@ -34,9 +42,10 @@ interface SearchResultsProps {
   onPlay: (song: Song, openPlayer?: boolean, context?: Song[]) => void;
   onContextMenu: SongContextHandler;
   onToggleLike?: (song: Song) => Promise<boolean | null> | void;
+  onNavigateTransfers?: () => void;
 }
 
-type Tab = 'all' | 'songs' | 'artists' | 'albums' | 'playlists';
+type Tab = 'all' | 'songs' | 'artists' | 'albums' | 'playlists' | 'online';
 
 interface SearchData {
     songs: Song[];
@@ -49,9 +58,12 @@ interface SearchData {
 
 const CuteTab = ({ id, label, icon: Icon, activeTab, onClick }: { id: Tab, label: string, icon: any, activeTab: Tab, onClick: (id: Tab) => void }) => (
     <button
+      type="button"
+      role="tab"
+      aria-selected={activeTab === id}
       onClick={() => onClick(id)}
       className={`
-          relative flex items-center gap-2 px-5 py-2.5 rounded-full text-sm font-bold transition-colors duration-200
+          relative flex items-center gap-2 px-5 py-2.5 rounded-full text-sm font-bold transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400
           ${activeTab === id 
               ? 'bg-gradient-to-r from-pink-500 to-rose-500 text-white shadow-lg shadow-pink-200 transform scale-105' 
               : 'bg-white text-slate-500 hover:bg-slate-50 hover:text-slate-700 shadow-sm border border-slate-100'
@@ -83,27 +95,50 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
   isPlaying,
   onPlay,
   onContextMenu,
-  onToggleLike
+  onToggleLike,
+  onNavigateTransfers
 }) => {
-  const [activeTab, setActiveTab] = useState<Tab>('all');
-  const [data, setData] = useState<SearchData>({ songs: [], artists: [], albums: [], playlists: [] });
-
   const ranked = useRankedSearch('complete');
-  const [paging, setPaging] = useState({ query, target: ranked.target, page: 1 });
-  const page = paging.query === query && paging.target === ranked.target ? paging.page : 1;
-  const setPage = (next: number) => setPaging({ query, target: ranked.target, page: next });
-  const isLoading = ranked.status === 'loading';
-  const loading = isLoading;
-  const error = ranked.error;
-  const pagination = (ranked.data as SearchPage|null)?.pagination;
-  const selectTab = (tab: Tab) => { setActiveTab(tab); setPage(1); };
-  useEffect(() => { setPage(1); setActiveTab('all'); }, [query, ranked.target]);
+  const navigation = useSearchResultsNavigation<Tab>('desktop', query, ranked.target);
+  const { tab: activeTab, page, onlinePage, selectTab, setPage, setOnlinePage } = navigation;
+  const [transferTrack, setTransferTrack] = useState<KugouTrack | null>(null);
+  const core = useWebUpgrade();
+  const { showToast } = useToast();
+  const kugouStatus = useKugouStatus(true);
+  const isOnlineBound = kugouStatus.data?.bound === true;
+  const canTransfer = kugouStatus.data?.capabilities.canTransfer === true;
+  const kugouSearch = useKugouSearch(
+      query,
+      activeTab === 'online' ? onlinePage : 1,
+      isOnlineBound && (activeTab === 'all' || activeTab === 'online'),
+      navigation.scope,
+  );
+  const onlineTracks = kugouSearch.data?.list ?? [];
+  const onlinePagination = kugouSearch.data?.pagination ?? null;
+  useEffect(() => { if (kugouStatus.data?.bound === false && activeTab === 'online') selectTab('all'); }, [kugouStatus.data, activeTab]);
+  const handlePlayOnlineTrack = async (track: KugouTrack) => {
+      try { await core.playPreview(track, undefined, onlineTracks); }
+      catch (err: any) { showToast(err?.message || '在线试听启动失败', 'error'); }
+  };
+  const handleQueueOnlineTrack = (track: KugouTrack, next: boolean) => {
+      try { core.queuePreview(track, undefined, next); showToast(next ? '已添加到下一首播放' : '已加入播放队列', next ? 'play_next' : 'success'); }
+      catch (err: any) { showToast(err?.message || '加入队列失败', 'error'); }
+  };
+
+  const current = ranked.resultQuery === query && ranked.page === page;
+  const result = current ? ranked.data as SearchPage | null : null;
+  const isLoading = ranked.status === 'loading' || !current;
+  const error = current ? ranked.error : null;
+  const pagination = result?.pagination;
+  const saveScroll = useSearchResultsScroll(navigation,
+      activeTab === 'online' ? !!kugouSearch.data : !!result && (activeTab !== 'all' || !isOnlineBound || !kugouSearch.loading));
   useEffect(() => { ranked.query(query, page); }, [query, page, ranked.query]);
-  useEffect(() => {
-      const res = ranked.data as SearchPage|null;
+  useEffect(() => { setTransferTrack(null); }, [navigation.scope]);
+  const data = useMemo<SearchData>(() => {
       const normalize = (item: any) => ({ ...item, coverUrl: resolveFileUrl(item.coverUrl ?? item.cover ?? item.avatar ?? item.picUrl) });
-      setData({ songs: (res?.songs || []).map(mapApiSongToSong), artists: (res?.artists || []).map(normalize), albums: (res?.albums || []).map(normalize), playlists: (res?.playlists || []).map(normalize) });
-  }, [ranked.data]);
+      return { songs: (result?.songs || []).map(mapApiSongToSong), artists: (result?.artists || []).map(normalize),
+          albums: (result?.albums || []).map(normalize), playlists: (result?.playlists || []).map(normalize) };
+  }, [result]);
   const fetchResults = ranked.refresh;
   useSongMetadataUpdates(() => ranked.refresh());
   const bestMatch = useMemo(() => {
@@ -118,15 +153,36 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
       return null;
   }, [data, query]);
 
+  const handleOnlinePageChange = (nextPage: number) => {
+      setOnlinePage(nextPage);
+      navigation.scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const localSongsTotal = pagination?.songs.total ?? data.songs.length;
+  const localArtistsTotal = pagination?.artists.total ?? data.artists.length;
+  const hasLocalHits = data.songs.length > 0 || data.artists.length > 0 || data.albums.length > 0 || data.playlists.length > 0;
+  const isGlobalEmpty = !isLoading && !error && !hasLocalHits && !!result && !!kugouStatus.data && (!isOnlineBound || (!kugouSearch.loading && !kugouSearch.error && !!kugouSearch.data && onlineTracks.length === 0));
+  const hasMoreOnline = (onlinePagination?.total ?? onlineTracks.length) > 5 || onlinePagination?.hasNextPage === true;
+  const headerSummary = useMemo(() => {
+      const parts: string[] = [];
+      if (isLoading) parts.push('本地搜索中…');
+      else if (error) parts.push('本地搜索失败');
+      else if (localSongsTotal === 0 && localArtistsTotal === 0) parts.push('本地无匹配');
+      else parts.push(`本地 ${localSongsTotal} 首歌曲 · ${localArtistsTotal} 位歌手`);
+
+      if (isOnlineBound) {
+          if (kugouSearch.loading && !kugouSearch.data) parts.push('在线搜索中…');
+          else if (kugouSearch.error) parts.push('在线加载失败');
+          else if (onlinePagination) parts.push(onlinePagination.total > 0 ? `在线 ${onlinePagination.total} 首` : '在线无匹配');
+          else if (onlineTracks.length > 0) parts.push(`在线 ${onlineTracks.length} 首`);
+      }
+      return parts.join(' · ');
+  }, [isLoading, error, localSongsTotal, localArtistsTotal, isOnlineBound, kugouSearch.loading, kugouSearch.data, kugouSearch.error, onlinePagination, onlineTracks.length]);
+
   const handleLocalLike = async (song: Song) => {
       if (!onToggleLike) return;
       const newStatus = await onToggleLike(song);
-      if (newStatus !== null && newStatus !== undefined) {
-          setData(prev => ({
-              ...prev,
-              songs: prev.songs.map(s => s.id === song.id ? { ...s, isFavorite: newStatus === true } : s)
-          }));
-      }
+      if (newStatus !== null && newStatus !== undefined) ranked.refresh();
   };
 
   // --- Renderers ---
@@ -283,7 +339,8 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
 
   return (
     <div className="flex flex-col h-full min-h-0 bg-[#f8fafc] overflow-hidden animate-in fade-in slide-in-from-bottom-4 duration-500">
-      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden custom-scrollbar">
+      <KugouTransferModal isOpen={!!transferTrack} items={transferTrack ? [{ hash: transferTrack.hash, albumId: transferTrack.albumId, albumAudioId: transferTrack.albumAudioId, duration: transferTrack.duration, title: transferTrack.title, artist: transferTrack.artist, album: transferTrack.album, year: transferTrack.year, coverUrl: transferTrack.coverUrl }] : []} onClose={() => setTransferTrack(null)} onNavigateTransfers={onNavigateTransfers} />
+      <div ref={navigation.scrollRef} onScroll={saveScroll} className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden custom-scrollbar">
         <div className="p-6 md:p-8 max-w-7xl mx-auto w-full">
             
             {/* Header Title */}
@@ -293,44 +350,59 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
                     "{query}"
                     {isLoading && <Loader2 size={28} className="animate-spin text-rose-400" />}
                 </h1>
-                {!isLoading && !error && (
-                    <p className="text-sm font-medium text-slate-400 pl-1">找到 {pagination?.songs.total ?? data.songs.length} 首歌曲，{data.artists.length} 位歌手</p>
-                )}
+                <p className="text-sm font-medium text-slate-400 pl-1">{headerSummary}</p>
             </div>
 
-            {/* Error State */}
-            {error && (
-                <div className="flex flex-col items-center justify-center h-64 bg-white rounded-[32px] shadow-sm border border-slate-100 mx-auto max-w-lg mt-8 p-8 text-center">
+            {/* Standalone Local Error State */}
+            {error && !isOnlineBound && (
+                <div role="alert" className="flex flex-col items-center justify-center h-64 bg-white rounded-[32px] shadow-sm border border-slate-100 mx-auto max-w-lg mt-8 p-8 text-center">
                     <div className="w-16 h-16 bg-red-50 rounded-full flex items-center justify-center text-red-400 mb-4 animate-bounce">
                         <AlertCircle size={32} />
                     </div>
-                    <h3 className="text-xl font-black text-slate-800 mb-2">哎呀，出错了</h3>
+                    <h3 className="text-xl font-black text-slate-800 mb-2">本地搜索失败</h3>
                     <p className="text-slate-400 text-sm font-medium mb-6">{error}</p>
                     <button 
+                        type="button"
                         onClick={fetchResults}
-                        className="flex items-center gap-2 bg-slate-800 hover:bg-black text-white px-6 py-3 rounded-xl font-bold transition-all shadow-lg active:scale-95"
+                        className="flex items-center gap-2 bg-slate-800 hover:bg-black text-white px-6 py-3 rounded-xl font-bold transition-all shadow-lg active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
                     >
-                        <RefreshCw size={18} /> 再试一次
+                        <RefreshCw size={18} /> 重试
                     </button>
                 </div>
             )}
 
             {/* Content */}
-            {!error && !isLoading && (
+            {((!error && !isLoading) || activeTab === 'online' || activeTab === 'all' && isOnlineBound) && (
                 <>
                     {/* Tabs - Sticky Top */}
-                    <div className="flex flex-wrap items-center gap-3 mb-8 sticky top-0 bg-[#f8fafc]/95 backdrop-blur-sm z-20 py-2 -mx-2 px-2">
+                    <div role="tablist" aria-label="搜索分类" className="flex flex-wrap items-center gap-3 mb-8 sticky top-0 bg-[#f8fafc]/95 backdrop-blur-sm z-20 py-2 -mx-2 px-2">
                         <CuteTab id="all" label="全部" icon={LayoutGrid} activeTab={activeTab} onClick={selectTab} />
                         <CuteTab id="songs" label="单曲" icon={Music} activeTab={activeTab} onClick={selectTab} />
                         <CuteTab id="artists" label="歌手" icon={User} activeTab={activeTab} onClick={selectTab} />
                         <CuteTab id="albums" label="专辑" icon={Disc} activeTab={activeTab} onClick={selectTab} />
                         <CuteTab id="playlists" label="歌单" icon={ListMusic} activeTab={activeTab} onClick={selectTab} />
+                        {isOnlineBound && <CuteTab id="online" label="在线" icon={Cloud} activeTab={activeTab} onClick={selectTab} />}
                     </div>
 
                     {/* All / Overview Tab */}
                     {activeTab === 'all' && (
                         <div className="space-y-2">
-                            {renderBestMatch()}
+                            {error && (
+                                <div role="alert" className="mb-6 flex items-center justify-between gap-4 rounded-2xl border border-rose-100 bg-white px-5 py-4 shadow-sm">
+                                    <div className="flex items-center gap-3 min-w-0">
+                                        <AlertCircle size={18} className="text-rose-500 shrink-0" />
+                                        <span className="truncate text-sm font-medium text-slate-600">本地搜索失败：{error}</span>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={fetchResults}
+                                        className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-slate-800 px-4 py-1.5 text-xs font-bold text-white hover:bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+                                    >
+                                        <RefreshCw size={12} /> 重试
+                                    </button>
+                                </div>
+                            )}
+                            {!error && renderBestMatch()}
 
                             {data.songs.length > 0 && (
                                 <section className="bg-white rounded-[32px] p-2 shadow-sm border border-slate-100 overflow-hidden">
@@ -373,13 +445,33 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
                                 </section>
                             )}
 
-                            {data.songs.length === 0 && data.artists.length === 0 && data.albums.length === 0 && (
+                            {isOnlineBound && !isGlobalEmpty && (
+                                <section className="bg-white rounded-[32px] p-2 shadow-sm border border-slate-100 overflow-hidden mt-6">
+                                    <div className="px-6 pt-5 pb-3 flex justify-between items-center">
+                                        <h3 className="text-lg font-black text-slate-800 flex items-center gap-2">
+                                            <Cloud size={18} className="text-blue-500" /> 在线曲库{onlinePagination ? `（${onlinePagination.total} 首）` : ''}
+                                            {kugouSearch.loading && <Loader2 size={15} className="animate-spin text-blue-400" />}
+                                        </h3>
+                                        {hasMoreOnline && <button type="button" onClick={() => selectTab('online')} className="text-xs font-bold text-slate-400 hover:text-blue-600 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 rounded-md px-1">查看更多</button>}
+                                    </div>
+                                    {kugouSearch.error ? (
+                                        <div role="alert" className="px-6 pb-5 flex items-center justify-between text-xs text-rose-500"><span>在线搜索失败：{String(kugouSearch.error)}</span><button type="button" onClick={() => void kugouSearch.refresh()} className="font-bold text-blue-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 rounded">重试</button></div>
+                                    ) : kugouSearch.loading && onlineTracks.length === 0 ? (
+                                        <div role="status" className="px-6 pb-6 text-xs text-slate-400 flex items-center gap-2"><Loader2 size={14} className="animate-spin" /> 正在搜索在线曲库…</div>
+                                    ) : onlineTracks.length === 0 ? (
+                                        <div className="px-6 pb-6 text-xs text-slate-400">暂无在线结果</div>
+                                    ) : (
+                                        <KugouOnlineTrackList tracks={onlineTracks.slice(0, 5)} currentSongId={currentSongId} isPlaying={isPlaying} canTransfer={canTransfer} showOnlineBadge={true} onPlayTrack={handlePlayOnlineTrack} onPlayNextTrack={t => handleQueueOnlineTrack(t, true)} onAddTrackToQueue={t => handleQueueOnlineTrack(t, false)} onTransferTrack={t => setTransferTrack(t)} />
+                                    )}
+                                </section>
+                            )}
+
+                            {isGlobalEmpty && (
                                 <div className="py-20 text-center flex flex-col items-center">
                                     <div className="w-40 h-40 bg-slate-100 rounded-full flex items-center justify-center text-slate-300 mb-6">
                                         <Search size={64} className="opacity-50" />
                                     </div>
-                                    <h3 className="text-xl font-bold text-slate-700 mb-2">什么都没找到...</h3>
-                                    <p className="text-slate-400 text-sm">换个关键词试试看？</p>
+                                    <h3 className="text-xl font-bold text-slate-700 mb-2">未找到匹配内容</h3>
                                 </div>
                             )}
                         </div>
@@ -426,12 +518,38 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
                             {data.playlists.length === 0 ? <div className="text-center py-20 text-slate-400 font-bold">没有相关歌单</div> : renderPlaylists()}
                         </div>
                     )}
+
+                    {activeTab === 'online' && isOnlineBound && (
+                        <div className="bg-white rounded-[32px] p-2 shadow-sm border border-slate-100 min-h-[50vh]">
+                            <div className="px-6 py-4 flex items-center justify-between border-b border-slate-50">
+                                <h3 className="font-bold text-slate-700 flex items-center gap-2"><Cloud size={16} className="text-blue-500" /> 在线曲库{onlinePagination ? <span className="text-xs font-medium text-slate-400">（共 {onlinePagination.total} 首）</span> : null}</h3>
+                                <button type="button" onClick={() => void kugouSearch.refresh()} disabled={kugouSearch.loading} className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-blue-600 disabled:opacity-50"><RefreshCw size={13} className={kugouSearch.loading ? 'animate-spin' : ''} /> 刷新</button>
+                            </div>
+                            {kugouSearch.error ? (
+                                <div role="alert" className="py-16 text-center space-y-3"><p className="text-sm font-semibold text-rose-500">{String(kugouSearch.error)}</p><button type="button" onClick={() => void kugouSearch.refresh()} className="rounded-full bg-slate-800 px-5 py-2 text-xs font-bold text-white hover:bg-black">重试</button></div>
+                            ) : kugouSearch.loading && onlineTracks.length === 0 ? (
+                                <div role="status" className="py-20 flex items-center justify-center gap-2 text-sm text-slate-400"><Loader2 size={18} className="animate-spin text-blue-500" /> 正在搜索在线曲库…</div>
+                            ) : onlineTracks.length === 0 ? (
+                                <div className="py-20 text-center text-sm font-bold text-slate-400">暂无在线匹配结果</div>
+                            ) : (
+                                <>
+                                    <KugouOnlineTrackList tracks={onlineTracks} currentSongId={currentSongId} isPlaying={isPlaying} canTransfer={canTransfer} showOnlineBadge={false} onPlayTrack={handlePlayOnlineTrack} onPlayNextTrack={t => handleQueueOnlineTrack(t, true)} onAddTrackToQueue={t => handleQueueOnlineTrack(t, false)} onTransferTrack={t => setTransferTrack(t)} />
+                                    {onlinePagination && (onlinePage > 1 || onlinePagination.hasNextPage) && (
+                                        <div className="flex items-center justify-center gap-3 py-4 border-t border-slate-50">
+                                            <button type="button" disabled={onlinePage <= 1 || kugouSearch.loading} onClick={() => handleOnlinePageChange(onlinePage - 1)} className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-4 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-40"><ChevronLeft size={14} /> 上一页</button>
+                                            <span className="text-xs font-semibold text-slate-400">第 {onlinePage} 页</span>
+                                            <button type="button" disabled={!onlinePagination.hasNextPage || kugouSearch.loading} onClick={() => handleOnlinePageChange(onlinePage + 1)} className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-4 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-40">下一页 <ChevronRight size={14} /></button>
+                                        </div>
+                                    )}
+                                </>
+                            )}
+                        </div>
+                    )}
                 </>
             )}
         </div>
       </div>
-      {error && <div role="alert" className="text-center text-red-500">{error}<button onClick={ranked.refresh}>重试</button></div>}
-      <SearchPagination pagination={pagination} category={activeTab} busy={isLoading} onPage={setPage} />
+      {activeTab !== 'online' && <SearchPagination pagination={pagination} category={activeTab} busy={isLoading} onPage={setPage} />}
     </div>
   );
 };

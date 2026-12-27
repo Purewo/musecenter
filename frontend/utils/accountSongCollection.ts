@@ -33,18 +33,21 @@ export function createAccountSongCollection(
         controller?.abort(); controller = new AbortController();
         const signal = controller.signal, current = ++revision, nextPage = reset ? 1 : page;
         pending = true;
-        value = reset ? empty('loading') : { ...value, isLoadingMore: true, error: null };
+        value = reset ? { ...value, status: value.songs.length ? 'ready' : 'loading', isLoading: true, isLoadingMore: false, error: null }
+            : { ...value, isLoadingMore: true, error: null };
         emit();
         try {
             const data = await request(nextPage, 50, signal);
             if (!session.isCurrent(auth) || signal.aborted || current !== revision) return;
             if (!Number.isSafeInteger(data.pagination.total) || data.pagination.total < 0 || data.pagination.page !== nextPage) throw new Error('Invalid account collection pagination');
             const mapped = data.list.map(song => ({ ...mapApiSongToSong(song), ...(kind === 'favorites' ? { isFavorite: true } : {}) }));
-            value = { songs: reset ? mapped : [...value.songs, ...mapped], total: data.pagination.total, status: 'ready', error: null, isLoading: false, isLoadingMore: false, hasMore: data.pagination.hasNextPage };
+            const songs = new Map((reset ? [] : value.songs).map(song => [song.id, song]));
+            for (const song of mapped) songs.set(song.id, song);
+            value = { songs: [...songs.values()], total: data.pagination.total, status: 'ready', error: null, isLoading: false, isLoadingMore: false, hasMore: data.pagination.hasNextPage };
             page = data.pagination.page + 1;
         } catch (error) {
             if (!session.isCurrent(auth) || signal.aborted || current !== revision) return;
-            value = { ...value, status: 'error', total: null, error: error instanceof Error ? error.message : '列表读取失败', isLoading: false, isLoadingMore: false };
+            value = { ...value, status: 'error', error: error instanceof Error ? error.message : '列表读取失败', isLoading: false, isLoadingMore: false };
         } finally { if (current === revision) { pending = false; emit(); } }
     };
     session.subscribe(() => {

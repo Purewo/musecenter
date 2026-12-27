@@ -240,7 +240,8 @@ export const ViewContainer: React.FC<ViewContainerProps> = ({
                       isPlaying={player.isPlaying}
                       onPlay={handlePlaySong}
                       onContextMenu={handleContextMenu}
-                      onToggleLike={handleToggleLike} 
+                      onToggleLike={handleToggleLike}
+                      onNavigateTransfers={() => onNavigate(View.LOCAL_DOWNLOADS)}
                   />
               );
           default:

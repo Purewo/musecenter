@@ -117,7 +117,7 @@ def test_legacy_migration_and_reopened_login_sessions(tmp_path):
         for name, rows in before.items():
             assert db.session.execute(text('SELECT * FROM "' + name + '"')).all() == rows
         assert SearchHistory.query.count() == 0
-        assert db.session.execute(text('SELECT version_num FROM alembic_version')).scalar() == '010_search_history'
+        assert db.session.execute(text('SELECT version_num FROM alembic_version')).scalar() == '015_external_music_sources'
         actual = inspect(db.engine)
         assert {c['name'] for c in actual.get_columns('search_history')} == set(SearchHistory.__table__.columns.keys())
         assert any(c['column_names'] == ['user_id', 'keyword'] for c in actual.get_unique_constraints('search_history'))

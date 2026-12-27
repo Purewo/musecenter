@@ -31,7 +31,7 @@ export const MobileSearch: React.FC<MobileSearchProps> = ({ isOpen, onClose, onS
     return (
         <div className="fixed inset-0 z-[150] bg-[#f8fafc] flex flex-col animate-in slide-in-from-bottom-full duration-300">
             {/* Header */}
-            <div className="px-4 py-4 flex items-center gap-3 border-b border-slate-100 bg-white/80 backdrop-blur-md">
+            <div className="px-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-3 flex items-center gap-2 border-b border-slate-100 bg-white/80 backdrop-blur-md">
                 <form onSubmit={handleSubmit} className="flex-1 relative">
                     <Search size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                     <input 

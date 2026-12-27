@@ -43,6 +43,9 @@ class KugouTransferTask(db.Model):
     updated_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     def to_dict(self):
+        safe_errors = {"OWNER_REQUIRED", "PROVIDER_UNBOUND", "TRANSFER_DISABLED",
+                       "TRACK_DOWNLOAD_NOT_AUTHORIZED", "TRANSFER_START_FAILED"}
+        error = self.error if self.error in safe_errors else ("TRANSFER_FAILED" if self.error else None)
         return {
             "id": self.id,
             "status": self.status,
@@ -56,7 +59,7 @@ class KugouTransferTask(db.Model):
             "album": self.album,
             "year": self.year,
             "duration": self.duration,
-            "coverUrl": self.cover_url,
+            "coverUrl": None,
             "requestedQuality": self.requested_quality,
             "resolvedQuality": self.resolved_quality,
             "resolvedExt": self.resolved_ext,
@@ -67,7 +70,7 @@ class KugouTransferTask(db.Model):
             "filename": self.filename,
             "songId": str(self.song_id) if self.song_id is not None else None,
             "actor": self.actor,
-            "error": self.error,
+            "error": error,
             "createdAt": self.created_at.isoformat() if self.created_at else None,
             "updatedAt": self.updated_at.isoformat() if self.updated_at else None,
         }

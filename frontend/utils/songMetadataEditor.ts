@@ -55,7 +55,7 @@ export function createSongMetadataEditor(initialSong: Song, overrides: Partial<M
         subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
         load: async (preserveDraft = false) => {
             if (saving || deps.getContext() !== context) return;
-            if (initialSong.source === 'webdav' || initialSong.source === 'local') {
+            if (initialSong.source === 'webdav' || initialSong.source === 'local' || initialSong.source === 'kugou-preview') {
                 emit({ phase: 'error', error: new MetadataEditorError('该歌曲暂不支持编辑', 'validation') }); return;
             }
             const previous = state.saved, draft = state.form;

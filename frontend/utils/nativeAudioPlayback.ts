@@ -1,7 +1,8 @@
 import type { BufferState } from './playbackBuffer';
 
 export interface NativePlaybackDependencies {
-    descriptor(id: string, signal: AbortSignal): Promise<{ playbackUrl: string }>;
+    descriptor(id: string, signal: AbortSignal): Promise<{ playbackUrl: string; audioTrack?: number; release?: () => void }>;
+    prepareTrack?(index: number, signal: AbortSignal): Promise<void>;
     scope(): string;
     timer(fn: () => void, ms: number): ReturnType<typeof setTimeout>;
     clear(id: ReturnType<typeof setTimeout>): void;
@@ -21,6 +22,7 @@ export function createNativeAudioPlayback(audio: HTMLAudioElement, d: NativePlay
     let intent = false, disposed = false, installed = '', position = 0, needsSeek = true, attempts = 0, failed = false;
     let request: AbortController | undefined, retry: ReturnType<typeof setTimeout> | undefined;
     let waiting = false, lastProgress = 0, observedTime = 0, observedBuffer = 0, observedCoverage = 0;
+    let releaseResource: (() => void) | undefined;
     let removeEvents = () => {};
     let cancelDeadline = () => {};
     const listeners = new Set<() => void>();
@@ -31,6 +33,7 @@ export function createNativeAudioPlayback(audio: HTMLAudioElement, d: NativePlay
         ++generation; ++playVersion; removeEvents(); removeEvents = () => {};
         request?.abort(); request = undefined; cancelDeadline(); cancelDeadline = () => {};
         if (retry !== undefined) d.clear(retry); retry = undefined; installed = '';
+        releaseResource?.(); releaseResource = undefined;
         waiting = false;
     };
     const fail = (permanent: boolean) => {
@@ -114,11 +117,25 @@ export function createNativeAudioPlayback(audio: HTMLAudioElement, d: NativePlay
                 controller.signal.addEventListener('abort', abort, { once: true });
                 timeout = d.timer(() => { reject(new Error('Playback address timed out')); controller.abort(); }, 15000);
             });
-            const data = await Promise.race([d.descriptor(id, controller.signal), cancelled]);
-            if (!valid(g)) return;
+            const descriptor = d.descriptor(id, controller.signal).then(data => {
+                if (!valid(g) || controller.signal.aborted) {
+                    data.release?.();
+                    throw new DOMException('Cancelled', 'AbortError');
+                }
+                releaseResource = data.release;
+                return data;
+            });
+            const data = await Promise.race([descriptor, cancelled]);
+            if (!valid(g) || controller.signal.aborted) return;
             if (!data.playbackUrl) throw Object.assign(Error('Invalid playback address'), { status: 400 });
+            audio.preload = 'auto'; audio.src = data.playbackUrl;
+            if (data.audioTrack !== undefined) {
+                if (!d.prepareTrack) throw new DOMException('Audio track selection unavailable', 'NotSupportedError');
+                await Promise.race([d.prepareTrack(data.audioTrack, controller.signal), cancelled]);
+                if (!valid(g)) return;
+            }
             clearDeadline();
-            audio.preload = 'auto'; audio.src = data.playbackUrl; installed = audio.src;
+            installed = audio.src;
             const on = (event: string, fn: () => void) => { const guarded = () => { if (valid(g) && acceptsEvents()) fn(); }; audio.addEventListener(event, guarded); return () => audio.removeEventListener(event, guarded); };
             const removers = [
                 on('loadedmetadata', () => { if (audio.readyState >= 1) applySeek(); }),
@@ -135,7 +152,9 @@ export function createNativeAudioPlayback(audio: HTMLAudioElement, d: NativePlay
                 on('error', mediaError),
             ];
             removeEvents = () => removers.forEach(fn => fn());
-            audio.load(); applySeek();
+            if (data.audioTrack === undefined) audio.load();
+            applySeek();
+            if (audio.readyState >= 3) emit({ phase: intent ? 'streaming' : 'paused' });
             if (intent) void play(g); else audio.pause();
         } catch (error) {
             if (!valid(g)) return;
@@ -143,7 +162,7 @@ export function createNativeAudioPlayback(audio: HTMLAudioElement, d: NativePlay
             if (failure.name === 'AbortError' || failure.reason === 'stale') { intent = false; emit({ phase: 'paused' }); return; }
             const status = failure.status ?? 0;
             const permanent = (status >= 400 && status < 500 && ![408, 425, 429].includes(status)) ||
-                [41001, 41003, 40401, 41000].includes(failure.code ?? 0) || failure.reason === 'contract';
+                [41001, 41003, 40401, 41000].includes(failure.code ?? 0) || failure.reason === 'contract' || failure.name === 'NotSupportedError';
             recover(permanent);
         } finally {
             clearDeadline();
@@ -161,7 +180,16 @@ export function createNativeAudioPlayback(audio: HTMLAudioElement, d: NativePlay
         refreshPendingResolution: () => { if (!disposed && id && !installed && request && retry === undefined) void run(); },
         getSnapshot: () => state,
         subscribe: (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; },
-        select: (songId: string) => { if (disposed) return; clear(); id = songId; scope = d.scope(); intent = true; void run(); },
+        select: (songId: string, start?: { position: number; playing: boolean }) => {
+            if (disposed) return;
+            clear();
+            id = songId; scope = d.scope(); intent = start?.playing ?? true;
+            position = Math.max(0, start?.position || 0);
+            // Deferred resolution for a paused replacement avoids loading a
+            // new resource without a subsequent playback gesture.
+            if (intent) void run();
+            else emit({ phase: 'paused' });
+        },
         owns: () => !!id && !disposed,
         acceptsEvents,
         intent: (next: boolean) => {
@@ -173,6 +201,7 @@ export function createNativeAudioPlayback(audio: HTMLAudioElement, d: NativePlay
             else if (acceptsEvents() && audio.error && [2, 3, 4].includes(audio.error.code)) mediaError();
             else { emit({ phase: audio.readyState >= 3 ? 'streaming' : 'loading', autoplayBlocked: false }); void play(generation); }
         },
+        getPosition: () => { savePosition(); return position; },
         seek: (time: number) => { if (!Number.isFinite(time) || !valid()) return; position = Math.max(0, time); needsSeek = true; resetProgress(); if (acceptsEvents()) applySeek(); },
         tick: () => {
             if (id && scope !== d.scope()) { clear(); return; }

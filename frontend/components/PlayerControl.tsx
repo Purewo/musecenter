@@ -1,4 +1,9 @@
-import { usePlayerProgress } from '../hooks/usePlayerSubscriptions';
+import { usePlayerActions, usePlayerProgress, usePlayerState } from '../hooks/usePlayerSubscriptions';
+import { ProgressSpectrum } from './common/ProgressSpectrum';
+import { useKugouStatus } from '../contexts/WebUpgradeContext';
+import { useToast } from '../contexts/ToastContext';
+import { KugouTransferModal } from './kugou/KugouTransferModal';
+import { Cloud, Loader2, RotateCcw } from 'lucide-react';
 
 import React, { useRef, useState, useEffect, useMemo } from 'react';
 import { Song, PlayMode } from '../types';
@@ -90,6 +95,39 @@ export const PlayerControl: React.FC<PlayerControlProps> = ({
   onCancelSleepTimer,
   onSleepTimerToast
 }) => {
+  const playerState = usePlayerState();
+  const playerActions = usePlayerActions();
+  const { showToast } = useToast();
+  const isKugouPreview = currentSong?.source === 'kugou-preview';
+  const kugouStatus = useKugouStatus(isKugouPreview);
+  const canTransfer = isKugouPreview && kugouStatus.data?.capabilities.canTransfer === true;
+  const [transferModalOpen, setTransferModalOpen] = useState(false);
+  const lastAccompErrorRef = useRef<string | null>(null);
+  const accomp = playerState.accompaniment;
+  const previewDetails = isKugouPreview ? playerState.previewDetails : null;
+  const bufferState = playerState.bufferState;
+
+  useEffect(() => {
+      if (accomp.error && accomp.error !== lastAccompErrorRef.current) {
+          lastAccompErrorRef.current = accomp.error;
+          const readable = /^\?+$/.test(accomp.error.trim())
+              ? '当前曲目网页伴奏暂不可用，已保持原声播放'
+              : accomp.error;
+          showToast(readable, 'warning');
+      } else if (!accomp.error) {
+          lastAccompErrorRef.current = null;
+      }
+  }, [accomp.error, showToast]);
+
+  const handleToggleAccompaniment = () => {
+      if (!currentSong) return;
+      if (accomp.pending) {
+          playerActions.cancelAccompaniment();
+          showToast('已取消伴奏切换', 'info');
+          return;
+      }
+      void playerActions.setAccompanimentEnabled(accomp.mode === 'original');
+  };
   const containerRef = useRef<HTMLDivElement>(null);
   const progressBarRef = useRef<HTMLDivElement>(null);
   
@@ -270,6 +308,22 @@ export const PlayerControl: React.FC<PlayerControlProps> = ({
 
   return (
     <>
+      {isKugouPreview && currentSong?.kugouTrack && (
+          <KugouTransferModal
+              isOpen={transferModalOpen}
+              items={[{
+                  hash: currentSong.kugouTrack.hash,
+                  albumId: currentSong.kugouTrack.albumId,
+                  albumAudioId: currentSong.kugouTrack.albumAudioId,
+                  duration: currentSong.kugouTrack.duration ?? currentSong.durationSec,
+                  title: currentSong.title,
+                  artist: currentSong.artist,
+                  album: currentSong.album,
+                  coverUrl: currentSong.coverUrl,
+              }]}
+              onClose={() => setTransferModalOpen(false)}
+          />
+      )}
       {isImmersive && (
           <div className="fixed bottom-0 left-0 right-0 h-10 z-[205] bg-transparent" onMouseEnter={handleMouseEnter} />
       )}
@@ -281,12 +335,24 @@ export const PlayerControl: React.FC<PlayerControlProps> = ({
         onMouseLeave={handleMouseLeave}
       >
         
+        {(bufferState.autoplayBlocked || bufferState.phase === 'failed') && currentSong && (
+          <div role="status" className="absolute -top-11 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 rounded-full bg-slate-900/90 px-4 py-1.5 text-xs font-semibold text-white shadow-lg backdrop-blur-md border border-white/10">
+              <span>{bufferState.autoplayBlocked ? '浏览器阻止了自动播放' : (bufferState.message || '音频播放失败')}</span>
+              {bufferState.autoplayBlocked ? (
+                  <button type="button" onClick={() => playerActions.setIsPlaying(true)} className="rounded-full bg-blue-500 px-3 py-0.5 text-[11px] font-bold text-white hover:bg-blue-400">点击继续</button>
+              ) : (
+                  <button type="button" onClick={() => void playerActions.handlePlaySong(currentSong)} className="inline-flex items-center gap-1 rounded-full bg-blue-500 px-3 py-0.5 text-[11px] font-bold text-white hover:bg-blue-400"><RotateCcw size={11} /> 重试</button>
+              )}
+          </div>
+        )}
+
         {/* --- Top Progress Bar --- */}
         <div 
           ref={progressBarRef}
           className={`absolute left-0 right-0 cursor-pointer z-20 group/bar top-0 ${isFullScreen ? 'h-6' : 'h-4'}`}
           onMouseDown={handleSeekStart}
         >
+           <ProgressSpectrum className={`pointer-events-none absolute left-0 w-full ${isDark ? 'bottom-1/2 h-5' : 'bottom-full h-4'}`} />
            <div className={`absolute left-0 right-0 transition-all duration-200 ${isDark ? 'top-1/2 -translate-y-1/2 h-[3px] group-hover/bar:h-[5px] bg-white/10' : 'top-0 h-[2px] group-hover/bar:h-[4px] bg-slate-200'}`}>
                <div className={`h-full relative bg-blue-500 ${isDraggingProgress ? 'transition-none' : 'transition-all duration-75 ease-linear'}`} style={{ width: `${progressPercent}%` }}>
                   <div className={`absolute right-0 translate-x-1/2 w-7 h-7 bg-white rounded-full shadow-[0_2px_6px_rgba(0,0,0,0.2)] border border-slate-100 flex items-center justify-center opacity-0 group-hover/player:opacity-100 transition-all duration-200 scale-90 hover:scale-110 z-30 cursor-grab active:cursor-grabbing ${isDraggingProgress ? 'opacity-100 scale-110' : ''} ${isDark ? 'top-1/2 -translate-y-1/2' : 'top-0 -translate-y-1/2'}`}>
@@ -312,22 +378,30 @@ export const PlayerControl: React.FC<PlayerControlProps> = ({
                     </div>
                  </div>
                  <div className="flex flex-col justify-center gap-0.5 min-w-0 max-w-[180px]">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5">
                        <span className={`font-bold truncate text-sm cursor-pointer hover:underline ${textPrimary}`} onClick={onToggleFullScreen} title={currentSong.title}>{currentSong.title}</span>
-                       {currentSong.isVip && <span className="text-[9px] px-1 bg-amber-400 text-black rounded font-bold leading-tight shrink-0">VIP</span>}
+                       {isKugouPreview && (
+                           <span className="text-[9px] px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-500 font-bold leading-tight shrink-0">
+                               {previewDetails?.isTrial ? '片段试听' : (previewDetails?.qualityLabel || '在线试听')}
+                           </span>
+                       )}
+                       {!isKugouPreview && currentSong.isVip && <span className="text-[9px] px-1 bg-amber-400 text-black rounded font-bold leading-tight shrink-0">VIP</span>}
                     </div>
                     <span className={`text-xs truncate cursor-pointer hover:opacity-100 transition-opacity ${textSecondary}`} title={currentSong.artist}>{currentSong.artist}</span>
                  </div>
                  <div className="flex items-center gap-4 ml-1">
                      <div className="flex items-center gap-2">
-                         <button className={`p-2 rounded-full transition-all hover:scale-110 ${currentSong.isFavorite ? 'text-red-500' : `${isDark ? 'text-white/50 hover:text-red-500' : 'text-slate-400 hover:text-red-500'}`}`} onClick={() => onToggleLike(currentSong)}>
-                             <Heart size={22} className={currentSong.isFavorite ? "fill-current" : ""} />
-                         </button>
-                         {isDark && (
+                         {!isKugouPreview && (
+                             <button className={`p-2 rounded-full transition-all hover:scale-110 ${currentSong.isFavorite ? 'text-red-500' : `${isDark ? 'text-white/50 hover:text-red-500' : 'text-slate-400 hover:text-red-500'}`}`} onClick={() => onToggleLike(currentSong)}>
+                                 <Heart size={22} className={currentSong.isFavorite ? "fill-current" : ""} />
+                             </button>
+                         )}
+                         {canTransfer && (
+                             <button type="button" title="转存到个人库" aria-label="转存到个人库" onClick={() => setTransferModalOpen(true)} className={`${btnBase} text-sky-500`}><Cloud size={20} /></button>
+                         )}
+                         {isDark && !isKugouPreview && (
                              <>
                                  <button className={btnBase} onClick={() => onDownload && onDownload(currentSong)}><Download size={22} /></button>
-                                 <button className={btnBase}><MessageSquareText size={22} /></button>
-                                 <button className={btnBase}><MonitorPlay size={22} /></button>
                                  <button className={btnBase} onClick={(e) => onMoreOptions && onMoreOptions(e, currentSong)}><MoreHorizontal size={22} /></button>
                              </>
                          )}
@@ -402,6 +476,18 @@ export const PlayerControl: React.FC<PlayerControlProps> = ({
                </div>
                
                <div className={`w-[1px] h-4 ${isDark ? 'bg-white/10' : 'bg-slate-300'}`}></div>
+               {currentSong && (currentSong.source === 'backend' || isKugouPreview) && (
+                   <button
+                       type="button"
+                       onClick={handleToggleAccompaniment}
+                       title={accomp.pending ? '正在切换伴奏（点击取消）' : (accomp.mode === 'accompaniment' ? '切换回原唱' : '切换伴奏模式')}
+                       aria-label={accomp.mode === 'accompaniment' ? '切换回原唱' : '切换伴奏模式'}
+                       aria-pressed={accomp.mode === 'accompaniment'}
+                       className={`p-2 rounded-full transition-all ${accomp.mode === 'accompaniment' ? 'text-sky-400 bg-sky-500/20' : btnBase}`}
+                   >
+                       {accomp.pending ? <Loader2 size={18} className="animate-spin text-sky-400" /> : <Mic2 size={18} />}
+                   </button>
+               )}
                {onToggleSleepTimer && onCloseSleepTimer && onStartSleepTimer && onStopAfterCurrentTrack && onCancelSleepTimer && (
                    <SleepTimer
                        sleepTimer={sleepTimer}

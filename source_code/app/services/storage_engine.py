@@ -5,6 +5,7 @@ import time
 import ftplib
 import socket
 from datetime import datetime
+from pathlib import Path
 from urllib.parse import urljoin, quote, unquote
 from flask import Response, stream_with_context
 from app.services.media_range import reader_response
@@ -151,12 +152,16 @@ class LocalAdapter(StorageAdapter):
             raise
 
     def write_file(self, path, data):
-        full_path = self._resolve_path(path)
-        os.makedirs(os.path.dirname(full_path), exist_ok=True)
-        if os.path.exists(full_path):
+        root = Path(self.root_path).resolve()
+        full_path = Path(self._resolve_path(path)).resolve()
+        if full_path == root or not full_path.is_relative_to(root):
+            return False, 'destination outside storage root'
+        full_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with full_path.open('xb') as f:
+                f.write(data)
+        except FileExistsError:
             return False, 'file already exists'
-        with open(full_path, 'wb') as f:
-            f.write(data)
         return True, 'ok'
 
 # =========================================================================

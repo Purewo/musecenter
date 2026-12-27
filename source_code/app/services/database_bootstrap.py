@@ -1,5 +1,6 @@
 """Separate schema lifecycle from idempotent default rows. Requires app context."""
 from pathlib import Path
+from sqlalchemy import inspect, text
 from sqlalchemy.exc import IntegrityError
 from app.extensions import db
 
@@ -46,6 +47,16 @@ def initialize_legacy_database():
 def upgrade_schema(revision='head'):
     """Run the real migration graph; never stamp, drop data or implicitly seed."""
     from flask_migrate import upgrade
+    with db.engine.connect() as connection:
+        tables = set(inspect(connection).get_table_names())
+        has_revision = 'alembic_version' in tables and connection.execute(
+            text('SELECT version_num FROM alembic_version LIMIT 1')
+        ).first() is not None
+        if not has_revision and tables.intersection(db.metadata.tables):
+            raise RuntimeError(
+                'Unversioned MuseCenter schema. Verify the schema against a backed-up copy '
+                'before establishing a migration baseline.'
+            )
     upgrade(directory=str(MIGRATIONS), revision=revision)
 
 

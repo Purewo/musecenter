@@ -99,7 +99,7 @@ def login():
         return api_response(code=BizCode.PARAM_ERROR, message='username and password required', http_status=400)
 
     user = User.query.filter(User.username == username, User.username.isnot(None)).first()
-    if not user or not _verify_password(password, user.password_hash or ''):
+    if not user or not user.is_active or not _verify_password(password, user.password_hash or ''):
         return api_response(code=BizCode.AUTH_FAILED, message='invalid credentials', http_status=401)
 
     token = encode_token(user.id, user.role or 'user')

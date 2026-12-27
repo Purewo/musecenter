@@ -10,6 +10,7 @@ from app.models.media import MediaFile
 from app.models.metadata_audit import MetadataEditAudit
 from app.models.storage import StorageSource
 from app.services import kugou_client, metadata_scraper
+from app.services.kugou_access import worker_actor
 
 
 def _make_jpeg_bytes() -> bytes:
@@ -50,7 +51,8 @@ def test_resolve_song_url_falls_back_from_viper_clear_to_high(monkeypatch):
     assert res["ext"] == "flac"
 
 
-def test_single_song_scrape_preview_and_apply(app, client, admin_headers, monkeypatch):
+def test_single_song_scrape_preview_and_apply(kugou_bound, app, client, admin_headers, monkeypatch):
+    monkeypatch.setitem(app.config, "KUGOU_MEDIA_ORIGINS", ["https://img.example.com"])
     jpeg = _make_jpeg_bytes()
     with app.app_context():
         song = MediaFile(
@@ -119,7 +121,9 @@ def test_single_song_scrape_preview_and_apply(app, client, admin_headers, monkey
         assert audit.mode == "scrape_db_only"
 
 
-def test_directory_list_and_kugou_transfer_pipeline(app, client, admin_headers, tmp_path, monkeypatch):
+def test_directory_list_and_kugou_transfer_pipeline(kugou_bound, app, client, admin_headers, tmp_path, monkeypatch):
+    monkeypatch.setitem(app.config, "KUGOU_ALLOW_TRANSFER", True)
+    monkeypatch.setitem(app.config, "KUGOU_MEDIA_ORIGINS", ["https://cdn.example.com"])
     jpeg = _make_jpeg_bytes()
     music_dir = tmp_path / "cloud_root"
     music_dir.mkdir()
@@ -152,16 +156,15 @@ def test_directory_list_and_kugou_transfer_pipeline(app, client, admin_headers, 
     fake_audio = b"ID3" + b"\x00" * 8192
     monkeypatch.setattr(
         kugou_client,
-        "resolve_song_url",
-        lambda **kw: {
-            "url": "https://cdn.example.com/song.mp3",
-            "backupUrls": [],
-            "quality": "viper_clear",
-            "qualityLabel": "蝰蛇超清",
-            "ext": "mp3",
+        "_kugou_get",
+        lambda *args, **kw: {
+            "status": 1,
+            "url": ["https://cdn.example.com/song.mp3"],
+            "extName": "mp3",
+            "downloadAllowed": True,
             "fileSize": len(fake_audio),
             "bitRate": 320000,
-            "duration": 210,
+            "timeLength": 210,
         },
     )
     monkeypatch.setattr(kugou_client, "download_audio_bytes", lambda url, backup_urls=None, progress_cb=None: fake_audio)
@@ -203,7 +206,7 @@ def test_directory_list_and_kugou_transfer_pipeline(app, client, admin_headers, 
     assert saved_file.exists() and saved_file.stat().st_size > 4096
 
 
-def test_lyrics_kugou_first_then_fallback(app, client, monkeypatch):
+def test_lyrics_kugou_first_then_fallback(kugou_bound, app, client, admin_headers, monkeypatch):
     from app.services import lyrics_service
 
     # 1. KuGou returns synced LRC -> should return source='KuGou' without calling syncedlyrics
@@ -220,7 +223,7 @@ def test_lyrics_kugou_first_then_fallback(app, client, monkeypatch):
         lambda song_hash="", keyword="", duration_sec=0: "\ufeff[00:01.50]对这个世界",
     )
 
-    r1 = client.get("/api/lyrics/search?trackName=稻香&artist=周杰伦")
+    r1 = client.get("/api/lyrics/search?trackName=稻香&artist=周杰伦", headers=admin_headers)
     assert r1.status_code == 200
     d1 = r1.get_json()["data"]
     assert d1["status"] == "found"
@@ -285,7 +288,8 @@ def test_webdav_directory_and_target_path_sanitization(app):
         ) == "/华语"
 
 
-def test_kugou_accompany_dual_mkv_and_fallback(client, monkeypatch):
+def test_kugou_accompany_dual_mkv_and_fallback(kugou_bound, app, client, admin_headers, monkeypatch):
+    monkeypatch.setitem(app.config, "KUGOU_MEDIA_ORIGINS", ["https://cdn.example"])
     def fake_search(q, page=1, page_size=8):
         return {
             "list": [{
@@ -315,23 +319,25 @@ def test_kugou_accompany_dual_mkv_and_fallback(client, monkeypatch):
     monkeypatch.setattr(kugou_client, "search_songs", fake_search)
     monkeypatch.setattr(kugou_client, "_kugou_get", fake_get)
 
-    r = client.get("/api/kugou/accompany?title=忘记时间&artist=胡歌&duration=272")
+    r = client.get("/api/kugou/accompany?title=忘记时间&artist=胡歌&duration=272", headers=admin_headers)
     assert r.status_code == 200
     d = r.get_json()["data"]
     assert d["mode"] == "dual_mkv"
-    assert d["url"] == "https://cdn.example/dual.mkv"
+    assert d["url"].startswith("/api/kugou/media/")
     assert d["accompanyTrackIndex"] == 0
     assert d["vocalTrackIndex"] == 1
     assert d["matched"]["hash"] == "HASH_DEMO_01"
+    assert d["matched"]["coverUrl"] is None
 
     # Fallback to dsp_only when KuGou returns no stream
     monkeypatch.setattr(kugou_client, "_kugou_get", lambda *a, **kw: {"status": 0})
-    r2 = client.get("/api/kugou/accompany?hash=UNKNOWN_HASH")
+    r2 = client.get("/api/kugou/accompany?hash=UNKNOWN_HASH", headers=admin_headers)
     assert r2.status_code == 200
     assert r2.get_json()["data"]["mode"] == "dsp_only"
 
 
-def test_kugou_comments_endpoint(client, monkeypatch):
+def test_kugou_comments_endpoint(kugou_bound, app, client, admin_headers, monkeypatch):
+    monkeypatch.setitem(app.config, "KUGOU_MEDIA_ORIGINS", ["https://img.example"])
     monkeypatch.setattr(
         kugou_client,
         "search_songs",
@@ -365,7 +371,7 @@ def test_kugou_comments_endpoint(client, monkeypatch):
             ],
         },
     )
-    res = client.get("/api/kugou/comments?title=忘记时间&artist=胡歌&sort=hot")
+    res = client.get("/api/kugou/comments?title=忘记时间&artist=胡歌&sort=hot", headers=admin_headers)
     assert res.status_code == 200
     d = res.get_json()["data"]
     assert d["count"] == 202342
@@ -374,13 +380,12 @@ def test_kugou_comments_endpoint(client, monkeypatch):
     assert d["list"][0]["content"] == "经典永不过时"
     assert d["list"][0]["location"] == "成都"
     assert d["list"][0]["likeCount"] == 520
-    assert d["list"][0]["images"] == [
-        "https://img.example/pic.jpg",
-        "http://webimg.bssdl.kugou.com/abc.jpg",
-    ]
+    [image] = d["list"][0]["images"]
+    assert image.startswith("/api/kugou/media/")
+    assert d["list"][0]["userAvatar"] is None
 
 
-def test_kugou_comment_replies_endpoint(client, monkeypatch):
+def test_kugou_comment_replies_endpoint(kugou_bound, app, client, admin_headers, monkeypatch):
     monkeypatch.setattr(
         kugou_client,
         "_kugou_get",
@@ -413,7 +418,7 @@ def test_kugou_comment_replies_endpoint(client, monkeypatch):
             ],
         },
     )
-    res = client.get("/api/kugou/comments/replies?specialId=244531&tid=1239390065")
+    res = client.get("/api/kugou/comments/replies?specialId=244531&tid=1239390065", headers=admin_headers)
     assert res.status_code == 200
     d = res.get_json()["data"]
     assert d["count"] == 49
@@ -426,7 +431,7 @@ def test_kugou_comment_replies_endpoint(client, monkeypatch):
     assert d["list"][1]["replyToContent"] == "胡歌已婚"
 
 
-def test_external_sources_bind_test_unbind_and_short_circuit(client, admin_headers, monkeypatch):
+def test_external_sources_bind_test_unbind_and_short_circuit(kugou_owner, app, client, admin_headers, auth_headers, monkeypatch):
     # Test endpoint validates URL and calls kugou_client.test_connection
     bad = client.post("/api/external-sources/kugou/test", json={"baseUrl": "ftp://bad"}, headers=admin_headers)
     assert bad.status_code == 400
@@ -434,7 +439,7 @@ def test_external_sources_bind_test_unbind_and_short_circuit(client, admin_heade
     monkeypatch.setattr(
         kugou_client,
         "test_connection",
-        lambda url, cookies_file=None, real_ip=None: {
+        lambda url: {
             "online": True,
             "hasSessionCookie": True,
             "latencyMs": 14,
@@ -462,14 +467,15 @@ def test_external_sources_bind_test_unbind_and_short_circuit(client, admin_heade
     bound = put_res.get_json()["data"]
     assert bound["bound"] is True
     assert bound["baseUrl"] == "http://127.0.0.1:13500"
-    assert kugou_client.is_kugou_enabled() is True
+    with worker_actor(kugou_owner.id):
+        assert kugou_client.is_kugou_enabled() is True
 
-    # List endpoint exposes baseUrl to admin, hides baseUrl from anonymous users
+    # Only administrators receive provider configuration.
     admin_list = client.get("/api/external-sources?probe=0", headers=admin_headers).get_json()["data"]["list"]
     assert admin_list[0]["baseUrl"] == "http://127.0.0.1:13500"
-    anon_list = client.get("/api/external-sources?probe=0").get_json()["data"]["list"]
-    assert "baseUrl" not in anon_list[0]
-    assert anon_list[0]["bound"] is True
+    assert client.get("/api/external-sources?probe=0").status_code == 401
+    user_list = client.get("/api/external-sources?probe=0", headers=auth_headers).get_json()["data"]["list"]
+    assert user_list == []
 
     # Unbind -> immediately short-circuits search/comments/accompany without any network call!
     del_res = client.delete("/api/external-sources/kugou", headers=admin_headers)
@@ -481,7 +487,8 @@ def test_external_sources_bind_test_unbind_and_short_circuit(client, admin_heade
         raise AssertionError("network should be short-circuited when unbound")
 
     monkeypatch.setattr(kugou_client, "_kugou_get", _fail_if_called)
-    assert kugou_client.search_songs("周杰伦")["list"] == []
-    assert kugou_client.fetch_kugou_lyrics(keyword="稻香") is None
-    assert kugou_client.resolve_accompaniment(title="稻香")["mode"] == "dsp_only"
-    assert kugou_client.fetch_song_comments(title="稻香")["list"] == []
+    with worker_actor(kugou_owner.id):
+        assert kugou_client.search_songs("周杰伦")["list"] == []
+        assert kugou_client.fetch_kugou_lyrics(keyword="稻香") is None
+        assert kugou_client.resolve_accompaniment(title="稻香")["mode"] == "dsp_only"
+        assert kugou_client.fetch_song_comments(title="稻香")["list"] == []

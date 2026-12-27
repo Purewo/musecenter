@@ -11,11 +11,12 @@ globalThis.window = new EventTarget();
 const checks = [];
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
 async function load(path, overlays = false) {
-    const output = await build({ entryPoints: [path], bundle: true, write: false, platform: 'node', format: 'esm', tsconfigRaw: { compilerOptions: { jsx: 'react' } }, plugins: [{ name: 'shell-fixtures', setup(b) {
-        b.onResolve({ filter: /^react$|\/(apiClient|songMetadataUpdates|useSongMetadataUpdates|SongContextMenu|SongInfoModal|ShareModal|MetadataEditModal|ConfirmModal)$/ }, a => ({ path: a.path.split('/').at(-1), namespace: 'fixture' }));
+    const output = await build({ entryPoints: [path], bundle: true, write: false, platform: 'node', format: 'esm', loader: { '.css': 'empty' }, tsconfigRaw: { compilerOptions: { jsx: 'react' } }, plugins: [{ name: 'shell-fixtures', setup(b) {
+        b.onResolve({ filter: /^react$|\/(apiClient|songMetadataUpdates|useSongMetadataUpdates|SongContextMenu|SongInfoModal|ShareModal|MetadataEditModal|ConfirmModal|SettingsModal|SettingsNavigationContext)$/ }, a => ({ path: a.path.split('/').at(-1), namespace: 'fixture' }));
         b.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({ loader: 'js', contents: {
             react: overlays ? 'export default globalThis.__shellReact;' : 'export const useState=(...a)=>globalThis.__shellHooks.state(...a),useRef=(...a)=>globalThis.__shellHooks.ref(...a),useEffect=(...a)=>globalThis.__shellHooks.effect(...a);',
             apiClient: 'export const TOKEN_KEY="fixture";export const getBackendBaseUrl=()=>"/api";export const apiClient={getAlbumDetail:(...a)=>globalThis.__shellAPI(...a)};export const mapApiSongToSong=x=>x;export const resolveFileUrl=x=>x||"";',
+            SettingsNavigationContext: 'export const useSettingsNavigation=()=>globalThis.__shellSettings;',
             songMetadataUpdates: 'export const songMetadataUpdates={getContext:()=>globalThis.__shellContext,reconcile:x=>globalThis.__shellReconcile(x)};',
             useSongMetadataUpdates: 'export const useSongMetadataUpdates=fn=>{globalThis.__shellMetadata=fn;};',
         }[path] || `export const ${path}=props=>{globalThis.__shellRendered['${path}']=props;return globalThis.__shellReact.createElement('span',null,'${path}');};` }));
@@ -57,13 +58,15 @@ try {
     globalThis.__shellReact = React;
     const { AppOverlays } = await load('components/app/AppOverlays.tsx', true);
     for (const mobile of [false, true]) {
-        globalThis.__shellRendered = {}; let closed = false;
+        globalThis.__shellRendered = {}; let closed = false, settingsClosed = false;
+        globalThis.__shellSettings = { isSettingsOpen: true, onCloseSettings() { settingsClosed = true; } };
         const props = { overlays: { ...o, contextMenu: { isOpen: true, song: { id: '1' }, x: 2, y: 3 }, setContextMenu() { closed = true; } }, generation: 1, isMobile: mobile, player: {}, syncWithFavorites: x => x, showToast() {}, downloads: {}, playlists: { playlists: [] }, openCreateModal() {}, currentView: 'HOME', activePlaylistId: null, webDavLibrary: {}, handleToggleLike() {}, handlePlaySong() {}, deletePlaylistState: { isOpen: false }, closeModals() {}, executeDeletePlaylist() {} };
         const markup = renderToStaticMarkup(React.createElement(AppOverlays, props)); assert.match(markup, /SongContextMenu/); assert.equal(globalThis.__shellRendered.SongContextMenu.isMobile, mobile); globalThis.__shellRendered.SongContextMenu.onClose(); assert.equal(closed, true);
+        assert.match(markup, /SettingsModal/); globalThis.__shellRendered.SettingsModal.onClose(); assert.equal(settingsClosed, true);
     }
     checks.push('one real overlay renderer preserves desktop and mobile callbacks under static SSR');
     console.log(JSON.stringify({ passed: checks.length, checks, browser_started: false, listeners_started: false, scope: 'Production hooks with deterministic React-hook/API fixtures and production overlay JSX with static SSR leaf fixtures; no DOM or live API' }));
 } finally {
     Server.prototype.listen = listen; globalThis.window = savedWindow; globalThis.localStorage = savedStorage;
-    for (const key of ['__shellHooks','__shellAPI','__shellContext','__shellReconcile','__shellMetadata','__shellReact','__shellRendered']) delete globalThis[key];
+    for (const key of ['__shellHooks','__shellAPI','__shellContext','__shellReconcile','__shellMetadata','__shellSettings','__shellReact','__shellRendered']) delete globalThis[key];
 }

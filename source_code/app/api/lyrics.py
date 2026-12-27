@@ -15,7 +15,7 @@ bp = Blueprint('lyrics', __name__, url_prefix='/api/lyrics')
 def _read(song):
     try:
         version = lyrics_version(song)
-        result = read_song_lyrics(song)
+        result = read_song_lyrics(song, private_provider=True)
         if isinstance(song, MediaFile):
             db.session.refresh(song)
             if lyrics_version(song) != version:
@@ -35,6 +35,7 @@ def _read(song):
 @bp.after_request
 def no_store(response):
     response.headers['Cache-Control'] = 'no-store'
+    response.vary.add('Authorization')
     return response
 
 

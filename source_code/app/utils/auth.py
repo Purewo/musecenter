@@ -43,7 +43,6 @@ def load_current_user() -> None:
         return
 
     user_id = payload.get('sub')
-    role = payload.get('role') or 'user'
     if not user_id:
         g.auth_error = 'missing_sub'
         return
@@ -51,10 +50,11 @@ def load_current_user() -> None:
     from app.extensions import db
     from app.models.user import User
     db_user = db.session.get(User, user_id)
-    if db_user and not db_user.is_active:
-        g.auth_error = 'user_disabled'
+    if not db_user or not db_user.is_active:
+        g.auth_error = 'user_inactive'
         return
 
+    role = db_user.role or 'user'
     g.user = {'id': user_id, 'role': role, 'is_anonymous': False}
 
 

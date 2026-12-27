@@ -1,0 +1,2334 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "MuseCenter Web upgrade API",
+    "version": "1.0.0",
+    "description": "Companion to the historical API snapshots. Paths are relative to /api. Admin operations require the account's current server-side role."
+  },
+  "servers": [
+    {
+      "url": "/api"
+    }
+  ],
+  "security": [
+    {
+      "BearerAuth": []
+    }
+  ],
+  "paths": {
+    "/external-sources": {
+      "get": {
+        "summary": "List external providers available to the current account",
+        "description": "Returns an empty list for accounts other than the configured KuGou owner. Only the owner with the current admin role can see or probe the configured endpoint.",
+        "x-required-role": "user",
+        "parameters": [
+          {
+            "name": "probe",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0",
+                "1"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 20000
+                    },
+                    "message": { "type": "string" },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "list": {
+                          "type": "array",
+                          "items": { "$ref": "#/components/schemas/Provider" }
+                        }
+                      },
+                      "required": [
+                        "list"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Login required",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/external-sources/{provider}/test": {
+      "post": {
+        "summary": "Probe the operator-configured provider address",
+        "x-required-role": "admin",
+        "x-kugou-owner-required": true,
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "kugou"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "baseUrl": { "type": "string" },
+                  "enabled": { "type": "boolean" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 20000
+                    },
+                    "message": { "type": "string" },
+                    "data": { "$ref": "#/components/schemas/ProviderProbe" }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "401": {
+            "description": "Login required",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "Access or capability denied",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/external-sources/{provider}": {
+      "put": {
+        "summary": "Bind or disable the provider",
+        "x-required-role": "admin",
+        "x-kugou-owner-required": true,
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "kugou"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "baseUrl": { "type": "string" },
+                  "enabled": { "type": "boolean" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 20000
+                    },
+                    "message": { "type": "string" },
+                    "data": { "$ref": "#/components/schemas/Provider" }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "401": {
+            "description": "Login required",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "Access or capability denied",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Disable the provider",
+        "x-required-role": "admin",
+        "x-kugou-owner-required": true,
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "kugou"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 20000
+                    },
+                    "message": { "type": "string" },
+                    "data": { "$ref": "#/components/schemas/Provider" }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "401": {
+            "description": "Login required",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "Access or capability denied",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/kugou/status": {
+      "get": {
+        "summary": "Get provider and account capabilities",
+        "description": "Non-owners receive disabled capabilities without a provider probe.",
+        "x-required-role": "user",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 20000
+                    },
+                    "message": { "type": "string" },
+                    "data": { "$ref": "#/components/schemas/KugouStatus" }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Login required",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/kugou/search": {
+      "get": {
+        "summary": "Search the external catalog",
+        "description": "Media references are relative MuseCenter paths. Retrieve them using the current owner Bearer token.",
+        "x-required-role": "user",
+        "x-kugou-owner-required": true,
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "keywords",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "integer" }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "integer" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 20000
+                    },
+                    "message": { "type": "string" },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "list": {
+                          "type": "array",
+                          "items": { "$ref": "#/components/schemas/Track" }
+                        },
+                        "pagination": { "$ref": "#/components/schemas/Pagination" }
+                      }
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "401": {
+            "description": "Login required",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream unavailable",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/kugou/media/{token}": {
+      "get": {
+        "summary": "Read audio or artwork selected by a KuGou business operation",
+        "description": "Requires the current owner Bearer token and a valid media reference. The response is private and cannot be cached.",
+        "x-kugou-owner-required": true,
+        "parameters": [
+          { "name": "token", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "Range", "in": "header", "schema": { "type": "string" }, "description": "Single byte range for audio." }
+        ],
+        "responses": {
+          "200": { "description": "Audio or image", "content": { "application/octet-stream": { "schema": { "type": "string", "format": "binary" } } } },
+          "206": { "description": "Partial audio response", "content": { "application/octet-stream": { "schema": { "type": "string", "format": "binary" } } } },
+          "400": { "description": "Invalid request" },
+          "401": { "description": "Login required" },
+          "403": { "description": "Account is not the configured owner" },
+          "404": { "description": "Unknown or expired reference, or binding no longer available" },
+          "416": { "description": "Invalid or unsatisfiable byte range" },
+          "502": { "description": "Media unavailable" }
+        }
+      }
+    },
+    "/kugou/preview": {
+      "get": {
+        "summary": "Resolve an audition URL and track permission hint",
+        "description": "Media references are relative MuseCenter paths. Retrieve them using the current owner Bearer token.",
+        "x-required-role": "user",
+        "x-kugou-owner-required": true,
+        "parameters": [
+          {
+            "name": "hash",
+            "in": "query",
+            "required": true,
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "albumId",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "albumAudioId",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "duration",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "integer" }
+          },
+          {
+            "name": "quality",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 20000
+                    },
+                    "message": { "type": "string" },
+                    "data": { "$ref": "#/components/schemas/Preview" }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "401": {
+            "description": "Login required",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream unavailable",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/kugou/accompany": {
+      "get": {
+        "summary": "Resolve available accompaniment modes",
+        "description": "Media references are relative MuseCenter paths. Retrieve them using the current owner Bearer token.",
+        "x-required-role": "user",
+        "x-kugou-owner-required": true,
+        "parameters": [
+          {
+            "name": "hash",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "albumId",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "albumAudioId",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "title",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "artist",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "duration",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "integer" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 20000
+                    },
+                    "message": { "type": "string" },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "mode": {
+                          "type": "string",
+                          "enum": [
+                            "dual_mkv",
+                            "accompany_only",
+                            "dsp_only"
+                          ]
+                        },
+                        "url": { "type": ["string", "null"] },
+                        "backupUrls": {
+                          "type": "array",
+                          "items": { "type": "string" }
+                        },
+                        "label": { "type": "string" },
+                        "matched": { "type": ["object", "null"] },
+                        "ext": { "type": "string" },
+                        "accompanyTrackIndex": { "type": "integer" },
+                        "vocalTrackIndex": { "type": "integer" },
+                        "duration": { "type": "integer" },
+                        "fileSize": { "type": "integer" }
+                      }
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "401": {
+            "description": "Login required",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream unavailable",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/kugou/comments": {
+      "get": {
+        "summary": "Read track comments",
+        "description": "Media references are relative MuseCenter paths. Retrieve them using the current owner Bearer token.",
+        "x-required-role": "user",
+        "x-kugou-owner-required": true,
+        "parameters": [
+          {
+            "name": "hash",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "albumAudioId",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "mixsongid",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "title",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "artist",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "integer" }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "integer" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 20000
+                    },
+                    "message": { "type": "string" },
+                    "data": { "$ref": "#/components/schemas/CommentPage" }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "401": {
+            "description": "Login required",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream unavailable",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/kugou/comments/replies": {
+      "get": {
+        "summary": "Read threaded replies",
+        "description": "Media references are relative MuseCenter paths. Retrieve them using the current owner Bearer token.",
+        "x-required-role": "user",
+        "x-kugou-owner-required": true,
+        "parameters": [
+          {
+            "name": "specialId",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "special_id",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "tid",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "commentId",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "albumAudioId",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "mixsongid",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "code",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "integer" }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "integer" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 20000
+                    },
+                    "message": { "type": "string" },
+                    "data": { "$ref": "#/components/schemas/CommentPage" }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "401": {
+            "description": "Login required",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream unavailable",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/kugou/transfer": {
+      "post": {
+        "summary": "Queue single or batch transfers. Each task requires a provider grant before fetching bytes.",
+        "x-required-role": "admin",
+        "x-kugou-owner-required": true,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  { "$ref": "#/components/schemas/TransferItem" },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "items": {
+                        "type": "array",
+                        "items": { "$ref": "#/components/schemas/TransferItem" },
+                        "minItems": 1
+                      },
+                      "sourceId": { "type": "string" },
+                      "targetPath": { "type": "string" },
+                      "quality": { "type": "string" },
+                      "autoLyrics": { "type": "boolean" }
+                    },
+                    "required": [
+                      "items"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 20000
+                    },
+                    "message": { "type": "string" },
+                    "data": {
+                      "oneOf": [
+                        { "$ref": "#/components/schemas/TransferTask" },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "tasks": {
+                              "type": "array",
+                              "items": { "$ref": "#/components/schemas/TransferTask" }
+                            },
+                            "errors": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "title": { "type": ["string", "null"] },
+                                  "error": { "type": "string" }
+                                },
+                                "required": [
+                                  "error"
+                                ]
+                              }
+                            }
+                          },
+                          "required": [
+                            "tasks",
+                            "errors"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "401": {
+            "description": "Login required",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "Access or capability denied",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/kugou/transfers": {
+      "get": {
+        "summary": "List tasks created by the calling administrator",
+        "x-required-role": "admin",
+        "x-kugou-owner-required": true,
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "integer" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 20000
+                    },
+                    "message": { "type": "string" },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "list": {
+                          "type": "array",
+                          "items": { "$ref": "#/components/schemas/TransferTask" }
+                        }
+                      },
+                      "required": [
+                        "list"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "401": {
+            "description": "Login required",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "Access or capability denied",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/kugou/transfers/{taskId}": {
+      "delete": {
+        "summary": "Remove a finished task record owned by the caller",
+        "x-required-role": "admin",
+        "x-kugou-owner-required": true,
+        "parameters": [
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 20000
+                    },
+                    "message": { "type": "string" },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": { "type": "string" }
+                      }
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Login required",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "Access or capability denied",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource unavailable",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "409": {
+            "description": "Task already running",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/library/songs/{songId}/scrape": {
+      "post": {
+        "summary": "Preview or apply metadata updates to one library song",
+        "x-required-role": "admin",
+        "parameters": [
+          {
+            "name": "songId",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "integer" }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "fill_missing",
+                      "overwrite"
+                    ]
+                  },
+                  "includeCover": { "type": "boolean" },
+                  "includeLyrics": { "type": "boolean" },
+                  "dryRun": { "type": "boolean" },
+                  "candidate": { "type": "object" },
+                  "overwriteManualCover": { "type": "boolean" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 20000
+                    },
+                    "message": { "type": "string" },
+                    "data": { "$ref": "#/components/schemas/ScrapeResult" }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "401": {
+            "description": "Login required",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "Access or capability denied",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource unavailable",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream unavailable",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/library/scrape/directories": {
+      "get": {
+        "summary": "List indexed source directories and missing metadata counts",
+        "x-required-role": "admin",
+        "x-kugou-owner-required": true,
+        "parameters": [
+          {
+            "name": "sourceId",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 20000
+                    },
+                    "message": { "type": "string" },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "list": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "sourceId": { "type": "string" },
+                              "sourceName": { "type": "string" },
+                              "path": { "type": "string" },
+                              "songCount": { "type": "integer" },
+                              "missingMetaCount": { "type": "integer" }
+                            }
+                          }
+                        }
+                      },
+                      "required": [
+                        "list"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Login required",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "Access or capability denied",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/library/scrape/status": {
+      "get": {
+        "summary": "Read batch progress. Directory and item fields are redacted for ordinary users.",
+        "x-required-role": "user",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 20000
+                    },
+                    "message": { "type": "string" },
+                    "data": { "$ref": "#/components/schemas/ScrapeState" }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Login required",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/library/actions/scrape": {
+      "post": {
+        "summary": "Start a batch scoped to a source or selected song IDs",
+        "x-required-role": "admin",
+        "x-kugou-owner-required": true,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "sourceId": { "type": "string" },
+                  "targetPath": { "type": "string" },
+                  "songIds": {
+                    "type": "array",
+                    "items": {
+                      "type": [
+                        "string",
+                        "integer"
+                      ]
+                    }
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "fill_missing",
+                      "overwrite"
+                    ]
+                  },
+                  "includeCover": { "type": "boolean" },
+                  "includeLyrics": { "type": "boolean" }
+                },
+                "anyOf": [
+                  {
+                    "required": [
+                      "sourceId"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "songIds"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 20000
+                    },
+                    "message": { "type": "string" },
+                    "data": { "$ref": "#/components/schemas/ScrapeState" }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "401": {
+            "description": "Login required",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "Access or capability denied",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "409": {
+            "description": "Task already running",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/library/actions/scrape/stop": {
+      "post": {
+        "summary": "Request the running batch to stop",
+        "x-required-role": "admin",
+        "x-kugou-owner-required": true,
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 20000
+                    },
+                    "message": { "type": "string" },
+                    "data": { "type": "null" }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "401": {
+            "description": "Login required",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "Access or capability denied",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/storage/browse": {
+      "post": {
+        "summary": "Browse folders in a saved WebDAV source using its server-side configuration",
+        "x-required-role": "admin",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "sourceId": { "type": "string" },
+                  "targetPath": {
+                    "type": "string",
+                    "default": "/"
+                  }
+                },
+                "required": [
+                  "sourceId"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 20000
+                    },
+                    "message": { "type": "string" },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": { "type": "string" },
+                          "path": { "type": "string" },
+                          "type": {
+                            "const": "dir"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "path",
+                          "type"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "401": {
+            "description": "Login required",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "Access or capability denied",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource unavailable",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream unavailable",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/user/profile": {
+      "get": {
+        "summary": "Read the caller profile or the legacy guest profile",
+        "security": [{}, { "BearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 20000
+                    },
+                    "message": { "type": "string" },
+                    "data": { "$ref": "#/components/schemas/Profile" }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Update the caller's nickname",
+        "x-required-role": "user",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "nickname": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 32
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 20000
+                    },
+                    "message": { "type": "string" },
+                    "data": { "$ref": "#/components/schemas/ProfileMutation" }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "401": {
+            "description": "Login required",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "summary": "Update the caller's nickname",
+        "x-required-role": "user",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "nickname": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 32
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 20000
+                    },
+                    "message": { "type": "string" },
+                    "data": { "$ref": "#/components/schemas/ProfileMutation" }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "401": {
+            "description": "Login required",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/user/avatar": {
+      "post": {
+        "summary": "Replace the caller's avatar",
+        "x-required-role": "user",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "avatar": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                },
+                "anyOf": [
+                  {
+                    "required": [
+                      "file"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "avatar"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 20000
+                    },
+                    "message": { "type": "string" },
+                    "data": { "$ref": "#/components/schemas/ProfileMutation" }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "401": {
+            "description": "Login required",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/me": {
+      "get": {
+        "summary": "Read the signed-in account",
+        "x-required-role": "user",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 20000
+                    },
+                    "message": { "type": "string" },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "user": { "$ref": "#/components/schemas/Profile" }
+                      }
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Login required",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/shares/{token}": {
+      "get": {
+        "summary": "Read public single-song share information",
+        "security": [],
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "songId",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 20000
+                    },
+                    "message": { "type": "string" },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "sharer": {
+                          "type": "object",
+                          "properties": {
+                            "nickname": { "type": ["string", "null"] },
+                            "avatarUrl": { "type": ["string", "null"] }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "403": {
+            "description": "Invalid share grant",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource unavailable",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "410": {
+            "description": "Share expired or revoked",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer" },
+          "message": { "type": "string" },
+          "data": { "type": "null" }
+        },
+        "required": [
+          "code",
+          "message",
+          "data"
+        ]
+      },
+      "Pagination": {
+        "type": "object",
+        "properties": {
+          "page": { "type": "integer" },
+          "pageSize": { "type": "integer" },
+          "total": { "type": "integer" },
+          "hasNextPage": { "type": "boolean" }
+        }
+      },
+      "ProviderProbe": {
+        "type": "object",
+        "properties": {
+          "online": { "type": "boolean" },
+          "latencyMs": { "type": ["integer", "null"] },
+          "hasSessionCookie": { "type": "boolean" },
+          "error": { "type": ["string", "null"] },
+          "baseUrl": { "type": "string" }
+        }
+      },
+      "Provider": {
+        "type": "object",
+        "properties": {
+          "provider": { "type": "string" },
+          "name": { "type": "string" },
+          "subtitle": { "type": "string" },
+          "bound": { "type": "boolean" },
+          "enabled": { "type": "boolean" },
+          "online": { "type": "boolean" },
+          "latencyMs": { "type": ["integer", "null"] },
+          "hasSessionCookie": { "type": "boolean" },
+          "error": { "type": ["string", "null"] },
+          "baseUrl": { "type": "string" },
+          "defaultBaseUrl": { "type": "string" }
+        }
+      },
+      "KugouStatus": {
+        "type": "object",
+        "properties": {
+          "enabled": { "type": "boolean" },
+          "bound": { "type": "boolean" },
+          "online": { "type": "boolean" },
+          "latencyMs": { "type": ["integer", "null"] },
+          "hasSessionCookie": { "type": "boolean" },
+          "error": { "type": ["string", "null"] },
+          "baseUrl": { "type": "string" },
+          "defaultQuality": { "type": "string" },
+          "qualityFallback": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "qualityLabels": {
+            "type": "object",
+            "additionalProperties": { "type": "string" }
+          },
+          "writableSources": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "name": { "type": "string" },
+                "type": { "type": "string" },
+                "status": { "type": ["string", "null"] }
+              }
+            }
+          },
+          "defaultTargetPath": { "type": "string" },
+          "capabilities": {
+            "type": "object",
+            "properties": {
+              "canPreview": { "type": "boolean" },
+              "canTransfer": { "type": "boolean" },
+              "transferReason": {
+                "enum": [
+                  null,
+                  "ADMIN_REQUIRED",
+                  "TRANSFER_DISABLED",
+                  "PROVIDER_UNBOUND",
+                  "NO_WRITABLE_SOURCE"
+                ]
+              }
+            },
+            "required": [
+              "canPreview",
+              "canTransfer",
+              "transferReason"
+            ]
+          }
+        }
+      },
+      "Track": {
+        "type": "object",
+        "properties": {
+          "hash": { "type": "string" },
+          "title": { "type": "string" },
+          "artist": { "type": "string" },
+          "album": { "type": "string" },
+          "albumId": { "type": ["string", "null"] },
+          "albumAudioId": { "type": ["string", "null"] },
+          "coverUrl": { "type": ["string", "null"] },
+          "coverUrlHd": { "type": ["string", "null"] },
+          "duration": { "type": "integer" },
+          "availableQualities": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "bestQuality": { "type": "string" },
+          "bestQualityLabel": { "type": "string" },
+          "privilege": { "type": "integer" }
+        }
+      },
+      "Preview": {
+        "type": "object",
+        "properties": {
+          "url": { "type": "string" },
+          "backupUrls": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "ext": { "type": "string" },
+          "quality": { "type": "string" },
+          "qualityLabel": { "type": "string" },
+          "fileSize": { "type": "integer" },
+          "bitRate": { "type": "integer" },
+          "duration": { "type": "integer" },
+          "isTrial": { "type": "boolean" },
+          "downloadAllowed": { "type": "boolean" }
+        }
+      },
+      "CommentPage": {
+        "type": "object",
+        "properties": {
+          "count": { "type": "integer" },
+          "strCount": { "type": "string" },
+          "sort": { "type": "string" },
+          "page": { "type": "integer" },
+          "hasMore": { "type": "boolean" },
+          "list": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "specialChildId": { "type": "string" },
+                "commentCode": { "type": "string" },
+                "content": { "type": "string" },
+                "userName": { "type": "string" },
+                "userAvatar": { "type": ["string", "null"] },
+                "likeCount": { "type": "integer" },
+                "replyCount": { "type": "integer" },
+                "images": {
+                  "type": "array",
+                  "items": { "type": "string" }
+                },
+                "addTime": { "type": "string" },
+                "location": { "type": "string" },
+                "replyToUser": { "type": ["string", "null"] },
+                "replyToContent": { "type": ["string", "null"] }
+              }
+            }
+          },
+          "matched": { "type": ["object", "null"] }
+        }
+      },
+      "TransferItem": {
+        "type": "object",
+        "properties": {
+          "hash": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "title": { "type": "string" },
+          "artist": { "type": "string" },
+          "album": { "type": "string" },
+          "albumId": { "type": "string" },
+          "albumAudioId": { "type": "string" },
+          "year": { "type": "string" },
+          "duration": { "type": "integer" },
+          "coverUrl": { "type": "string" },
+          "coverUrlHd": { "type": "string" },
+          "quality": { "type": "string" },
+          "sourceId": { "type": "string" },
+          "targetPath": { "type": "string" },
+          "autoLyrics": { "type": "boolean" }
+        },
+        "required": [
+          "hash"
+        ]
+      },
+      "TransferTask": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "downloading",
+              "tagging",
+              "uploading",
+              "completed",
+              "failed"
+            ]
+          },
+          "progress": { "type": "integer" },
+          "stageMessage": { "type": "string" },
+          "hash": { "type": "string" },
+          "albumId": { "type": ["string", "null"] },
+          "albumAudioId": { "type": ["string", "null"] },
+          "title": { "type": "string" },
+          "artist": { "type": "string" },
+          "album": { "type": "string" },
+          "year": { "type": ["string", "null"] },
+          "duration": { "type": "integer" },
+          "coverUrl": { "type": ["string", "null"] },
+          "requestedQuality": { "type": "string" },
+          "resolvedQuality": { "type": ["string", "null"] },
+          "resolvedExt": { "type": ["string", "null"] },
+          "fileSize": { "type": "integer" },
+          "sourceId": { "type": "string" },
+          "sourceName": { "type": "string" },
+          "targetPath": { "type": "string" },
+          "filename": { "type": ["string", "null"] },
+          "songId": { "type": ["string", "null"] },
+          "actor": { "type": "string" },
+          "error": { "type": ["string", "null"] },
+          "createdAt": { "type": ["string", "null"] },
+          "updatedAt": { "type": ["string", "null"] }
+        }
+      },
+      "ScrapeState": {
+        "type": "object",
+        "properties": {
+          "isScraping": { "type": "boolean" },
+          "mode": { "type": "string" },
+          "sourceId": { "type": ["string", "null"] },
+          "targetPath": { "type": ["string", "null"] },
+          "currentSongId": { "type": ["string", "null"] },
+          "currentSongTitle": { "type": "string" },
+          "totalCount": { "type": "integer" },
+          "processedCount": { "type": "integer" },
+          "updatedCount": { "type": "integer" },
+          "skippedCount": { "type": "integer" },
+          "failedCount": { "type": "integer" },
+          "stopRequested": { "type": "boolean" },
+          "errors": {
+            "type": "array",
+            "items": {}
+          },
+          "recentResults": {
+            "type": "array",
+            "items": { "type": "object" }
+          },
+          "startedAt": { "type": ["number", "null"] },
+          "lastUpdatedAt": { "type": ["number", "null"] }
+        }
+      },
+      "ScrapeResult": {
+        "type": "object",
+        "properties": {
+          "status": { "type": "string" },
+          "songId": { "type": "string" },
+          "query": { "type": "string" },
+          "candidates": {
+            "type": "array",
+            "items": { "type": "object" }
+          },
+          "matched": { "type": ["object", "null"] },
+          "previewPatch": { "type": "object" },
+          "willUpdateCover": { "type": "boolean" },
+          "previewCoverUrl": { "type": ["string", "null"] },
+          "changed": { "type": "object" },
+          "coverUpdated": { "type": "boolean" },
+          "lyricsUpdated": { "type": "boolean" },
+          "song": { "type": "object" }
+        }
+      },
+      "Profile": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "username": { "type": ["string", "null"] },
+          "nickname": { "type": ["string", "null"] },
+          "role": { "type": "string" },
+          "vipLevel": { "type": "integer" },
+          "avatarUrl": { "type": ["string", "null"] },
+          "roles": {
+            "type": "array",
+            "items": { "type": "string" }
+          }
+        }
+      },
+      "ProfileMutation": {
+        "allOf": [
+          { "$ref": "#/components/schemas/Profile" },
+          {
+            "type": "object",
+            "properties": {
+              "user": { "$ref": "#/components/schemas/Profile" }
+            },
+            "required": [
+              "user"
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

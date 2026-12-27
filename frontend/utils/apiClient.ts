@@ -31,11 +31,17 @@ import { notifyCollectionsChanged, notifySessionChanged } from './profileEvents'
 import { songMetadataUpdates } from './songMetadataUpdates';
 import { metadataSongId, metadataEditorBody } from './metadataEditor';
 
+import { createWebUpgradeApi } from './webUpgradeApi';
+import { isKugouMediaPath } from './kugouMediaPath';
+import type { KugouTrackRef, UserProfile } from '../webUpgradeTypes';
+
 // Use the same-origin API in production; Nginx forwards /api/ to Gunicorn.
 let BACKEND_BASE_URL = '/api';
+let sessionEpoch = 0;
 
 export const getBackendBaseUrl = () => BACKEND_BASE_URL;
 export const setBackendBaseUrl = (url: string) => {
+    sessionEpoch++;
     BACKEND_BASE_URL = url.replace(/\/$/, '');
     lyricsCache.clear(); lyricsState.reset();
     songMetadataUpdates.reset();
@@ -96,6 +102,7 @@ export const resolveFileUrl = (url?: string | null): string => {
 
 export const TOKEN_KEY = 'sonicmusic.token';
 export const setAuthToken = (token: string | null) => {
+    sessionEpoch++;
     if (token) localStorage.setItem(TOKEN_KEY, token);
     else localStorage.removeItem(TOKEN_KEY);
     lyricsCache.clear(); lyricsState.reset();
@@ -103,8 +110,52 @@ export const setAuthToken = (token: string | null) => {
     notifySessionChanged();
 };
 
+export async function fetchKugouMedia(path: string, kind: 'audio' | 'image', signal: AbortSignal): Promise<Blob> {
+    if (!isKugouMediaPath(path)) throw new ApiError('Invalid KuGou media path', 0, undefined, 'contract');
+    const backend = BACKEND_BASE_URL;
+    const epoch = sessionEpoch;
+    const token = localStorage.getItem(TOKEN_KEY);
+    if (!token) throw new ApiError('KuGou media requires login', 401);
+    signal.throwIfAborted();
+    const response = await fetch(backend + path.slice('/api'.length), {
+        headers: { Authorization: 'Bearer ' + token },
+        credentials: 'omit', cache: 'no-store', redirect: 'error', signal,
+    });
+    const mime = response.headers.get('Content-Type')?.split(';')[0].toLowerCase() ?? '';
+    const limit = (kind === 'image' ? 8 : 64) * 1024 * 1024;
+    if (!response.ok || !response.body || Number(response.headers.get('Content-Length')) > limit ||
+        (kind === 'image' && !['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(mime))) {
+        await response.body?.cancel();
+        throw new ApiError('KuGou media unavailable', response.ok ? 0 : response.status);
+    }
+    const reader = response.body.getReader();
+    const chunks: ArrayBuffer[] = [];
+    let size = 0;
+    try {
+        for (;;) {
+            signal.throwIfAborted();
+            const { value, done } = await reader.read();
+            if (done) break;
+            size += value.byteLength;
+            if (size > limit) throw new ApiError('KuGou media exceeds the playback size limit', 413);
+            chunks.push(value.slice().buffer);
+        }
+    } finally {
+        await reader.cancel().catch(() => {});
+        reader.releaseLock();
+    }
+    signal.throwIfAborted();
+    if (epoch !== sessionEpoch || token !== localStorage.getItem(TOKEN_KEY) || backend !== BACKEND_BASE_URL) {
+        throw new ApiError('Account or backend changed; stale response ignored', 0, undefined, 'stale');
+    }
+    if (!size) throw new ApiError('Empty KuGou media', 0, undefined, 'contract');
+    return new Blob(chunks, { type: mime });
+}
+
 async function apiFetch<T>(endpoint: string, options: RequestInit = {}, baseUrl = BACKEND_BASE_URL, requireEnvelope = false): Promise<T> {
     const requestBackend = BACKEND_BASE_URL;
+    const epoch = sessionEpoch;
+    options.signal?.throwIfAborted();
     const url = `${baseUrl}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
 
     // Add default headers
@@ -131,6 +182,7 @@ async function apiFetch<T>(endpoint: string, options: RequestInit = {}, baseUrl 
     try {
         result = await response.json();
     } catch {
+        options.signal?.throwIfAborted();
         if (!response.ok) {
             throw new ApiError(`API Error: ${response.status} ${response.statusText}`, response.status);
         }
@@ -138,7 +190,8 @@ async function apiFetch<T>(endpoint: string, options: RequestInit = {}, baseUrl 
     }
 
     // An old request may not expire a new account or emit its mutation events.
-    if (token !== localStorage.getItem(TOKEN_KEY) || requestBackend !== BACKEND_BASE_URL) {
+    options.signal?.throwIfAborted();
+    if (epoch !== sessionEpoch || token !== localStorage.getItem(TOKEN_KEY) || requestBackend !== BACKEND_BASE_URL) {
         throw new ApiError('Account or backend changed; stale response ignored', 0, undefined, 'stale');
     }
     if (requireEnvelope && (!result || typeof result !== 'object' || typeof result.code !== 'number' || !('data' in result))) {
@@ -148,6 +201,7 @@ async function apiFetch<T>(endpoint: string, options: RequestInit = {}, baseUrl 
     // Auto-unwrap standard response wrapper
     if (result && typeof result === 'object' && 'code' in result) {
         if (result.code === 41001) {
+            sessionEpoch++;
             localStorage.removeItem(TOKEN_KEY);
             lyricsCache.clear(); lyricsState.reset();
             songMetadataUpdates.reset();
@@ -184,12 +238,34 @@ async function apiFetch<T>(endpoint: string, options: RequestInit = {}, baseUrl 
 
 // Lyrics Cache
 const lyricsCache = new Map<string, Promise<any>>();
+function invalidateSongLyrics(id: string) {
+    lyricsCache.delete(id);
+    lyricsState.invalidate(id);
+}
 if (typeof window !== 'undefined') window.addEventListener('storage', event => {
-    if (event.key === TOKEN_KEY || event.key === null) { lyricsCache.clear(); lyricsState.reset(); }
+    if (event.key === TOKEN_KEY || event.key === null) { sessionEpoch++; lyricsCache.clear(); lyricsState.reset(); }
 });
 
 
+const upgradeApi = createWebUpgradeApi((path, init) => apiFetch(path, init, undefined, true));
+
 export const apiClient = {
+    ...upgradeApi,
+    applySongScrape: async (...args: Parameters<typeof upgradeApi.applySongScrape>) => {
+        const context = songMetadataUpdates.getContext();
+        const result = await upgradeApi.applySongScrape(...args);
+        if (result.status === 'updated') {
+            const id = String(result.song.id);
+            songMetadataUpdates.publish({ ...result.song, id }, resolveFileUrl(result.song.coverUrl), context);
+            // Inferred lyrics can also change after a metadata-only write.
+            invalidateSongLyrics(id);
+        }
+        return result;
+    },
+    getKugouLyrics: (track: KugouTrackRef, title: string, artist: string, signal?: AbortSignal) => {
+        const params = new URLSearchParams({ hash: track.hash, trackName: title, artist, duration: String(Math.round(track.duration || 0)) });
+        return apiFetch<LyricsData>('/lyrics/search?' + params, { signal, cache: 'no-store' }, undefined, true);
+    },
     // Authenticated account history; never use browser history or demo fallbacks.
     getSearchHistory: (signal?: AbortSignal) =>
         apiFetch<import('./searchHistory').SearchHistoryData>('/user/search-history', { signal, cache: 'no-store' }, undefined, true),
@@ -218,7 +294,7 @@ export const apiClient = {
         window.dispatchEvent(new CustomEvent('auth:expired'));
         return request;
     },
-    getMe: (signal?: AbortSignal) => apiFetch<{ user: { id: string; username?: string; nickname?: string; vipLevel?: number; role?: string } }>('/auth/me', { signal, cache: 'no-store' }),
+    getMe: (signal?: AbortSignal) => apiFetch<{ user: Pick<UserProfile, 'id'> & Partial<UserProfile> & { username?: string } }>('/auth/me', { signal, cache: 'no-store' }),
 
     // --- Library ---
     scanLibrary: () => apiFetch<void>('/library/actions/scan', { method: 'POST' }),
@@ -281,10 +357,13 @@ export const apiClient = {
     // --- Media Editing (v3.6.9 + v3.7.0) ---
     getSongMetadataEditor: (id: string, signal?: AbortSignal) =>
         apiFetch<SongMetadataEditorData>(`/library/songs/${metadataSongId(id)}/metadata-editor`, { signal, cache: 'no-store' }),
-    saveSongMetadataEditor: (id: string, save: SongMetadataSave, signal?: AbortSignal) =>
-        apiFetch<SongMetadataEditorData>(`/library/songs/${metadataSongId(id)}/metadata-editor`, {
+    saveSongMetadataEditor: async (id: string, save: SongMetadataSave, signal?: AbortSignal) => {
+        const result = await apiFetch<SongMetadataEditorData>(`/library/songs/${metadataSongId(id)}/metadata-editor`, {
             method: 'PUT', body: metadataEditorBody(save), signal, cache: 'no-store',
-        }),
+        });
+        if (save.patch.title !== undefined || save.patch.artist !== undefined) invalidateSongLyrics(id);
+        return result;
+    },
     updateSongMetadata: (id: string, patch: any) =>
         apiFetch<any>(`/library/songs/${id}/metadata`, {
             method: 'PATCH',
@@ -325,15 +404,14 @@ export const apiClient = {
         const data = await apiFetch<{ lyricsSource: string; lyricsId: string }>(
             `/library/songs/${encodeURIComponent(id)}/lyrics`, { method: 'POST', body }, undefined, true);
         if (session === lyricsState.session()) {
-            lyricsCache.delete(id);
-            lyricsState.invalidate(id);
+            invalidateSongLyrics(id);
         }
         return data;
     },
     deleteSongLyrics: async (id: string) => {
         const session = lyricsState.session();
         const data = await apiFetch<any>(`/library/songs/${encodeURIComponent(id)}/lyrics`, { method: 'DELETE' });
-        if (session === lyricsState.session()) { lyricsCache.delete(id); lyricsState.invalidate(id); }
+        if (session === lyricsState.session()) invalidateSongLyrics(id);
         return data;
     },
     getUploadHistory: (page = 1, pageSize = 20, kind?: 'song' | 'lyrics', status?: 'success' | 'failed') => {
@@ -506,6 +584,7 @@ export const apiClient = {
         apiFetch<{ info: ApiAlbumInfo; tracks: ApiSong[] }>(`/albums/${collectionId ? 'by-id/' : ''}${encodeURIComponent(collectionId || id)}`, { cache: 'no-store' }),
 
     // --- Lyrics ---
+    refreshSongLyrics: invalidateSongLyrics,
     getLyrics: (trackId: string) => {
         if (lyricsCache.has(trackId)) return lyricsCache.get(trackId)!;
         const promise = apiFetch<LyricsData>(`/lyrics/fetch?trackId=${encodeURIComponent(trackId)}`, { cache: 'no-store' })

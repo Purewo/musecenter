@@ -27,7 +27,8 @@ if str(SOURCE_ROOT) not in sys.path:
     sys.path.insert(0, str(SOURCE_ROOT))
 
 from app import create_app  # noqa: E402
-from app.extensions import db as _db  # noqa: E402
+from app.extensions import db as _db
+from app.models.external_source import ExternalSourceConfig  # noqa: E402
 from app.models.user import User  # noqa: E402
 from app.utils.jwt import encode_token  # noqa: E402
 from config import Config  # noqa: E402
@@ -36,7 +37,7 @@ from config import Config  # noqa: E402
 class _TestConfig(Config):
     TESTING = True
     SECRET_KEY = 'test-only-secret-key'
-    JWT_SECRET_KEY = 'test-only-secret-key'
+    JWT_SECRET_KEY = 'synthetic-jwt-key-for-isolated-tests-only'
     SQLALCHEMY_DATABASE_URI = 'sqlite:///:memory:'
     SQLALCHEMY_ENGINE_OPTIONS = {
         'connect_args': {'check_same_thread': False},
@@ -117,3 +118,18 @@ def make_token(app):
         with app.app_context():
             return encode_token(user_id, role, expires_hours=expires_hours)
     return _factory
+
+
+@pytest.fixture
+def kugou_owner(app, admin_user, monkeypatch):
+    monkeypatch.setitem(app.config, 'KUGOU_OWNER_USER_ID', admin_user.id)
+    monkeypatch.setitem(app.config, 'KUGOU_API_BASE_URL', 'http://127.0.0.1:13500')
+    return admin_user
+
+
+@pytest.fixture
+def kugou_bound(db, kugou_owner):
+    row = ExternalSourceConfig(provider='kugou', enabled=True, base_url='http://127.0.0.1:13500')
+    db.session.add(row)
+    db.session.commit()
+    return row

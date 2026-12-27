@@ -19,6 +19,7 @@ import { View, Song } from './types';
 
 // Contexts
 import { ToastProvider, useToast } from './contexts/ToastContext';
+import { WebUpgradeProvider } from './contexts/WebUpgradeContext';
 import { usePlayerShell, usePlayerReader } from './hooks/usePlayerSubscriptions';
 import { PlayerProvider } from './contexts/PlayerContext';
 
@@ -76,11 +77,11 @@ const InnerApp: React.FC = () => {
       if (status.phase === 'paused') return;
       // Routine buffer modes are silent; surface failures and required action.
       if (status.phase === 'failed' && status.message) {
-          showToast(status.message + (getPlaybackTransportMode() === 'redirect' ? '；可在设置中开启中转播放模式后重试' : ''), 'error');
+          showToast(status.message + (player.currentSong?.source === 'backend' && player.accompaniment.mode === 'original' && getPlaybackTransportMode() === 'redirect' ? '；可在设置中开启中转播放模式后重试' : ''), 'error');
       } else if (status.autoplayBlocked) {
           showToast('浏览器阻止了自动播放，请点击播放继续', 'warning');
       }
-  }, [player.bufferState.message, player.bufferState.phase, player.bufferState.autoplayBlocked, showToast]);
+  }, [player.bufferState.message, player.bufferState.phase, player.bufferState.autoplayBlocked, player.currentSong?.source, player.accompaniment.mode, showToast]);
   const playlists = usePlaylists();
   const favorites = useFavorites();
   const history = useHistory();
@@ -167,6 +168,7 @@ const InnerApp: React.FC = () => {
   };
 
   const handleToggleLike = async (song: Song): Promise<boolean | null> => {
+      if (song.source === 'kugou-preview') return null;
       const auth = accountSession.getSnapshot();
       const newStatus = await toggleFavoriteForPlayback(song, {
           toggleLike: favorites.toggleLike,
@@ -188,6 +190,7 @@ const InnerApp: React.FC = () => {
   };
 
   const handleContextMenu = (e: React.MouseEvent, song: Song, context?: Song[], theme: 'light' | 'dark' = 'light') => {
+      if (song.source === 'kugou-preview') return;
       e.preventDefault();
       e.stopPropagation();
       setContextMenu({
@@ -401,8 +404,15 @@ const App: React.FC = () => {
 
   useEffect(() => {
     const handleAuthExpired = () => setIsAuthenticated(false);
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === TOKEN_KEY || event.key === null) setIsAuthenticated(!!localStorage.getItem(TOKEN_KEY));
+    };
     window.addEventListener('auth:expired', handleAuthExpired);
-    return () => window.removeEventListener('auth:expired', handleAuthExpired);
+    window.addEventListener('storage', handleStorage);
+    return () => {
+      window.removeEventListener('auth:expired', handleAuthExpired);
+      window.removeEventListener('storage', handleStorage);
+    };
   }, []);
 
   if (!isAuthenticated) {
@@ -412,7 +422,7 @@ const App: React.FC = () => {
   return (
     <ToastProvider>
       <PlayerProvider>
-        <ManualLyricsProvider><InnerApp /></ManualLyricsProvider>
+        <WebUpgradeProvider><ManualLyricsProvider><InnerApp /></ManualLyricsProvider></WebUpgradeProvider>
       </PlayerProvider>
     </ToastProvider>
   );

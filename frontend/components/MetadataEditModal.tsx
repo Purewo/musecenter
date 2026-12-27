@@ -25,5 +25,5 @@ export const MetadataEditModal: React.FC<MetadataEditModalProps> = ({ song, onCl
         closeRef.current?.focus();
         return () => { if (previous?.isConnected) previous.focus(); };
     }, []);
-    return <MetadataEditorDialog editor={editor} formId={formId} dialogRef={dialogRef} closeRef={closeRef} onClose={actions.close} onSubmit={actions.submit} />;
+    return <MetadataEditorDialog editor={editor} songId={String(song.song_id || song.id)} formId={formId} dialogRef={dialogRef} closeRef={closeRef} onClose={actions.close} onSubmit={actions.submit} />;
 };

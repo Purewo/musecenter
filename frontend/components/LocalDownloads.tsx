@@ -27,8 +27,12 @@ import { useUploadHistory } from '../hooks/useUploadHistory';
 import { LazyImage } from './common/LazyImage';
 
 import { UploadDestination, UploadDestinationModal } from './UploadDestinationModal';
+import { useKugouStatus } from '../contexts/WebUpgradeContext';
+import { useKugouTransferTasks } from '../hooks/useWebUpgradeQueries';
+import { isTransferActive } from '../utils/webUpgradeWorkflows';
+import { KugouTransferPanel } from './kugou/KugouTransferPanel';
 
-type TabType = 'downloading' | 'downloaded' | 'uploading' | 'uploaded';
+type TabType = 'downloading' | 'downloaded' | 'uploading' | 'uploaded' | 'cloud_transfer';
 
 interface LocalDownloadsProps {
   initialTab?: TabType;
@@ -113,6 +117,10 @@ export const LocalDownloads: React.FC<LocalDownloadsProps> = ({
 
   const { sources: storageSources, loading: sourcesLoading } = useStorageSources();
   const { history: backendUploadHistory, fetchHistory: fetchBackendHistory, loading: historyLoading, error: historyError } = useUploadHistory();
+  const kugouStatus = useKugouStatus(true);
+  const canTransfer = kugouStatus.data?.capabilities.canTransfer === true;
+  const kugouTransfers = useKugouTransferTasks(canTransfer);
+  const activeCloudTransferCount = (kugouTransfers.data?.list ?? []).filter(isTransferActive).length;
 
   const downloadingItems = downloads.filter(d => d.status !== 'completed');
   const completedDownloads = downloads.filter(d => d.status === 'completed' && d.confirmation === 'file_system_access_close');
@@ -123,7 +131,7 @@ export const LocalDownloads: React.FC<LocalDownloadsProps> = ({
   useEffect(() => { if (settledKey) void fetchBackendHistory(); }, [settledKey, fetchBackendHistory]);
   const completedUploads = uploads.filter(u => u.status === 'completed');
 
-  const activeCount = downloadingItems.length + uploads.filter(u => u.status === 'uploading').length;
+  const activeCount = downloadingItems.length + uploads.filter(u => u.status === 'uploading').length + activeCloudTransferCount;
 
   const config = getConfig();
   const webDavDestination = config.baseUrl;
@@ -272,6 +280,18 @@ export const LocalDownloads: React.FC<LocalDownloadsProps> = ({
                     onClick={() => setActiveTab('uploaded')} 
                     colorClass="bg-teal-500"
                 />
+                {canTransfer && (
+                    <>
+                        <div className="w-[1px] h-6 bg-slate-300 mx-2 self-center opacity-50 flex-shrink-0"></div>
+                        <JellyTab
+                            label="云端转存"
+                            count={activeCloudTransferCount}
+                            active={activeTab === 'cloud_transfer'}
+                            onClick={() => setActiveTab('cloud_transfer')}
+                            colorClass="bg-indigo-500"
+                        />
+                    </>
+                )}
             </div>
 
             {/* Contextual Actions */}
@@ -295,6 +315,7 @@ export const LocalDownloads: React.FC<LocalDownloadsProps> = ({
                     </>
                 )}
                 
+                {activeTab !== 'cloud_transfer' && (
                 <button 
                     onClick={() => {
                         if (activeTab === 'downloading') onRemoveDownload('all'); 
@@ -310,6 +331,7 @@ export const LocalDownloads: React.FC<LocalDownloadsProps> = ({
                     <Trash2 size={16} /> 
                     <span className="inline">清除</span>
                 </button>
+                )}
             </div>
         </div>
       </div>
@@ -535,6 +557,16 @@ export const LocalDownloads: React.FC<LocalDownloadsProps> = ({
                      </div>
                  )}
              </div>
+        )}
+
+        {/* --- CLOUD TRANSFER VIEW --- */}
+        {activeTab === 'cloud_transfer' && (
+            <KugouTransferPanel
+                isOpen={activeTab === 'cloud_transfer'}
+                canTransfer={canTransfer}
+                onPlay={onPlay}
+                showToast={showToast}
+            />
         )}
 
       </div>

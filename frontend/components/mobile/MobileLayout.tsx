@@ -1,4 +1,24 @@
 import { MobileLyricsEditor } from './MobileLyricsEditor';
+import { MobileExternalSourcesSheet } from './MobileExternalSourcesSheet';
+import { MobileTransferSheet } from './MobileTransferSheet';
+import { MobileTransferTasksSheet } from './MobileTransferTasksSheet';
+import { MobileBatchScrapeSheet } from './MobileBatchScrapeSheet';
+import { MobileCommentsSheet } from './MobileCommentsSheet';
+import { usePlayerBackground } from '../../hooks/usePlayerAppearance';
+import { useLyricsSearch } from '../../hooks/useLyricsSearch';
+import { useSongLyrics } from '../../hooks/useSongLyrics';
+import { MobileLyricsSearchSheet } from './MobileLyricsSearchSheet';
+import { MobileSongMetadataSheet } from './MobileSongMetadataSheet';
+import { MobileProfileEditSheet } from './MobileProfileEditSheet';
+import {
+    buildTransferItemFromSong,
+    canShowOnlineSearch,
+    canTransferFromStatus,
+    isAdminUser,
+} from './mobileWebUpgradeHelpers';
+import { useKugouStatus, useWebUpgrade } from '../../contexts/WebUpgradeContext';
+import { useKugouTransferTasks } from '../../hooks/useWebUpgradeQueries';
+import type { TransferItem, UserProfile } from '../../webUpgradeTypes';
 import './MobileMcpSettings.css';
 import {
     OFF_SLEEP_TIMER_STATE,
@@ -14,7 +34,7 @@ import { ProfileSongCollection } from '../profile/ProfileSongCollection';
 import { AccountCollectionStatus } from '../profile/AccountCollectionStatus';
 
 import React, { useMemo, useState, useRef, useEffect } from 'react';
-import { View, Song, Playlist, Album, BackgroundMode } from '../../types';
+import { View, Song, Playlist, Album } from '../../types';
 import { MobileNavBar } from './MobileNavBar';
 import { MobileHome } from './MobileHome';
 import { MobileLibrary } from './MobileLibrary'; 
@@ -103,8 +123,10 @@ interface MobileLayoutProps {
 
 export const MobileLayout: React.FC<MobileLayoutProps> = (props) => {
     const player = usePlayerShell();
+    const [background] = usePlayerBackground();
   const playerReader = usePlayerReader();
     const { showToast } = useToast();
+    const core = useWebUpgrade();
     const [isPlayerOpen, setIsPlayerOpen] = useState(false);
     const [activePresetMinutes, setActivePresetMinutes] = useState<number | null>(null);
     const manualCancelSleepTimerRef = useRef(false);
@@ -114,6 +136,164 @@ export const MobileLayout: React.FC<MobileLayoutProps> = (props) => {
     const [showAddSource, setShowAddSource] = useState(false);
     const [cloudSearchQuery, setCloudSearchQuery] = useState('');
     const [showUploadDestinationModal, setShowUploadDestinationModal] = useState(false);
+
+    // Web Upgrade Mobile Overlays & Account State
+    const [currentUser, setCurrentUser] = useState<{ nickname: string; role?: string; roles?: string[]; avatarUrl?: string | null } | null>(null);
+    const [profileOverride, setProfileOverride] = useState<Partial<UserProfile> | null>(null);
+    const [isExternalSourcesOpen, setIsExternalSourcesOpen] = useState(false);
+    const [isProfileEditOpen, setIsProfileEditOpen] = useState(false);
+    const [isTransferTasksOpen, setIsTransferTasksOpen] = useState(false);
+    const [transferDraftItem, setTransferDraftItem] = useState<TransferItem | null>(null);
+    const [isBatchScrapeOpen, setIsBatchScrapeOpen] = useState(false);
+    const [isCommentsOpen, setIsCommentsOpen] = useState(false);
+    const [isLyricsSearchOpen, setIsLyricsSearchOpen] = useState(false);
+    const [metadataEditSong, setMetadataEditSong] = useState<Song | null>(null);
+    const commentsCloseTopRef = useRef<(() => boolean) | null>(null);
+    const playerCloseTopRef = useRef<(() => boolean) | null>(null);
+    const overlayHistoryPushedRef = useRef(false);
+
+    const isAdmin = isAdminUser(currentUser?.role, currentUser?.roles);
+    const kugouStatusQuery = useKugouStatus(props.profileData.session.status === 'ready');
+    const kugouBound = canShowOnlineSearch(kugouStatusQuery.data);
+    const lyricsSearch = useLyricsSearch(player.currentSong, isLyricsSearchOpen && kugouBound, isAdmin);
+    const songLyrics = useSongLyrics(isLyricsSearchOpen && isAdmin ? player.currentSong : null);
+    const previewLyrics = lyricsSearch.preview;
+    const canTransfer = canTransferFromStatus(kugouStatusQuery.data);
+    const transferTasksOverview = useKugouTransferTasks(canTransfer && (props.currentView === View.PROFILE || props.currentView === View.LOCAL_DOWNLOADS));
+    const activeTransferCount = (transferTasksOverview.data?.list ?? []).filter(t => t.status !== 'completed' && t.status !== 'failed').length;
+
+    // Reset account-bound sheets on account switch/logout
+    useEffect(() => {
+        setProfileOverride(null);
+        setIsExternalSourcesOpen(false);
+        setIsProfileEditOpen(false);
+        setIsTransferTasksOpen(false);
+        setTransferDraftItem(null);
+        setIsBatchScrapeOpen(false);
+        setIsCommentsOpen(false);
+        setIsLyricsSearchOpen(false);
+        setMetadataEditSong(null);
+        if (props.profileData.session.status !== 'ready') {
+            setCurrentUser(null);
+            return;
+        }
+        let active = true;
+        apiClient.getMe()
+            .then(res => {
+                if (!active || !res?.user) return;
+                setCurrentUser({
+                    nickname: res.user.nickname || res.user.username || '音乐爱好者',
+                    role: res.user.role,
+                    roles: (res.user as any).roles,
+                    avatarUrl: (res.user as any).avatarUrl ?? null,
+                });
+            })
+            .catch(() => { /* Handled by MobileProfile */ });
+        return () => { active = false; };
+    }, [props.profileData.session.generation, props.profileData.session.status]);
+
+    // Refresh kugou status when returning from background
+    useEffect(() => {
+        const handleVisibility = () => {
+            if (!document.hidden && props.profileData.session.status === 'ready') {
+                void kugouStatusQuery.refresh();
+            }
+        };
+        document.addEventListener('visibilitychange', handleVisibility);
+        return () => document.removeEventListener('visibilitychange', handleVisibility);
+    }, [props.profileData.session.status, kugouStatusQuery.refresh]);
+
+    // Top-down browser back (popstate) arbitration across mobile overlays
+    const hasAnyOverlay =
+        isCommentsOpen ||
+        isLyricsSearchOpen ||
+        Boolean(metadataEditSong) ||
+        Boolean(transferDraftItem) ||
+        isTransferTasksOpen ||
+        isBatchScrapeOpen ||
+        isExternalSourcesOpen ||
+        isProfileEditOpen ||
+        isPlayerOpen ||
+        isSearchOpen;
+
+    useEffect(() => {
+        if (typeof window === 'undefined' || !window.history) return;
+        if (hasAnyOverlay && !overlayHistoryPushedRef.current) {
+            try {
+                window.history.pushState({ ...(window.history.state || {}), __museMobileOverlay: true }, '');
+                overlayHistoryPushedRef.current = true;
+            } catch { /* ignore history restrictions */ }
+        } else if (!hasAnyOverlay && overlayHistoryPushedRef.current) {
+            overlayHistoryPushedRef.current = false;
+        }
+    }, [hasAnyOverlay]);
+
+    useEffect(() => {
+        if (typeof window === 'undefined') return;
+        const onPopState = () => {
+            if (!overlayHistoryPushedRef.current) return;
+            let consumed = false;
+            if (isCommentsOpen) {
+                if (!commentsCloseTopRef.current?.()) setIsCommentsOpen(false);
+                consumed = true;
+            } else if (isLyricsSearchOpen) {
+                lyricsSearch.clear();
+                setIsLyricsSearchOpen(false);
+                consumed = true;
+            } else if (metadataEditSong) {
+                setMetadataEditSong(null);
+                consumed = true;
+            } else if (transferDraftItem) {
+                setTransferDraftItem(null);
+                consumed = true;
+            } else if (isTransferTasksOpen) {
+                setIsTransferTasksOpen(false);
+                consumed = true;
+            } else if (isBatchScrapeOpen) {
+                setIsBatchScrapeOpen(false);
+                consumed = true;
+            } else if (isExternalSourcesOpen) {
+                setIsExternalSourcesOpen(false);
+                consumed = true;
+            } else if (isProfileEditOpen) {
+                setIsProfileEditOpen(false);
+                consumed = true;
+            } else if (isPlayerOpen) {
+                if (!playerCloseTopRef.current?.()) setIsPlayerOpen(false);
+                consumed = true;
+            } else if (isSearchOpen) {
+                setIsSearchOpen(false);
+                consumed = true;
+            }
+            overlayHistoryPushedRef.current = false;
+            if (consumed) {
+                // Re-arm if lower layers remain open on next tick
+                const remaining =
+                    (isCommentsOpen && Boolean(commentsCloseTopRef.current)) ||
+                    (isPlayerOpen && (isCommentsOpen || isLyricsSearchOpen || Boolean(metadataEditSong) || Boolean(transferDraftItem)));
+                if (remaining) {
+                    try {
+                        window.history.pushState({ ...(window.history.state || {}), __museMobileOverlay: true }, '');
+                        overlayHistoryPushedRef.current = true;
+                    } catch { /* ignore */ }
+                }
+            }
+        };
+        window.addEventListener('popstate', onPopState);
+        return () => window.removeEventListener('popstate', onPopState);
+    }, [
+        isCommentsOpen,
+        isLyricsSearchOpen,
+        metadataEditSong,
+        transferDraftItem,
+        isTransferTasksOpen,
+        isBatchScrapeOpen,
+        isExternalSourcesOpen,
+        isProfileEditOpen,
+        isPlayerOpen,
+        isSearchOpen,
+        lyricsSearch,
+    ]);
     
     // Library Tab State (Persisted for navigation)
     const [libraryTab, setLibraryTab] = useState<'playlists' | 'albums' | 'artists'>('playlists');
@@ -331,12 +511,24 @@ export const MobileLayout: React.FC<MobileLayoutProps> = (props) => {
                             {/* Minimalist Header */}
                             <div className="flex items-center justify-between mb-6">
                                 <h1 className="text-3xl font-black text-slate-800">云存储</h1>
-                                <button 
-                                    onClick={() => setShowAddSource(true)} 
-                                    className="p-2.5 bg-white border border-slate-100 rounded-full text-slate-600 shadow-sm hover:bg-slate-50 active:scale-95 transition-all"
-                                >
-                                    <Plus size={20} />
-                                </button>
+                                <div className="flex items-center gap-2">
+                                    {isAdmin && kugouBound && (
+                                        <button
+                                            type="button"
+                                            data-testid="mobile-cloud-batch-scrape-btn"
+                                            onClick={() => setIsBatchScrapeOpen(true)}
+                                            className="min-h-11 px-3.5 bg-blue-600 text-white rounded-full text-xs font-bold shadow-sm active:scale-95 transition-all"
+                                        >
+                                            批量刮削
+                                        </button>
+                                    )}
+                                    <button
+                                        onClick={() => setShowAddSource(true)}
+                                        className="min-w-11 min-h-11 flex items-center justify-center bg-white border border-slate-100 rounded-full text-slate-600 shadow-sm hover:bg-slate-50 active:scale-95 transition-all"
+                                    >
+                                        <Plus size={20} />
+                                    </button>
+                                </div>
                             </div>
 
                             <div className="space-y-3">
@@ -528,32 +720,71 @@ export const MobileLayout: React.FC<MobileLayoutProps> = (props) => {
                             if (props.onPlayAlbum) props.onPlayAlbum(id, props.albums?.find(album => collectionIdentity(album) === id));
                         }}
                         onCreatePlaylist={props.onCreatePlaylist}
+                        onSearchClick={() => setIsSearchOpen(true)}
                     />
                 );
             case View.PROFILE:
                 return (
-                    <MobileProfile profileData={props.profileData} onProfileCollection={props.onProfileCollection}
+                    <MobileProfile
+                        profileData={props.profileData}
+                        onProfileCollection={props.onProfileCollection}
                         onNavigateDownloads={() => props.onNavigate(View.LOCAL_DOWNLOADS)}
                         onNavigateHistory={() => props.onNavigate(View.RECENTLY_PLAYED)}
                         onNavigateFavorites={() => props.onNavigate(View.FAVORITES)}
+                        profileOverride={profileOverride}
+                        onOpenProfileEdit={() => setIsProfileEditOpen(true)}
+                        onOpenExternalSources={() => setIsExternalSourcesOpen(true)}
+                        externalSourceStatus={{
+                            bound: kugouBound,
+                            online: Boolean(kugouStatusQuery.data?.online),
+                            label: !kugouBound ? '未绑定' : kugouStatusQuery.data?.online ? '在线' : '离线',
+                        }}
+                        canTransfer={canTransfer}
+                        activeTransferCount={activeTransferCount}
+                        onOpenTransfers={() => setIsTransferTasksOpen(true)}
+                        onUserLoaded={(u) => {
+                            if (u) {
+                                setCurrentUser({
+                                    nickname: u.nickname,
+                                    role: u.role,
+                                    roles: u.roles,
+                                    avatarUrl: u.avatarUrl,
+                                });
+                            }
+                        }}
                     />
                 );
             case View.LOCAL_DOWNLOADS:
                 return (
-                    <div className="h-full pb-20">
-                        <LocalDownloads key={props.downloadEntry.sequence} initialTab={props.downloadEntry.tab} confirmedState={props.downloads.confirmedDownloads} onRetryDownloads={props.downloads.refresh}
-                            downloads={props.downloads.downloadQueue}
-                            uploads={props.uploads.uploadQueue}
-                            onPause={props.downloads.handleDownloadAction.pause}
-                            onResume={props.downloads.handleDownloadAction.resume}
-                            onRemoveDownload={props.downloads.handleDownloadAction.remove}
-                            onPlay={(s) => props.handlePlaySong(s, true)}
-                            onClearCompletedDownloads={props.downloads.handleDownloadAction.clearCompleted}
-                            onStartUpload={props.uploads.startUpload}
-                            onRemoveUpload={props.uploads.removeUpload}
-                            onClearCompletedUploads={props.uploads.clearCompleted}
-                            showToast={showToast}
-                        />
+                    <div className="h-full pb-20 flex flex-col">
+                        {canTransfer && (
+                            <div className="px-4 pt-4 pb-2 flex items-center justify-between bg-[#f8fafc] shrink-0">
+                                <span className="text-xs font-bold text-slate-500">云端转存</span>
+                                <button
+                                    type="button"
+                                    data-testid="mobile-downloads-open-transfers-btn"
+                                    onClick={() => setIsTransferTasksOpen(true)}
+                                    className="min-h-10 px-3.5 rounded-full bg-blue-600 text-white text-xs font-bold"
+                                >
+                                    查看云端转存{activeTransferCount > 0 ? ` (${activeTransferCount})` : ''}
+                                </button>
+                            </div>
+                        )}
+                        <div className="flex-1 min-h-0">
+                            <LocalDownloads key={props.downloadEntry.sequence} initialTab={props.downloadEntry.tab} confirmedState={props.downloads.confirmedDownloads} onRetryDownloads={props.downloads.refresh}
+                                downloads={props.downloads.downloadQueue}
+                                uploads={props.uploads.uploadQueue}
+                                onPause={props.downloads.handleDownloadAction.pause}
+                                onResume={props.downloads.handleDownloadAction.resume}
+                                onRemoveDownload={props.downloads.handleDownloadAction.remove}
+                                onPlay={(s) => props.handlePlaySong(s, true)}
+                                onClearCompletedDownloads={props.downloads.handleDownloadAction.clearCompleted}
+                                onStartUpload={props.uploads.startUpload}
+                                onRemoveUpload={props.uploads.removeUpload}
+                                onClearCompletedUploads={props.uploads.clearCompleted}
+                                showToast={showToast}
+                            />
+                        </div>
                     </div>
                 );
             case View.SEARCH_RESULT:
@@ -565,6 +796,7 @@ export const MobileLayout: React.FC<MobileLayoutProps> = (props) => {
                             onPlay={(s, ctx) => props.handlePlaySong(s, true, ctx)}
                             onContextMenu={props.handleContextMenu}
                             onSearchClick={() => setIsSearchOpen(true)}
+                            onOpenTransfers={() => setIsTransferTasksOpen(true)}
                         />
                     </div>
                 );
@@ -678,9 +910,89 @@ export const MobileLayout: React.FC<MobileLayoutProps> = (props) => {
                 onNext={player.handleNext}
                 onPrev={player.handlePrev}
                 sleepTimer={player.sleepTimer}
+                bufferState={player.bufferState}
+                previewDetails={player.previewDetails}
             />
 
             <MobileLyricsEditor />
+            <MobileExternalSourcesSheet
+                isOpen={isExternalSourcesOpen}
+                onClose={() => setIsExternalSourcesOpen(false)}
+                onToast={showToast}
+            />
+            <MobileProfileEditSheet
+                isOpen={isProfileEditOpen}
+                initialNickname={profileOverride?.nickname || currentUser?.nickname || ''}
+                initialAvatarUrl={profileOverride?.avatarUrl ?? currentUser?.avatarUrl ?? null}
+                onClose={() => setIsProfileEditOpen(false)}
+                onUpdated={(updated) => {
+                    setProfileOverride(updated);
+                    setCurrentUser(prev => ({
+                        ...(prev || {}),
+                        nickname: updated.nickname,
+                        role: updated.role,
+                        roles: updated.roles,
+                        avatarUrl: updated.avatarUrl,
+                    }));
+                }}
+                onToast={showToast}
+            />
+            <MobileTransferTasksSheet
+                isOpen={isTransferTasksOpen}
+                onClose={() => setIsTransferTasksOpen(false)}
+                onPlayTransferred={(song) => {
+                    props.handlePlaySong(song, true, [song]);
+                    backend.refresh();
+                }}
+                onQueueTransferred={(song) => {
+                    player.handleAddToQueue([song]);
+                }}
+                onRetryTask={(item) => {
+                    setIsTransferTasksOpen(false);
+                    setTransferDraftItem(item);
+                }}
+                onToast={showToast}
+            />
+            <MobileTransferSheet
+                isOpen={Boolean(transferDraftItem)}
+                item={transferDraftItem}
+                onClose={() => setTransferDraftItem(null)}
+                onViewTasks={() => setIsTransferTasksOpen(true)}
+                onToast={showToast}
+            />
+            <MobileBatchScrapeSheet
+                isOpen={isBatchScrapeOpen}
+                onClose={() => setIsBatchScrapeOpen(false)}
+                onBatchFinished={() => backend.refresh()}
+                onToast={showToast}
+            />
+            <MobileCommentsSheet
+                isOpen={isCommentsOpen && kugouBound && Boolean(player.currentSong)}
+                song={player.currentSong}
+                closeTopRef={commentsCloseTopRef}
+                onClose={() => setIsCommentsOpen(false)}
+            />
+            {player.currentSong && (
+                <MobileLyricsSearchSheet
+                    isOpen={isLyricsSearchOpen && kugouBound}
+                    search={lyricsSearch}
+                    hasManualLyrics={lyricsSearch.manual ?? songLyrics.data?.source?.toLowerCase() === 'manual'}
+                    onClose={() => {
+                        lyricsSearch.clear();
+                        setIsLyricsSearchOpen(false);
+                    }}
+                    onToast={showToast}
+                />
+            )}
+            {metadataEditSong && (
+                <MobileSongMetadataSheet
+                    key={`${core.session.generation}:${metadataEditSong.song_id || metadataEditSong.id}`}
+                    song={metadataEditSong}
+                    canScrape={isAdmin && kugouBound}
+                    onClose={() => setMetadataEditSong(null)}
+                    onToast={showToast}
+                />
+            )}
             {/* Search Overlay */}
             <MobileSearch 
                 isOpen={isSearchOpen} 
@@ -706,8 +1018,12 @@ export const MobileLayout: React.FC<MobileLayoutProps> = (props) => {
                     playMode={player.playMode}
                     onToggleMode={player.togglePlayMode}
                     onToggleLike={(s) => props.handleToggleLike && props.handleToggleLike(s)}
-                    onClose={() => setIsPlayerOpen(false)}
-                    bgMode={BackgroundMode.SQUARE}
+                    onClose={() => {
+                        setIsCommentsOpen(false);
+                        setIsLyricsSearchOpen(false);
+                        setIsPlayerOpen(false);
+                    }}
+                    bgMode={background}
                     onContextMenu={(e, s) => props.handleContextMenu(e, s, undefined, 'dark')} 
                     onPlay={(s) => props.handlePlaySong(s, false, playerReader.playQueue)}
                     onPlayNext={(s) => {
@@ -721,6 +1037,32 @@ export const MobileLayout: React.FC<MobileLayoutProps> = (props) => {
                     onStartSleepTimer={handleStartSleepTimer}
                     onStopAfterCurrentTrack={handleStopAfterCurrentTrack}
                     onCancelSleepTimer={handleCancelSleepTimer}
+                    kugouBound={kugouBound}
+                    canTransfer={canTransfer}
+                    canEditMetadata={isAdmin}
+                    hasExternalOverlay={isCommentsOpen || isLyricsSearchOpen || Boolean(metadataEditSong) || Boolean(transferDraftItem)}
+                    isLyricsSearchOpen={isLyricsSearchOpen}
+                    previewLyrics={previewLyrics}
+                    onOpenComments={() => {
+                        setIsLyricsSearchOpen(false);
+                        setIsCommentsOpen(true);
+                    }}
+                    onOpenTransfer={() => {
+                        const item = player.currentSong ? buildTransferItemFromSong(player.currentSong) : null;
+                        if (item) setTransferDraftItem(item);
+                    }}
+                    onOpenMetadata={() => {
+                        if (player.currentSong) setMetadataEditSong(player.currentSong);
+                    }}
+                    onOpenLyricsSearch={() => {
+                        setIsCommentsOpen(false);
+                        setIsLyricsSearchOpen(v => !v);
+                    }}
+                    onClearPreviewLyrics={lyricsSearch.clear}
+                    closeTopRef={playerCloseTopRef}
+                    onRetryPlayback={() => {
+                        if (player.currentSong) props.handlePlaySong(player.currentSong, false, playerReader.playQueue);
+                    }}
                 />
             )}
             </AnimatePresence>

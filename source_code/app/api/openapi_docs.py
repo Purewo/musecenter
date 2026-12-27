@@ -48,6 +48,11 @@ def get_latest_openapi_json():
     return get_openapi_json_by_id('latest')
 
 
+@bp.route('/json/web-upgrade', methods=['GET'])
+def get_web_upgrade_openapi_json():
+    return send_file(OPENAPI_ROOT / 'web-upgrade.openapi.json', mimetype='application/json')
+
+
 @bp.route('/json/<version_id>', methods=['GET'])
 def get_openapi_json_by_id(version_id):
     version_dir = _resolve_version_dir(version_id)

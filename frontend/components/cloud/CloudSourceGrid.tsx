@@ -16,7 +16,8 @@ import {
     RefreshCw,
     Save,
     X,
-    Server
+    Server,
+    Sparkles
 } from 'lucide-react';
 import { StorageSource, Song } from '../../types';
 import { apiClient, mapApiSongToSong } from '../../utils/apiClient';
@@ -179,6 +180,7 @@ interface CloudSourceGridProps {
     onUpdateApiUrl?: (url: string) => void;
     onRefreshSources?: () => void;
     isRefreshingSources?: boolean;
+    onOpenBatchScrape?: () => void;
 }
 
 export const CloudSourceGrid: React.FC<CloudSourceGridProps> = ({
@@ -196,7 +198,8 @@ export const CloudSourceGrid: React.FC<CloudSourceGridProps> = ({
     currentApiUrl,
     onUpdateApiUrl,
     onRefreshSources,
-    isRefreshingSources
+    isRefreshingSources,
+    onOpenBatchScrape
 }) => {
     const [showBackendConfig, setShowBackendConfig] = useState(false);
     const [tempUrl, setTempUrl] = useState(currentApiUrl || '/api');
@@ -213,6 +216,7 @@ export const CloudSourceGrid: React.FC<CloudSourceGridProps> = ({
         // Actually, apiClient expects base including /api or not? 
         // Checking existing utils/apiClient.ts: let BACKEND_BASE_URL = '.../api';
         // So we should probably let user enter domain and we ensure format.
+        // Let's assume user enters 'https://music.example.com', we append /api.
         // Or if user enters '.../api', we keep it.
         
         let finalUrl = cleanUrl;
@@ -239,6 +243,16 @@ export const CloudSourceGrid: React.FC<CloudSourceGridProps> = ({
                 </div>
                 
                 <div className="flex gap-2">
+                    {onOpenBatchScrape && (
+                        <button
+                            type="button"
+                            onClick={onOpenBatchScrape}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold text-xs transition-all shadow-sm hover:shadow-md"
+                            title="目录批量刮削"
+                        >
+                            <Sparkles size={16} /> 批量刮削
+                        </button>
+                    )}
                     {onRefreshSources && (
                         <button 
                             onClick={onRefreshSources} 
@@ -351,10 +365,10 @@ export const CloudSourceGrid: React.FC<CloudSourceGridProps> = ({
                                     value={tempUrl} 
                                     onChange={e => setTempUrl(e.target.value)} 
                                     className="w-full bg-slate-50 border border-slate-200 rounded-xl py-3 px-4 text-sm focus:border-blue-500 outline-none font-mono text-slate-700"
-                                    placeholder="/api"
+                                    placeholder="https://sonicmusic.ma1.gameuniverse.top"
                                  />
                                  <p className="text-[10px] text-slate-400 mt-2 ml-1 leading-relaxed">
-                                     默认值: <span className="font-mono bg-slate-100 px-1 rounded">/api</span><br/>
+                                     默认值: <span className="font-mono bg-slate-100 px-1 rounded">https://sonicmusic.ma1.gameuniverse.top</span><br/>
                                      指向您自托管的音乐后端实例。
                                  </p>
                              </div>

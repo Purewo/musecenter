@@ -5,7 +5,8 @@ from pathlib import Path
 import re
 import uuid
 
-from flask import Blueprint, request, current_app, send_file
+from flask import Blueprint, g, request, current_app, send_file
+from PIL import Image, ImageOps
 from app.utils.auth import current_user_id, require_auth
 from app.utils.common import api_response
 from app.extensions import db
@@ -18,6 +19,7 @@ bp = Blueprint('user', __name__, url_prefix='/api/user')
 
 AVATAR_FILENAME_RE = re.compile(r'^[A-Za-z0-9_-]+\.(?:png|jpg|jpeg|webp)$')
 MAX_AVATAR_BYTES = 5 * 1024 * 1024
+MAX_AVATAR_PIXELS = 25_000_000
 NICKNAME_MIN, NICKNAME_MAX = 1, 32
 
 
@@ -62,8 +64,9 @@ def _normalize_avatar_bytes(raw: bytes):
     if not ext:
         return None, None
     try:
-        from PIL import Image, ImageOps
         with Image.open(io.BytesIO(raw)) as img:
+            if img.width * img.height > MAX_AVATAR_PIXELS:
+                return None, None
             img = ImageOps.exif_transpose(img)
             w, h = img.size
             side = min(w, h)
@@ -80,8 +83,6 @@ def _normalize_avatar_bytes(raw: bytes):
             img = img.convert('RGB')
             img.save(out, format='JPEG', quality=88, optimize=True)
             return out.getvalue(), 'jpg'
-    except ImportError:
-        return raw, ext
     except Exception:
         return None, None
 
@@ -223,13 +224,10 @@ def _get_source_map():
 
 @bp.route('/profile', methods=['GET'])
 def get_user_profile():
-    user_id = current_user_id()
-    user = User.query.get(user_id)
-    if not user:
-        user = User(id=user_id, nickname='MusicLover', vip_level=1)
-        db.session.add(user)
-        db.session.commit()
-
+    if g.user['is_anonymous']:
+        user = User(id='default-user', nickname='MusicLover', vip_level=1)
+    else:
+        user = db.session.get(User, current_user_id())
     return api_response(data=_serialize_profile(user))
 
 
@@ -297,7 +295,15 @@ def upload_user_avatar():
     dest.write_bytes(processed)
 
     user.avatar_url = f'/static/avatars/{filename}'
-    db.session.commit()
+    try:
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        try:
+            dest.unlink(missing_ok=True)
+        except OSError:
+            current_app.logger.warning('Could not remove uncommitted avatar file')
+        raise
 
     # Best-effort cleanup of this user's previous uploaded avatar file
     if isinstance(old_avatar, str) and old_avatar.startswith(f'/static/avatars/u_{user_tag}_'):

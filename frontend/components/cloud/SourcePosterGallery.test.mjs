@@ -260,7 +260,7 @@ test('Issue #1 & Plan B: CloudSourceGrid renders light card, hover/focus action 
     assert.ok(idleCapsule.props.className.includes('[@media(hover:hover)]:group-focus-within:opacity-100'));
 });
 
-test('Issue #2: SettingsModal uses 修改密码 summary without duplicate heading and keeps password form/API', async () => {
+test('Issue #2: SettingsModal renders static 修改密码 section without disclosure controls and keeps password form/API', async () => {
     const { source, outputText } = compileTsx('../SettingsModal.tsx');
     assert.ok(!source.includes('账号与安全'), 'Old 账号与安全 label should be removed');
 
@@ -298,20 +298,41 @@ test('Issue #2: SettingsModal uses 修改密码 summary without duplicate headin
 
     const tree = exports.SettingsModal({ onClose() {} });
     const all = collectNodes(tree);
-    const details = all.find(n => n.type === 'details');
-    assert.ok(details, 'SettingsModal should keep collapsible <details>');
+    assert.equal(all.some(n => n.type === 'details'), false, 'SettingsModal should not render <details>');
+    assert.equal(all.some(n => n.type === 'summary'), false, 'SettingsModal should not render <summary>');
 
-    const detailsNodes = collectNodes(details);
-    const summary = detailsNodes.find(n => n.type === 'summary');
-    assert.ok(summary, 'SettingsModal should have <summary>');
-    assert.equal(textContent(summary).trim(), '修改密码');
-    assert.ok(collectNodes(summary).some(n => n.type === 'key-icon'), 'Summary should include Key icon');
+    const passwordSection = all.find(
+        n => n.type === 'section' && n.props['aria-labelledby'] === 'settings-id-password-heading',
+    );
+    assert.ok(passwordSection, 'SettingsModal should render a static password <section>');
 
-    const headingsInDetails = detailsNodes.filter(n => n.type === 'h3');
-    assert.equal(headingsInDetails.length, 0, 'Expanded details should not repeat 修改密码 heading');
+    const sectionNodes = collectNodes(passwordSection);
+    const headingsInSection = sectionNodes.filter(n => n.type === 'h3');
+    assert.equal(headingsInSection.length, 1, 'Password section should have a single <h3> heading');
 
-    const form = detailsNodes.find(n => n.type === 'form');
-    assert.ok(form, 'Password form should remain inside <details>');
+    const heading = headingsInSection[0];
+    assert.equal(heading.props.id, 'settings-id-password-heading');
+    assert.equal(textContent(heading).trim(), '修改密码');
+    assert.ok(collectNodes(heading).some(n => n.type === 'key-icon'), 'Heading should include Key icon');
+    assert.ok(!String(heading.props.className || '').includes('cursor-pointer'), 'Heading should not look clickable');
+    assert.equal(heading.props.onClick, undefined, 'Heading should not handle click toggle');
+    assert.equal(heading.props.onKeyDown, undefined, 'Heading should not handle keyboard toggle');
+    assert.equal(heading.props.tabIndex, undefined, 'Heading should not be keyboard focusable as a toggle');
+    assert.equal(heading.props.role, undefined, 'Heading should keep native heading semantics');
+
+    const sectionButtons = sectionNodes.filter(n => n.type === 'button');
+    assert.equal(sectionButtons.length, 1, 'Password section should only contain the submit button');
+    assert.equal(sectionButtons[0].props.type, 'submit');
+
+    const passwordInputs = sectionNodes.filter(n => n.type === 'input');
+    assert.equal(passwordInputs.length, 2, 'Password form should keep two password inputs');
+    assert.deepEqual(
+        passwordInputs.map(n => [n.props.type, n.props.autoComplete]),
+        [['password', 'current-password'], ['password', 'new-password']],
+    );
+
+    const form = sectionNodes.find(n => n.type === 'form');
+    assert.ok(form, 'Password form should be always rendered inside the password <section>');
     await form.props.onSubmit({ preventDefault() {} });
     assert.deepEqual(changeCalls, [['old-pass', 'new-pass-123']]);
     assert.equal(toasts[0]?.[1], 'success');

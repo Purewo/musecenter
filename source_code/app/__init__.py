@@ -5,7 +5,6 @@ from flask import Flask
 from config import Config
 from app.extensions import db, migrate, limiter
 from app.services.database_bootstrap import initialize_defaults, initialize_legacy_database
-from flask_cors import CORS
 
 
 
@@ -23,23 +22,9 @@ for _stream in (sys.stdout, sys.stderr):
 def create_app(config_class=Config):
     app = Flask(__name__)
     app.config.from_object(config_class)
-    cors_origins = app.config.get('CORS_ORIGINS', [])
 
     # [CORS Fix] 全局禁用严格斜杠检查
     app.url_map.strict_slashes = False
-
-    # Preserve existing origins and allow explicitly configured preview origins.
-    CORS(
-        app,
-        resources={r"/*": {"origins": cors_origins}},
-        methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
-        allow_headers=["Authorization", "Content-Type", "Range", "Accept", "X-Requested-With"],
-        expose_headers=["Accept-Ranges", "Content-Length", "Content-Range", "Content-Disposition"],
-        supports_credentials=False,
-        send_wildcard=False,
-        automatic_options=True,
-        vary_header=True,
-    )
 
     db.init_app(app)
     migrate.init_app(app, db)
@@ -73,7 +58,7 @@ def create_app(config_class=Config):
         from app.utils.auth import load_current_user
         load_current_user()
 
-    # [Observability + CORS Fallback] 统一补请求统计与兜底跨域头
+    # Request statistics and the application-wide CORS policy.
     @app.after_request
     def _obs_after_request(response):
         try:
@@ -88,9 +73,13 @@ def create_app(config_class=Config):
 
         from flask import request
         origin = request.headers.get('Origin')
-        if origin and origin in app.config.get('CORS_ORIGINS', []):
-            response.headers.setdefault('Access-Control-Allow-Origin', origin)
-            response.headers.setdefault('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS')
+        response.vary.add('Origin')
+        response.headers.pop('Access-Control-Allow-Credentials', None)
+        if origin and origin != 'null' and (
+            origin in app.config.get('CORS_ORIGINS', [])
+        ):
+            response.headers['Access-Control-Allow-Origin'] = origin
+            response.headers.setdefault('Access-Control-Allow-Methods', 'GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS')
             response.headers.setdefault(
                 'Access-Control-Allow-Headers',
                 'Authorization, Content-Type, Range, Accept, X-Requested-With',
@@ -100,7 +89,6 @@ def create_app(config_class=Config):
                 'Accept-Ranges, Content-Length, Content-Range, Content-Disposition',
             )
             response.headers.setdefault('Access-Control-Max-Age', '86400')
-            response.headers.add('Vary', 'Origin')
         else:
             for header in (
                 'Access-Control-Allow-Origin',

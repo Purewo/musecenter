@@ -2,8 +2,8 @@
 import uuid
 import os
 import requests
-from flask import Blueprint, request, Response, stream_with_context, redirect
-from app.utils.auth import require_role
+from flask import Blueprint, current_app, request, Response, stream_with_context, redirect
+from app.utils.auth import current_user_role, require_role
 from app.utils.common import api_response, api_error, BizCode
 from app.utils.crypto import generate_preview_token, verify_preview_token
 from app.extensions import db
@@ -38,8 +38,14 @@ def validate_config(s_type, config):
 @bp.route('/sources', methods=['GET'], strict_slashes=False)
 def get_sources():
     """获取所有存储源 (Masked passwords)"""
-    sources = StorageSource.query.all()
-    return api_response(data=[s.to_dict(safe=True) for s in sources])
+    sources = [s.to_dict(safe=True) for s in StorageSource.query.all()]
+    if current_user_role() != 'admin':
+        for source in sources:
+            source.update(config={}, lastError=None)
+    response, status = api_response(data=sources)
+    response.headers['Cache-Control'] = 'no-store'
+    response.vary.add('Authorization')
+    return response, status
 
 # URL: /api/storage/sources
 @bp.route('/sources', methods=['POST'], strict_slashes=False)
@@ -155,7 +161,12 @@ def browse_storage():
     [v3.4.3] 无状态远程目录浏览 (File Picker)
     [v3.5.5] SMB Discovery: If type='smb' and 'share' is empty, list shares.
     """
-    data = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return api_error("a JSON object is required", BizCode.PARAM_ERROR, http_status=400)
+    if "sourceId" in data:
+        return _browse_saved_webdav(data)
+
     s_type = str(data.get('type', '')).lower().strip()
     config = data.get('config', {})
     target_path = data.get('targetPath', '/')
@@ -202,6 +213,36 @@ def browse_storage():
              return api_error("Connection timed out", BizCode.SERVER_ERROR)
              
         return api_error(f"Browse failed: {msg}", BizCode.SERVER_ERROR)
+
+
+def _browse_saved_webdav(data):
+    source_id = data["sourceId"]
+    target = data.get("targetPath", "/")
+    if (not isinstance(source_id, str) or not isinstance(target, str)
+            or len(target) > 1024 or not target.startswith("/")
+            or any(ch in target for ch in ("%", ":", "\\", "?", "#"))
+            or any(ord(ch) < 32 for ch in target)
+            or any(part in (".", "..") for part in target.split("/"))):
+        return api_error("invalid sourceId or directory", BizCode.PARAM_ERROR, http_status=400)
+    source = db.session.get(StorageSource, source_id)
+    if not source or source.type != "webdav":
+        return api_error("WebDAV source not found", BizCode.NOT_FOUND, http_status=404)
+    target = "/" + "/".join(part for part in target.split("/") if part)
+    try:
+        adapter = StorageEngine.get_adapter(source.type, source.config)
+        entries = adapter.list_files(adapter.canonical_path(target))
+        directories = []
+        for entry in entries:
+            name = entry["name"]
+            if entry["type"] != "dir" or name.startswith(".") or not name:
+                continue
+            if any(ch in name for ch in ("/", "\\", "%", ":", "?", "#")) or any(ord(ch) < 32 for ch in name):
+                continue
+            directories.append({"name": name, "path": target.rstrip("/") + "/" + name, "type": "dir"})
+        return api_response(data=directories)
+    except Exception:
+        current_app.logger.warning("Saved WebDAV directory listing failed")
+        return api_error("WebDAV directory unavailable", BizCode.SOURCE_OFFLINE, http_status=502)
 
 # =========================================================================
 #  Preview Sign / Stream (v3.5.7)

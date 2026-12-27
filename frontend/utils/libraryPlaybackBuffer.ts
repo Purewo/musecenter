@@ -2,11 +2,14 @@ import { getPlaybackTransportMode } from './playbackTransportPreference';
 import {apiClient,getBackendBaseUrl,TOKEN_KEY,resolveFileUrl} from './apiClient';
 import {createNativeAudioPlayback} from './nativeAudioPlayback';
 import {accountSession} from './accountSession';
+import { prepareAudioTrack } from './kugouPlayback';
+import type { NativePlaybackDependencies } from './nativeAudioPlayback';
 const readToken=()=>{try{return localStorage.getItem(TOKEN_KEY);}catch{return null;}};
 export const playbackScope=()=>JSON.stringify([getBackendBaseUrl(),readToken(),accountSession.getSnapshot().generation]);
-export function libraryPlaybackBuffer(audio:HTMLAudioElement, resolvedUrl?:string) {
+export function libraryPlaybackBuffer(audio:HTMLAudioElement, resolvedUrl?:string | NativePlaybackDependencies['descriptor']) {
     return createNativeAudioPlayback(audio,{
         descriptor:async(id,signal)=>{
+            if(typeof resolvedUrl === 'function') return resolvedUrl(id, signal);
             if(resolvedUrl!==undefined)return {playbackUrl:resolvedUrl};
             const mode=getPlaybackTransportMode();
             const result=await apiClient.getPlaybackTransport(id,signal,mode);
@@ -20,6 +23,7 @@ export function libraryPlaybackBuffer(audio:HTMLAudioElement, resolvedUrl?:strin
             }
             return {playbackUrl:resolveFileUrl(result.playbackUrl)};
         },
+        prepareTrack: (index, signal) => prepareAudioTrack(audio, index, signal),
         scope:playbackScope,timer:(fn,ms)=>setTimeout(fn,ms),clear:id=>clearTimeout(id),now:()=>performance.now(),
     });
 }

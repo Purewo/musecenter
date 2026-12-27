@@ -10,6 +10,7 @@ interface MobileLibraryProps {
     onNavigatePlaylist: (id: string) => void;
     onNavigateAlbum?: (id: string) => void;
     onCreatePlaylist?: () => void;
+    onSearchClick?: () => void;
     currentTab?: 'playlists' | 'albums' | 'artists';
     onTabChange?: (tab: 'playlists' | 'albums' | 'artists') => void;
 }
@@ -46,6 +47,7 @@ export const MobileLibrary: React.FC<MobileLibraryProps> = ({
     onNavigatePlaylist,
     onNavigateAlbum,
     onCreatePlaylist,
+    onSearchClick,
     currentTab,
     onTabChange
 }) => {
@@ -149,19 +151,25 @@ export const MobileLibrary: React.FC<MobileLibraryProps> = ({
             
             <div className="flex items-center justify-between mb-6">
                 <h1 className="text-3xl font-black text-slate-800 tracking-tight">我的音乐库</h1>
-                <button 
+                <button
+                    type="button"
+                    aria-label="新建歌单"
                     onClick={onCreatePlaylist}
-                    className="w-10 h-10 bg-white border border-slate-100 rounded-full flex items-center justify-center text-slate-400 hover:text-blue-600 active:scale-90 transition-all shadow-sm"
+                    className="min-w-11 min-h-11 bg-white border border-slate-100 rounded-full flex items-center justify-center text-slate-400 hover:text-blue-600 active:scale-90 transition-all shadow-sm"
                 >
                     <Plus size={20} />
                 </button>
             </div>
 
             {/* Search Trigger */}
-            <div className="bg-white p-3.5 rounded-[20px] shadow-sm border border-slate-100 flex items-center gap-3 mb-8 text-slate-400">
+            <button
+                type="button"
+                onClick={onSearchClick}
+                className="w-full min-h-12 bg-white p-3.5 rounded-[20px] shadow-sm border border-slate-100 flex items-center gap-3 mb-8 text-slate-400 active:bg-slate-50 transition-colors text-left"
+            >
                 <Search size={18} />
                 <span className="text-sm font-medium">搜索歌单、歌曲...</span>
-            </div>
+            </button>
 
             {/* New Centered Tabs (Replaces Pills) */}
             <div className="flex items-center gap-3 mb-8 animate-in slide-in-from-bottom-2 duration-500">

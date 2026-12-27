@@ -4,11 +4,13 @@ import { X, Key, Loader2 } from 'lucide-react';
 import { apiClient } from '../utils/apiClient';
 import { useToast } from '../contexts/ToastContext';
 import { McpSettingsPanel, type McpPanelHandle, type McpPanelView } from './mcp/McpSettingsPanel';
+import { ExternalSourcesPanel } from './settings/ExternalSourcesPanel';
 
-export type SettingsTab = 'general' | 'mcp';
+export type SettingsTab = 'general' | 'external' | 'mcp';
 
 const SETTINGS_TABS: ReadonlyArray<{ id: SettingsTab; label: string }> = [
     { id: 'general', label: '常规' },
+    { id: 'external', label: '外部源' },
     { id: 'mcp', label: 'AI 与 MCP' },
 ];
 
@@ -32,6 +34,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, initialTa
     const contentScrollRef = useRef<HTMLDivElement>(null);
     const tabRefs = useRef<Record<SettingsTab, HTMLButtonElement | null>>({
         general: null,
+        external: null,
         mcp: null,
     });
 
@@ -190,7 +193,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, initialTa
         }
     };
 
-    const activeTabLabel = activeTab === 'general' ? '常规' : 'AI 与 MCP';
+    const activeTabLabel = activeTab === 'general' ? '常规' : activeTab === 'external' ? '外部源' : 'AI 与 MCP';
 
     return (
         <div className="fixed inset-0 z-[150] flex items-end sm:items-center justify-center sm:p-4">
@@ -223,7 +226,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, initialTa
                         aria-label="设置分类"
                         aria-orientation={isDesktop ? 'vertical' : 'horizontal'}
                         onKeyDown={handleTabListKeyDown}
-                        className="mt-3 grid grid-cols-2 rounded-xl bg-slate-100 p-1 gap-1 md:mt-0 md:flex md:flex-col md:gap-1 md:bg-transparent md:p-0"
+                        className="mt-3 grid grid-cols-3 rounded-xl bg-slate-100 p-1 gap-1 md:mt-0 md:flex md:flex-col md:gap-1 md:bg-transparent md:p-0"
                     >
                         {SETTINGS_TABS.map(tab => {
                             const isSelected = activeTab === tab.id;
@@ -282,13 +285,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, initialTa
                                         <button type="button" role="switch" aria-checked={isProxyEnabled} aria-labelledby={`${hintId}-label`} aria-describedby={`${hintId}-help`} onClick={() => setProxyEnabled(!isProxyEnabled)} className={`relative shrink-0 w-11 h-6 rounded-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-500 ${isProxyEnabled ? 'bg-blue-600' : 'bg-slate-300'}`}><span aria-hidden="true" className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-transform ${isProxyEnabled ? 'translate-x-5' : ''}`} /></button>
                                     </div>
                                 </section>
-                                <details className="border-t border-slate-100 pt-4">
-                                    <summary className="text-sm font-semibold text-slate-700 cursor-pointer rounded focus-visible:outline-blue-500">
-                                        <span className="inline-flex items-center gap-2 align-middle">
-                                            <Key size={16} className="text-blue-500 shrink-0" />
-                                            修改密码
-                                        </span>
-                                    </summary>
+                                <section aria-labelledby={`${titleId}-password-heading`} className="border-t border-slate-100 pt-4">
+                                    <h3 id={`${titleId}-password-heading`} className="flex items-center gap-2 text-sm font-semibold text-slate-700">
+                                        <Key size={16} className="text-blue-500 shrink-0" />
+                                        修改密码
+                                    </h3>
                                     <form onSubmit={handlePasswordChange} className="mt-4 space-y-4">
                                         <div>
                                             <label htmlFor={`${titleId}-old`} className="block text-xs font-bold text-slate-500 mb-1">当前密码</label>
@@ -319,7 +320,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, initialTa
                                             确认修改
                                         </button>
                                     </form>
-                                </details>
+                                </section>
+                            </div>
+                        ) : activeTab === 'external' ? (
+                            <div
+                                id={`${titleId}-panel-external`}
+                                role="tabpanel"
+                                aria-labelledby={`${titleId}-tab-external`}
+                            >
+                                <ExternalSourcesPanel isOpen={activeTab === 'external'} />
                             </div>
                         ) : (
                             <div

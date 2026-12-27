@@ -63,6 +63,25 @@ test('permanent HTTP and envelope authorization/contract failures do not loop re
 test('account change aborts pending descriptor and releases media without late overwrite',async()=>{
  const wait=deferred(),f=fixture(()=>wait.promise);f.controller.select('1');f.setScope('B');f.controller.tick();assert.equal(f.controller.getSnapshot().phase,'idle');assert.equal(f.signals[0].aborted,true);wait.resolve({playbackUrl:'https://fixture.example/old'});await flush();assert.equal(f.audio.src,'');f.dispose();
 });
+test('account changes release installed and late private media object URLs', async () => {
+    const late = deferred();
+    const released = [];
+    const f = fixture(id => id === '1'
+        ? Promise.resolve({ playbackUrl: 'blob:fixture-a', release: () => released.push('a') })
+        : late.promise);
+    f.controller.select('1');
+    await flush();
+    assert.equal(f.audio.src, 'blob:fixture-a');
+    f.controller.select('2');
+    assert.deepEqual(released, ['a']);
+    f.setScope('B');
+    f.controller.tick();
+    late.resolve({ playbackUrl: 'blob:fixture-b', release: () => released.push('b') });
+    await flush();
+    assert.deepEqual(released, ['a', 'b']);
+    assert.equal(f.audio.src, '');
+    f.dispose();
+});
 test('dispose detaches media handlers and cancels recovery timers',async()=>{
  const f=fixture();f.controller.select('1');await flush();f.audio.ready();f.audio.error={code:2};f.audio.dispatchEvent(new Event('error'));assert.equal(f.timers.size,1);f.dispose();f.audio.dispatchEvent(new Event('canplay'));f.audio.dispatchEvent(new Event('playing'));assert.equal(f.controller.getSnapshot().phase,'idle');assert.equal(f.audio.src,'');assert.equal(f.audio.paused,true);
 });

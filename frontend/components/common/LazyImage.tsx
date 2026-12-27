@@ -1,5 +1,7 @@
 
 import React, { useRef, useState, useEffect } from 'react';
+import { useKugouArtwork } from './KugouArtwork';
+import { isKugouMediaPath } from '../../utils/kugouMediaPath';
 import { Music } from 'lucide-react';
 import { lazyImageLoader, type LazyImageState } from './lazyImageLoader';
 
@@ -11,7 +13,14 @@ interface LazyImageProps {
   placeholderClassName?: string;
 }
 
-export const LazyImage: React.FC<LazyImageProps> = props => <ImageForSource key={props.src} {...props} />;
+function PrivateLazyImage(props: LazyImageProps) {
+    const src = useKugouArtwork(props.src);
+    return <ImageForSource key={src} {...props} src={src ?? ''} />;
+}
+
+export const LazyImage: React.FC<LazyImageProps> = props => isKugouMediaPath(props.src)
+    ? <PrivateLazyImage {...props} />
+    : <ImageForSource key={props.src} {...props} />;
 
 const ImageForSource: React.FC<LazyImageProps> = ({
     src, 

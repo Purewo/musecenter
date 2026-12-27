@@ -1,4 +1,3 @@
-
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Song, Playlist, PlaylistEdit } from '../types';
 import { apiClient, mapApiSongToSong } from '../utils/apiClient';
@@ -170,60 +169,32 @@ export const usePlaylists = () => {
         }
     };
 
-    const addToPlaylist = async (playlistId: string, song: Song): Promise<boolean> => {
-        const auth = await accountSession.ensure();
-        if (auth.status !== 'ready') return false;
-        if (!song.song_id && !song.id) return false;
+    const changePlaylistTrack = async (playlistId: string, song: Song, operation: 'add' | 'remove'): Promise<boolean> => {
         const trackId = song.song_id || song.id;
-        
+        if (!trackId || song.source === 'kugou-preview') return false;
+        const auth = await accountSession.ensure();
+        if (!accountSession.isCurrent(auth)) return false;
+        let finish: (() => void) | undefined;
         try {
-            await apiClient.addTracksToPlaylist(playlistId, [trackId]);
-            if (!accountSession.isCurrent(auth)) return false;
-            await fetchPlaylistDetails(playlistId);
-            return true;
-        } catch (e) {
-            console.error("Failed to add to playlist", e);
+            finish = guard.current.beginWrite(playlistId);
+            if (operation === 'add') await apiClient.addTracksToPlaylist(playlistId, [trackId]);
+            else await apiClient.removeTracksFromPlaylist(playlistId, [trackId]);
+            return accountSession.isCurrent(auth);
+        } catch (error) {
+            if (accountSession.isCurrent(auth)) setError(toPlaylistEditError(error));
             return false;
-        }
-    };
-
-    const removeFromPlaylist = async (playlistId: string, song: Song): Promise<boolean> => {
-        const auth = await accountSession.ensure();
-        if (auth.status !== 'ready') return false;
-        const trackId = song.song_id || song.id;
-        try {
-            await apiClient.removeTracksFromPlaylist(playlistId, [trackId]);
-            if (!accountSession.isCurrent(auth)) return false;
-            
-            setPlaylists(prev => prev.map(pl => {
-                if (pl.id === playlistId) {
-                    const newSongs = (pl.songs || []).filter(s => (s.song_id || s.id) !== trackId);
-                    
-                    // Optimistic update: If playlist becomes empty, reset coverUrl immediately
-                    let newCoverUrl = pl.coverUrl;
-                    if (newSongs.length === 0 && (!pl.coverSource || pl.coverSource === 'auto')) {
-                        newCoverUrl = '';
-                    }
-
-                    return { 
-                        ...pl, 
-                        songs: newSongs, 
-                        trackCount: newSongs.length,
-                        coverUrl: newCoverUrl
-                    };
+        } finally {
+            if (finish) {
+                finish();
+                if (accountSession.isCurrent(auth)) {
+                    await fetchPlaylistDetails(playlistId);
+                    void loadPlaylists();
                 }
-                return pl;
-            }));
-
-            // Fetch fresh details (will also apply the fix in fetchPlaylistDetails)
-            fetchPlaylistDetails(playlistId);
-
-            return true;
-        } catch (e) {
-            console.error("Failed to remove from playlist", e);
-            return false;
+            }
         }
     };
+    const addToPlaylist = (playlistId: string, song: Song) => changePlaylistTrack(playlistId, song, 'add');
+    const removeFromPlaylist = (playlistId: string, song: Song) => changePlaylistTrack(playlistId, song, 'remove');
 
     const visiblePlaylists = session.status === 'ready' && dataGeneration === session.generation ? playlists : [];
     const getPlaylist = (id: string | null) => {

@@ -35,8 +35,25 @@ for (const [top, expected] of [[-500, 0], [5000, 800]]) {
     assert.equal(result.top, expected);
 }
 const source = readFileSync('components/NowPlaying.tsx', 'utf8');
-assert.ok(source.includes('if (cancelled) return;') && source.includes('if (!cancelled) setLyricsLoading(false)'));
-assert.ok(source.includes('return () => { cancelled = true; }'));
+assert.ok(source.includes('useSongLyrics(song)'));
+const lyricsHook = readFileSync('hooks/useSongLyrics.ts', 'utf8');
+assert.ok(lyricsHook.includes('return reader.cancel;'));
+const readerOut = join(process.env.TEMP, 'lyrics-reentry-reader.cjs');
+await build({ entryPoints: ['utils/songLyricsReader.ts'], outfile: readerOut, bundle: true, platform: 'node', format: 'cjs' });
+const { createSongLyricsReader } = createRequire(import.meta.url)(readerOut);
+let finish, signal;
+const reader = createSongLyricsReader('fixture', (_id, requestSignal) => {
+    signal = requestSignal;
+    return new Promise(resolve => { finish = resolve; });
+});
+const pending = reader.refresh();
+assert.equal(reader.getSnapshot().loading, true);
+reader.cancel();
+assert.equal(signal.aborted, true);
+finish({ lrcContent: '[00:01.00] Synthetic line' });
+await pending;
+assert.equal(reader.getSnapshot().loading, false);
+assert.deepEqual(reader.getSnapshot().lines, []);
 assert.ok(!source.includes('setTimeout(') && !source.includes('children[index]'));
 assert.ok(source.includes('activeLyricIndex(lyrics, currentTime)'));
 console.log('PASS: initial/hidden layout retry, same-line paused/tab reentry, smooth follow, browsing/latest line, timer cleanup, tagged rows, wrapped geometry, first/last clamp, request cancellation wiring; no browser');

@@ -1,4 +1,5 @@
 import { usePlayerQueue } from '../hooks/usePlayerSubscriptions';
+import { KugouArtwork } from './common/KugouArtwork';
 
 import React, { useEffect, useRef, useState, useMemo } from 'react';
 import { Song, PlayMode } from '../types';
@@ -119,6 +120,24 @@ export const PlaybackQueue: React.FC<PlaybackQueueProps> = ({
       }
   }, [isOpen]);
 
+  // Layered Escape: exit queue search first, then close queue
+  useEffect(() => {
+      if (!isOpen) return;
+      const onKeyDown = (event: KeyboardEvent) => {
+          if (event.key !== 'Escape') return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (isSearching) {
+              setIsSearching(false);
+              setFilterKeyword('');
+          } else {
+              onClose();
+          }
+      };
+      document.addEventListener('keydown', onKeyDown, true);
+      return () => document.removeEventListener('keydown', onKeyDown, true);
+  }, [isOpen, isSearching, onClose]);
+
   // Filter Logic - Robust Check
   const filteredSongs = useMemo(() => {
       if (!filterKeyword.trim()) return songs;
@@ -194,6 +213,8 @@ export const PlaybackQueue: React.FC<PlaybackQueueProps> = ({
   return (
     <div 
         ref={containerRef}
+        role="dialog"
+        aria-label="播放队列"
         className={`${layoutClasses} w-[420px] max-w-[90vw] max-h-[600px] border flex flex-col animate-in slide-in-from-right-10 duration-300 select-none rounded-[24px] overflow-hidden font-sans ${containerClasses}`}
         onClick={(e) => e.stopPropagation()} 
     >
@@ -249,22 +270,25 @@ export const PlaybackQueue: React.FC<PlaybackQueueProps> = ({
                  </div>
              ) : (
                  <>
-                    <div 
-                        className={`flex items-center gap-2 cursor-pointer px-3 py-2 rounded-lg transition-colors ml-1 ${isDark ? 'hover:bg-white/10' : 'hover:bg-slate-100'}`}
+                    <button
+                        type="button"
+                        className={`flex items-center gap-2 cursor-pointer px-3 py-2 rounded-lg transition-colors ml-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${isDark ? 'hover:bg-white/10' : 'hover:bg-slate-100'}`}
                         onClick={onToggleMode}
                     >
                         {getModeIcon()}
                         <span className={`text-sm font-medium ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>{getModeLabel()}</span>
-                    </div>
+                    </button>
                     
                     <div className="flex items-center mr-3">
-                        <div 
+                        <button
+                            type="button"
+                            aria-label="搜索播放队列"
                             onClick={toggleSearch}
-                            className={`transition-colors rounded-full p-2 cursor-pointer ${isDark ? 'bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white' : 'hover:bg-slate-200 text-slate-400 hover:text-slate-700'}`}
+                            className={`transition-colors rounded-full p-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${isDark ? 'bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white' : 'hover:bg-slate-200 text-slate-400 hover:text-slate-700'}`}
                             title="搜索队列"
                         >
                             <Search size={14} />
-                        </div>
+                        </button>
                     </div>
                  </>
              )}
@@ -306,7 +330,7 @@ export const PlaybackQueue: React.FC<PlaybackQueueProps> = ({
                                 {/* Cover Art (Dark Mode Only) */}
                                 <div className="relative w-10 h-10 shrink-0 rounded-md overflow-hidden bg-white/5 mr-3 shadow-sm border border-white/5 flex items-center justify-center">
                                     {song.coverUrl ? (
-                                        <img src={song.coverUrl} alt="" className={`w-full h-full object-cover transition-opacity ${isActive ? 'opacity-100' : 'opacity-80 group-hover:opacity-100'}`} />
+                                        <KugouArtwork src={song.coverUrl} alt="" className={`w-full h-full object-cover transition-opacity ${isActive ? 'opacity-100' : 'opacity-80 group-hover:opacity-100'}`} />
                                     ) : (
                                         <Music size={20} className="text-white/20" />
                                     )}
