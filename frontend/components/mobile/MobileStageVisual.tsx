@@ -89,24 +89,76 @@ export const MobileStageVisual: React.FC<MobileStageVisualProps> = ({
         );
     }
 
-    // 2. VINYL (炫胶唱片)
+    // 2. COLOR_VINYL (流彩彩胶)
+    if (bgMode === BackgroundMode.COLOR_VINYL) {
+        const palettes = [
+            { base: '#7dd3fc', vibrant: '#0ea5e9', deep: '#0369a1', highlight: '#e0f2fe' },
+            { base: '#fda4af', vibrant: '#f43f5e', deep: '#9f1239', highlight: '#ffe4e6' },
+            { base: '#fcd34d', vibrant: '#f97316', deep: '#9a3412', highlight: '#fef3c7' },
+            { base: '#c4b5fd', vibrant: '#8b5cf6', deep: '#4c1d95', highlight: '#ede9fe' },
+            { base: '#6ee7b7', vibrant: '#10b981', deep: '#065f46', highlight: '#d1fae5' },
+        ];
+        let h = 2166136261;
+        for (let i = 0; i < song.id.length; i++) {
+            h ^= song.id.charCodeAt(i);
+            h = Math.imul(h, 16777619);
+        }
+        const pal = palettes[(h >>> 0) % palettes.length];
+        return (
+            <div
+                {...commonProps}
+                className="w-[78vw] max-w-[300px] aspect-square max-h-[38dvh] [@media(max-height:660px)]:max-h-[28dvh] relative flex items-center justify-center cursor-pointer"
+            >
+                <div className="absolute left-2 w-[62%] aspect-square rounded-xl overflow-hidden border border-white/20 shadow-2xl -rotate-2">
+                    {renderCoverMedia('')}
+                </div>
+                <div className="relative z-10 ml-12 w-[68%] aspect-square rounded-full overflow-hidden shadow-[0_20px_50px_-10px_rgba(0,0,0,0.75)]">
+                    <div
+                        className="w-full h-full rounded-full flex items-center justify-center motion-safe:animate-[spin_9s_linear_infinite]"
+                        style={{
+                            animationPlayState: isPlaying ? 'running' : 'paused',
+                            background: `radial-gradient(circle, ${pal.highlight} 0%, ${pal.base} 46%, ${pal.vibrant} 82%, ${pal.deep} 100%)`,
+                        }}
+                    >
+                        <div className="absolute inset-0 opacity-55" style={{ backgroundImage: `repeating-conic-gradient(from 0deg, ${pal.deep}55 0deg 8deg, transparent 8deg 22deg, ${pal.vibrant}66 22deg 28deg, transparent 28deg 40deg)` }} />
+                        <div className="relative w-[38%] h-[38%] rounded-full overflow-hidden border-2 border-white/60 shadow-lg flex items-center justify-center">
+                            {renderCoverMedia('rounded-full', true)}
+                            <div className="absolute w-3.5 h-3.5 rounded-full bg-slate-950/90 border border-white/70" />
+                        </div>
+                    </div>
+                    <div
+                        className="absolute inset-0 rounded-full pointer-events-none border border-white/45"
+                        style={{ background: 'conic-gradient(from 45deg, transparent, rgba(255,255,255,0.34) 45deg, transparent 95deg, transparent 180deg, rgba(255,255,255,0.26) 225deg, transparent 275deg)' }}
+                    />
+                </div>
+            </div>
+        );
+    }
+
+    // 3. VINYL (炫胶唱片 - translucent cover-tinted vinyl + sleeve)
     if (bgMode === BackgroundMode.VINYL) {
         return (
             <div
                 {...commonProps}
-                className="w-[72vw] max-w-[290px] aspect-square max-h-[40dvh] [@media(max-height:660px)]:max-h-[29dvh] relative flex items-center justify-center cursor-pointer"
+                className="w-[78vw] max-w-[300px] aspect-square max-h-[38dvh] [@media(max-height:660px)]:max-h-[28dvh] relative flex items-center justify-center cursor-pointer"
             >
                 <div
-                    className={`w-full h-full rounded-full bg-gradient-to-br from-slate-800 via-slate-950 to-black border-4 border-white/10 shadow-[0_24px_60px_-10px_rgba(0,0,0,0.85)] flex items-center justify-center relative motion-safe:animate-[spin_18s_linear_infinite]`}
+                    className="absolute right-2 w-[66%] aspect-square rounded-full overflow-hidden bg-slate-900 border border-white/15 shadow-[0_20px_50px_-10px_rgba(0,0,0,0.85)] flex items-center justify-center motion-safe:animate-[spin_10s_linear_infinite]"
                     style={{ animationPlayState: isPlaying ? 'running' : 'paused' }}
                 >
-                    <div className="absolute inset-3 rounded-full border border-white/5 pointer-events-none" />
-                    <div className="absolute inset-6 rounded-full border border-white/5 pointer-events-none" />
-                    <div className="absolute inset-10 rounded-full border border-white/5 pointer-events-none" />
-                    <div className="w-[54%] h-[54%] rounded-full overflow-hidden border-2 border-white/20 shadow-inner relative">
+                    <div className="absolute inset-0 scale-125 opacity-80 blur-md pointer-events-none">
                         {renderCoverMedia('rounded-full', true)}
                     </div>
-                    <div className="absolute w-3.5 h-3.5 rounded-full bg-slate-950 border border-white/30 pointer-events-none" />
+                    <div className="absolute inset-0 bg-black/25 pointer-events-none" />
+                    <div className="absolute inset-3 rounded-full border border-white/10 pointer-events-none" />
+                    <div className="absolute inset-6 rounded-full border border-black/25 pointer-events-none" />
+                    <div className="relative z-10 w-[56%] h-[56%] rounded-full overflow-hidden border-2 border-black/50 shadow-inner">
+                        {renderCoverMedia('rounded-full', true)}
+                    </div>
+                </div>
+                <div className="relative z-20 -ml-14 w-[66%] aspect-square rounded-xl overflow-hidden border border-white/20 shadow-[0_20px_50px_-12px_rgba(0,0,0,0.75)]">
+                    {renderCoverMedia('')}
+                    <div className="absolute inset-0 bg-gradient-to-br from-white/15 via-transparent to-black/20 pointer-events-none" />
                 </div>
             </div>
         );

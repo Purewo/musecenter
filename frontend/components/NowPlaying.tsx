@@ -4,7 +4,7 @@ import { KugouCommentsDrawer } from './player/KugouCommentsDrawer';
 import { NowPlayingLyricsSearch } from './player/NowPlayingLyricsSearch';
 import { KugouTransferModal } from './kugou/KugouTransferModal';
 import type { LyricLine } from '../types';
-import { Cloud, MessageSquareText, Mic2, Search } from 'lucide-react';
+import { Cloud, MessageSquareText, Mic2, Palette, Search } from 'lucide-react';
 import { createLyricFollower, positionLyric } from './lyrics/follow';
 
 import React, { useState, useRef, useEffect, useMemo, useLayoutEffect } from 'react';
@@ -39,9 +39,11 @@ const BG_OPTIONS = [
     { id: BackgroundMode.PORTRAIT, label: '歌手写真', icon: <Aperture size={24} />, color: 'from-blue-400 to-blue-600' },
     { id: BackgroundMode.RHYTHM, label: '炫音律动', icon: <Music size={24} />, color: 'from-pink-400 to-rose-600' },
     { id: BackgroundMode.STARRY, label: '弥散星空', icon: <Sparkles size={24} />, color: 'from-blue-400 to-sky-600' },
+    { id: BackgroundMode.AI_ART, label: 'AI画报', icon: <Paintbrush size={24} />, color: 'from-emerald-400 to-teal-600' },
     { id: BackgroundMode.LYRICS, label: '风中信笺', icon: <Send size={24} />, color: 'from-amber-400 to-orange-600' },
     { id: BackgroundMode.LIGHT_DISC, label: '光晕封面', icon: <Disc size={24} className="opacity-50" />, color: 'from-cyan-400 to-blue-500' },
     { id: BackgroundMode.VINYL, label: '炫胶唱片', icon: <Disc size={24} />, color: 'from-slate-500 to-slate-700' },
+    { id: BackgroundMode.COLOR_VINYL, label: '流彩彩胶', icon: <Palette size={24} />, color: 'from-cyan-400 via-sky-500 to-fuchsia-500' },
 ] as const;
 
 export const NowPlaying: React.FC<NowPlayingProps> = ({
@@ -287,9 +289,9 @@ export const NowPlaying: React.FC<NowPlayingProps> = ({
                     </div>
                 ) : lyrics.length > 0 ? (
                     <div ref={lyricsContainerRef} className={`space-y-6 text-center transition-all duration-300 w-full ${isImmersive ? 'py-[40%]' : 'py-[50%]'}`}>
-                        {lyricsSource && (
-                            <div className="text-[10px] text-white/20 font-medium tracking-widest mb-8 select-none">
-                                {lyricsSource === 'preview' ? 'PREVIEW LYRICS' : lyricsSource.toLowerCase() === 'manual' ? 'USER LYRICS' : 'AUTO LYRICS'}
+                        {lyricsSource === 'preview' && (
+                            <div className="inline-flex items-center rounded-full bg-sky-500/20 border border-sky-400/30 px-3 py-0.5 text-[11px] text-sky-200 font-semibold mb-6 select-none">
+                                正在预览候选歌词
                             </div>
                         )}
                         {supplement}
@@ -390,10 +392,32 @@ export const NowPlaying: React.FC<NowPlayingProps> = ({
            </button>
         </div>
 
-        <div className="flex items-center gap-2.5 relative">
+        <div className="flex items-center gap-2 relative">
+           {isOnlineBound && (
+               <button
+                   ref={commentsBtnRef}
+                   type="button"
+                   aria-label="评论"
+                   aria-expanded={sideDrawer === 'comments'}
+                   onClick={() => {
+                       setShowSettings(false);
+                       setSideDrawer(prev => (prev === 'comments' ? 'none' : 'comments'));
+                   }}
+                   title="歌曲评论"
+                   className={`relative w-9 h-9 flex items-center justify-center rounded-full backdrop-blur-md transition-all border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${sideDrawer === 'comments' ? 'bg-white/25 text-white border-white/25' : 'bg-white/10 text-white/80 hover:text-white hover:bg-white/20 border-white/10'}`}
+               >
+                   <MessageSquareText size={16} />
+                   {commentCountBadge && (
+                       <span className="absolute -top-1 -right-1.5 rounded-full bg-gradient-to-r from-blue-500 to-sky-400 px-1.5 py-[1px] text-[9px] font-bold leading-tight text-white shadow ring-1 ring-white/40">
+                           {commentCountBadge}
+                       </span>
+                   )}
+               </button>
+           )}
            {(song.source === 'backend' || isKugouPreview) && (
                <button
                    type="button"
+                   aria-label={accomp.mode === 'accompaniment' ? '伴奏中' : '伴奏'}
                    onClick={() => {
                        if (accomp.pending) {
                            playerActions.cancelAccompaniment();
@@ -402,63 +426,50 @@ export const NowPlaying: React.FC<NowPlayingProps> = ({
                        void playerActions.setAccompanimentEnabled(accomp.mode === 'original');
                    }}
                    aria-pressed={accomp.mode === 'accompaniment'}
-                   className={`flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full backdrop-blur-sm transition-all border ${accomp.mode === 'accompaniment' ? 'bg-sky-500/25 text-sky-300 border-sky-400/40' : 'bg-black/10 text-white/70 hover:text-white hover:bg-black/30 border-white/5'}`}
-                   title={accomp.pending ? '正在切换伴奏（点击取消）' : (accomp.mode === 'accompaniment' ? '切换回原唱' : '切换伴奏')}
+                   className={`w-9 h-9 flex items-center justify-center rounded-full backdrop-blur-md transition-all border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${accomp.mode === 'accompaniment' ? 'bg-sky-500/30 text-sky-200 border-sky-300/60 shadow-[0_0_18px_rgba(56,189,248,0.45)]' : 'bg-white/10 text-white/80 hover:text-white hover:bg-white/20 border-white/10'}`}
+                   title={accomp.pending ? '正在切换伴奏（点击取消）' : (accomp.mode === 'accompaniment' ? '伴奏中（点击切回原唱）' : '伴奏模式')}
                >
-                   {accomp.pending ? <Loader2 size={14} className="animate-spin" /> : <Mic2 size={14} />}
-                   <span className="hidden sm:inline">{accomp.mode === 'accompaniment' ? '伴奏中' : '伴奏'}</span>
+                   {accomp.pending ? <Loader2 size={16} className="animate-spin text-sky-300" /> : <Mic2 size={16} />}
                </button>
            )}
            {isOnlineBound && (
                <button
                    ref={lyricsSearchBtnRef}
                    type="button"
+                   aria-label="搜歌词"
                    aria-expanded={sideDrawer === 'lyrics_search'}
                    onClick={() => {
                        setShowSettings(false);
                        setSideDrawer(prev => (prev === 'lyrics_search' ? 'none' : 'lyrics_search'));
                    }}
-                   className={`flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full backdrop-blur-sm transition-all border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${sideDrawer === 'lyrics_search' ? 'bg-white/25 text-white border-white/20' : 'bg-black/10 text-white/70 hover:text-white hover:bg-black/30 border-white/5'}`}
+                   title="搜索匹配歌词"
+                   className={`w-9 h-9 flex items-center justify-center rounded-full backdrop-blur-md transition-all border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${sideDrawer === 'lyrics_search' ? 'bg-white/25 text-white border-white/25' : 'bg-white/10 text-white/80 hover:text-white hover:bg-white/20 border-white/10'}`}
                >
-                   <Search size={14} /> <span className="hidden sm:inline">搜歌词</span>
-               </button>
-           )}
-           {isOnlineBound && (
-               <button
-                   ref={commentsBtnRef}
-                   type="button"
-                   aria-expanded={sideDrawer === 'comments'}
-                   onClick={() => {
-                       setShowSettings(false);
-                       setSideDrawer(prev => (prev === 'comments' ? 'none' : 'comments'));
-                   }}
-                   className={`flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full backdrop-blur-sm transition-all border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${sideDrawer === 'comments' ? 'bg-white/25 text-white border-white/20' : 'bg-black/10 text-white/70 hover:text-white hover:bg-black/30 border-white/5'}`}
-               >
-                   <MessageSquareText size={14} />
-                   <span className="hidden sm:inline">评论</span>
-                   {commentCountBadge && <span className="rounded-full bg-white/15 px-1.5 text-[10px]">{commentCountBadge}</span>}
+                   <Search size={16} />
                </button>
            )}
            <button
                 ref={settingsBtnRef}
                 type="button"
+                aria-label="背景设置"
                 aria-expanded={showSettings}
                 onClick={() => {
                     setSideDrawer('none');
                     setShowSettings(prev => !prev);
                 }}
-                className={`flex items-center gap-2 text-xs font-medium px-3 py-1.5 rounded-full backdrop-blur-sm transition-all border border-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${showSettings ? 'bg-white/20 text-white' : 'bg-black/10 text-white/60 hover:text-white hover:bg-black/30'}`}
+                title="视觉舞台与频谱"
+                className={`w-9 h-9 flex items-center justify-center rounded-full backdrop-blur-md transition-all border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${showSettings ? 'bg-white/25 text-sky-300 border-white/25' : 'bg-white/10 text-sky-300 hover:text-white hover:bg-white/20 border-white/10'}`}
            >
-              <Settings size={16} /> <span className="hidden sm:inline">背景设置</span>
+              <Sparkles size={16} />
            </button>
 
            <button
                 type="button"
                 onClick={onToggleImmersive}
-                className="p-2 hover:bg-white/10 rounded-full text-white/50 hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+                className="w-9 h-9 flex items-center justify-center hover:bg-white/10 rounded-full text-white/65 hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
                 title={isImmersive ? "退出全屏" : "全屏"}
            >
-              {isImmersive ? <Minimize size={20} /> : <Maximize size={20} />}
+              {isImmersive ? <Minimize size={18} /> : <Maximize size={18} />}
            </button>
 
             {showSettings && (
@@ -466,7 +477,7 @@ export const NowPlaying: React.FC<NowPlayingProps> = ({
                     ref={settingsRef}
                     role="dialog"
                     aria-label="背景与频谱设置"
-                    className="absolute top-12 right-0 w-[540px] max-w-[calc(100vw-2rem)] bg-[#1e2124]/95 backdrop-blur-xl border border-white/10 rounded-xl shadow-2xl z-[85] p-6 animate-in fade-in zoom-in-95 duration-200 origin-top-right text-left"
+                    className="absolute top-12 right-0 w-[440px] max-w-[calc(100vw-2rem)] bg-slate-900/88 backdrop-blur-2xl border border-white/15 rounded-[24px] shadow-2xl z-[85] p-5 animate-in fade-in zoom-in-95 duration-200 origin-top-right text-left"
                 >
                     <div role="tablist" aria-label="外观设置" className="flex items-center gap-6 mb-6 text-sm font-bold border-b border-white/10">
                         <button
@@ -510,7 +521,7 @@ export const NowPlaying: React.FC<NowPlayingProps> = ({
                     </div>
 
                     {settingsTab === 'background' ? (
-                        <div role="radiogroup" aria-label="背景模式" className="grid grid-cols-4 gap-4">
+                        <div role="radiogroup" aria-label="背景模式" className="grid grid-cols-3 gap-3.5">
                             {BG_OPTIONS.map((option) => {
                                 const selected = bgMode === option.id;
                                 return (

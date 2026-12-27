@@ -435,7 +435,8 @@ test('comment append retains matches and first-page count through errors and ret
 test('appearance validates old modes and reads captured PCM without redirecting native output', async () => {
     const origin = 'https://fixture.invalid';
     assert.equal(normalizePlayerBackground('unknown'), 'square');
-    assert.equal(normalizePlayerBackground('ai_art'), 'portrait');
+    assert.equal(normalizePlayerBackground('ai_art'), 'ai_art');
+    assert.equal(normalizePlayerBackground('color_vinyl'), 'color_vinyl');
     assert.equal(isSpectrumSource(origin + '/api/player/stream?mode=redirect', origin), false);
     assert.equal(isSpectrumSource(origin + '/api/player/stream?mode=proxy', origin), true);
     assert.equal(isSpectrumSource('blob:https://outside.invalid/a', origin), false);

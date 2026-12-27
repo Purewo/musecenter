@@ -28,7 +28,8 @@ export enum BackgroundMode {
   AI_ART = 'ai_art',
   LYRICS = 'lyrics',
   LIGHT_DISC = 'light_disc',
-  VINYL = 'vinyl'
+  VINYL = 'vinyl',
+  COLOR_VINYL = 'color_vinyl'
 }
 
 // --- OpenAPI Schema Types (Backend Data Models) ---

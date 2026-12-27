@@ -554,7 +554,7 @@ export const MobilePlayer: React.FC<MobilePlayerProps> = ({
                     )}
                 </div>
             )}
-            {!isLyricsMode && canEditLyrics && <button type="button" onClick={() => editor.open(song)} className="relative z-10 mx-6 mb-2 min-h-11 shrink-0 rounded-xl bg-white/10 px-4 py-3 text-sm font-semibold">补充 / 替换歌词</button>}
+            {/* Cover stage stays completely unobstructed; manual lyrics edit lives inside Lyrics view */}
 
             {/* Middle Section: Flexible Area for Cover Stage OR Lyrics */}
             <div className={`relative z-10 flex-1 min-h-0 w-full flex flex-col items-center justify-center px-6 ${isLyricsSearchOpen ? 'pb-[46dvh] [@media(max-height:660px)]:pb-[42dvh]' : ''}`}>

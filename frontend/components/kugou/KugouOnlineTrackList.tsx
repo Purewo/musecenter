@@ -129,7 +129,7 @@ export const KugouOnlineTrackList: React.FC<KugouOnlineTrackListProps> = ({
                                 aria-label={`下一首播放 ${track.title}`}
                                 title="下一首播放"
                                 onClick={() => onPlayNextTrack(track)}
-                                className="rounded-full p-2 text-slate-400 hover:bg-blue-50 hover:text-blue-600 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+                                className="rounded-full p-2 text-slate-400 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-blue-50 hover:text-blue-600 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
                             >
                                 <SkipForward size={15} />
                             </button>
@@ -138,7 +138,7 @@ export const KugouOnlineTrackList: React.FC<KugouOnlineTrackListProps> = ({
                                 aria-label={`加入队列 ${track.title}`}
                                 title="加入队列"
                                 onClick={() => onAddTrackToQueue(track)}
-                                className="rounded-full p-2 text-slate-400 hover:bg-blue-50 hover:text-blue-600 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+                                className="rounded-full p-2 text-slate-400 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-blue-50 hover:text-blue-600 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
                             >
                                 <ListPlus size={15} />
                             </button>
@@ -148,7 +148,7 @@ export const KugouOnlineTrackList: React.FC<KugouOnlineTrackListProps> = ({
                                     aria-label={`转存到云盘 ${track.title}`}
                                     title="转存到个人库"
                                     onClick={() => onTransferTrack(track)}
-                                    className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50/70 px-3 py-1.5 text-xs font-bold text-blue-600 hover:bg-blue-600 hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+                                    className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-600 hover:bg-blue-600 hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
                                 >
                                     <Cloud size={13} />
                                     <span>转存</span>

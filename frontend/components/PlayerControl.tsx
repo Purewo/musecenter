@@ -476,7 +476,7 @@ export const PlayerControl: React.FC<PlayerControlProps> = ({
                </div>
                
                <div className={`w-[1px] h-4 ${isDark ? 'bg-white/10' : 'bg-slate-300'}`}></div>
-               {currentSong && (currentSong.source === 'backend' || isKugouPreview) && (
+               {!isFullScreen && currentSong && (currentSong.source === 'backend' || isKugouPreview) && (
                    <button
                        type="button"
                        onClick={handleToggleAccompaniment}

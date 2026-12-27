@@ -564,7 +564,7 @@ test('5. NowPlaying background settings has 2 real tabs, radio options without f
   };
 
   let tree = render();
-  const settingsBtn = collect(tree).find((n) => n.type === 'button' && textOf(n).includes('背景设置'));
+  const settingsBtn = collect(tree).find((n) => n.type === 'button' && (n.props?.['aria-label'] === '背景设置' || textOf(n).includes('背景设置')));
   settingsBtn.props.onClick();
 
   tree = render();
@@ -574,7 +574,7 @@ test('5. NowPlaying background settings has 2 real tabs, radio options without f
   assert.deepEqual(tabs.map((t) => textOf(t).trim()), ['背景模式', '进度条频谱']);
   assert.ok(!txt.includes('限免') && !txt.includes('VIP'), 'No fake VIP/限免 badges');
   const radios = nodes.filter((n) => n.type === 'button' && n.props?.role === 'radio');
-  assert.equal(radios.length, 7, 'All 7 real background modes are radio buttons');
+  assert.equal(radios.length, 9, 'All 9 real background modes (including AI Art and Color Vinyl) are radio buttons');
 
   // Switch to spectrum tab
   tabs[1].props.onClick();

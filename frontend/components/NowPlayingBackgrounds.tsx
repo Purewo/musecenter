@@ -8,6 +8,221 @@ import { AudioVisualizer, VisualizerMode } from './visualizers/AudioVisualizer';
 import { generateCoverStyle } from '../utils/generativeArt';
 import { VinylDisc } from './common/VinylDisc';
 
+interface ColorVinylPalette {
+    base: string;
+    vibrant: string;
+    deep: string;
+    highlight: string;
+}
+
+const FALLBACK_COLOR_VINYL_PALETTES: ColorVinylPalette[] = [
+    { base: '#7dd3fc', vibrant: '#0ea5e9', deep: '#0369a1', highlight: '#e0f2fe' },
+    { base: '#fda4af', vibrant: '#f43f5e', deep: '#9f1239', highlight: '#ffe4e6' },
+    { base: '#fcd34d', vibrant: '#f97316', deep: '#9a3412', highlight: '#fef3c7' },
+    { base: '#c4b5fd', vibrant: '#8b5cf6', deep: '#4c1d95', highlight: '#ede9fe' },
+    { base: '#6ee7b7', vibrant: '#10b981', deep: '#065f46', highlight: '#d1fae5' },
+];
+
+function hashSeed(str: string): number {
+    let h = 2166136261;
+    for (let i = 0; i < str.length; i++) {
+        h ^= str.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+}
+
+function seededRand(seed: number) {
+    let s = seed || 1;
+    return () => {
+        s = (Math.imul(1664525, s) + 1013904223) >>> 0;
+        return s / 4294967296;
+    };
+}
+
+function rgbHex(r: number, g: number, b: number): string {
+    const clamp = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
+    return '#' + [clamp(r), clamp(g), clamp(b)].map(v => v.toString(16).padStart(2, '0')).join('');
+}
+
+const ColorSplatterVinylDisc: React.FC<{
+    songId: string;
+    title: string;
+    coverUrl?: string;
+    isPlaying: boolean;
+    fallbackStyle?: React.CSSProperties;
+}> = ({ songId, title, coverUrl, isPlaying, fallbackStyle }) => {
+    const fallbackPalette = useMemo(() => {
+        const idx = hashSeed(`${songId}:${title}`) % FALLBACK_COLOR_VINYL_PALETTES.length;
+        return FALLBACK_COLOR_VINYL_PALETTES[idx];
+    }, [songId, title]);
+
+    const [palette, setPalette] = useState<ColorVinylPalette>(fallbackPalette);
+
+    useEffect(() => {
+        setPalette(fallbackPalette);
+        if (!coverUrl) return;
+        let cancelled = false;
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => {
+            if (cancelled) return;
+            try {
+                const canvas = document.createElement('canvas');
+                canvas.width = 10;
+                canvas.height = 10;
+                const ctx = canvas.getContext('2d');
+                if (!ctx) return;
+                ctx.drawImage(img, 0, 0, 10, 10);
+                const data = ctx.getImageData(0, 0, 10, 10).data;
+                let bestSat = -1;
+                let vibrant = fallbackPalette.vibrant;
+                let bestLight = -1;
+                let base = fallbackPalette.base;
+                let bestDeep = -1;
+                let deep = fallbackPalette.deep;
+                let baseRgb: [number, number, number] = [147, 197, 253];
+                for (let i = 0; i < data.length; i += 4) {
+                    const r = data[i] / 255;
+                    const g = data[i + 1] / 255;
+                    const b = data[i + 2] / 255;
+                    const maxC = Math.max(r, g, b);
+                    const minC = Math.min(r, g, b);
+                    const l = (maxC + minC) / 2;
+                    const d = maxC - minC;
+                    const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+                    const satScore = s * (1 - Math.abs(l - 0.52) * 1.35);
+                    if (satScore > bestSat) {
+                        bestSat = satScore;
+                        vibrant = rgbHex(data[i], data[i + 1], data[i + 2]);
+                    }
+                    const lightScore = l * 0.65 + s * 0.45;
+                    if (l >= 0.42 && l <= 0.9 && lightScore > bestLight) {
+                        bestLight = lightScore;
+                        baseRgb = [data[i] * 0.78 + 56, data[i + 1] * 0.78 + 56, data[i + 2] * 0.78 + 56];
+                        base = rgbHex(baseRgb[0], baseRgb[1], baseRgb[2]);
+                    }
+                    const deepScore = s * 0.7 + (1 - l) * 0.55;
+                    if (l >= 0.12 && l <= 0.48 && deepScore > bestDeep) {
+                        bestDeep = deepScore;
+                        deep = rgbHex(data[i], data[i + 1], data[i + 2]);
+                    }
+                }
+                if (bestSat >= 0.16) {
+                    const highlight = rgbHex(baseRgb[0] * 0.55 + 115, baseRgb[1] * 0.55 + 115, baseRgb[2] * 0.55 + 115);
+                    setPalette({ base, vibrant, deep, highlight });
+                }
+            } catch {
+                // Keep deterministic fallback palette
+            }
+        };
+        img.src = coverUrl;
+        return () => { cancelled = true; };
+    }, [coverUrl, fallbackPalette]);
+
+    const { rays, blotches } = useMemo(() => {
+        const rng = seededRand(hashSeed(`${songId}:splatter`));
+        const rayList = Array.from({ length: 30 }, (_, idx) => {
+            const angle = (idx / 30) * Math.PI * 2 + (rng() - 0.5) * 0.15;
+            const rIn = 40 + rng() * 34;
+            const rOut = 112 + rng() * 36;
+            const spread = 0.045 + rng() * 0.11;
+            const pick = rng();
+            const opacity = 0.44 + rng() * 0.44;
+            const cx = 150;
+            const cy = 150;
+            const a1 = angle - spread * 0.25;
+            const a2 = angle + spread * 0.25;
+            const aOut1 = angle - spread * 0.65;
+            const aOut2 = angle + spread * 0.65;
+            const rMid = rIn + (rOut - rIn) * 0.58;
+            const d = `M ${cx + Math.cos(a1) * rIn} ${cy + Math.sin(a1) * rIn} ` +
+                `Q ${cx + Math.cos(aOut1) * rMid} ${cy + Math.sin(aOut1) * rMid} ${cx + Math.cos(angle) * rOut} ${cy + Math.sin(angle) * rOut} ` +
+                `Q ${cx + Math.cos(aOut2) * rMid} ${cy + Math.sin(aOut2) * rMid} ${cx + Math.cos(a2) * rIn} ${cy + Math.sin(a2) * rIn} Z`;
+            return { d, pick, opacity };
+        });
+        const blotchList = Array.from({ length: 12 }, () => {
+            const a = rng() * Math.PI * 2;
+            const dist = 78 + rng() * 52;
+            const r = 16 + rng() * 24;
+            return { cx: 150 + Math.cos(a) * dist, cy: 150 + Math.sin(a) * dist, r, pick: rng() };
+        });
+        return { rays: rayList, blotches: blotchList };
+    }, [songId]);
+
+    const gradId = useMemo(() => `cv_base_${hashSeed(songId)}`, [songId]);
+
+    return (
+        <div className="relative w-full h-full rounded-full overflow-hidden shadow-[0_24px_55px_-12px_rgba(0,0,0,0.68)]">
+            <div
+                className="w-full h-full rounded-full flex items-center justify-center animate-[spin_9s_linear_infinite]"
+                style={{ animationPlayState: isPlaying ? 'running' : 'paused' }}
+            >
+                <svg viewBox="0 0 300 300" className="absolute inset-0 w-full h-full">
+                    <defs>
+                        <radialGradient id={gradId} cx="50%" cy="50%" r="50%">
+                            <stop offset="0%" stopColor={palette.highlight} stopOpacity="0.96" />
+                            <stop offset="48%" stopColor={palette.base} stopOpacity="0.92" />
+                            <stop offset="86%" stopColor={palette.base} stopOpacity="0.86" />
+                            <stop offset="100%" stopColor={palette.vibrant} stopOpacity="0.94" />
+                        </radialGradient>
+                    </defs>
+                    <circle cx="150" cy="150" r="149" fill={`url(#${gradId})`} />
+                    {blotches.map((b, i) => (
+                        <circle
+                            key={`b_${i}`}
+                            cx={b.cx}
+                            cy={b.cy}
+                            r={b.r}
+                            fill={b.pick < 0.45 ? palette.vibrant : b.pick < 0.78 ? palette.deep : palette.highlight}
+                            fillOpacity="0.30"
+                        />
+                    ))}
+                    {rays.map((ray, i) => (
+                        <path
+                            key={`r_${i}`}
+                            d={ray.d}
+                            fill={ray.pick < 0.42 ? palette.deep : ray.pick < 0.82 ? palette.vibrant : palette.highlight}
+                            fillOpacity={ray.opacity}
+                        />
+                    ))}
+                    {Array.from({ length: 18 }, (_, i) => {
+                        const r = 64 + (i * 80) / 18;
+                        return (
+                            <circle
+                                key={`g_${i}`}
+                                cx="150"
+                                cy="150"
+                                r={r}
+                                fill="none"
+                                stroke={i % 2 === 0 ? 'rgba(0,0,0,0.12)' : 'rgba(255,255,255,0.14)'}
+                                strokeWidth="0.9"
+                            />
+                        );
+                    })}
+                </svg>
+
+                <div className="relative z-10 w-[38%] h-[38%] rounded-full overflow-hidden border-2 border-white/55 shadow-lg flex items-center justify-center">
+                    {coverUrl ? (
+                        <img src={coverUrl} alt={title} className="w-full h-full object-cover" />
+                    ) : (
+                        <div className="w-full h-full" style={fallbackStyle} />
+                    )}
+                    <div className="absolute w-4 h-4 rounded-full bg-slate-950/90 border-[1.5px] border-white/65 shadow-inner" />
+                </div>
+            </div>
+
+            <div
+                className="absolute inset-0 rounded-full pointer-events-none border-[1.5px] border-white/45"
+                style={{
+                    background:
+                        'conic-gradient(from 45deg, transparent 0deg, rgba(255,255,255,0.34) 45deg, transparent 95deg, transparent 180deg, rgba(255,255,255,0.28) 225deg, transparent 275deg, transparent 360deg)',
+                }}
+            />
+        </div>
+    );
+};
+
 interface BackgroundRendererProps {
   song: Song;
   isPlaying: boolean;
@@ -723,6 +938,61 @@ export const BackgroundRenderer: React.FC<BackgroundRendererProps> = ({
       </div>
   )};
 
+  // 4.6b Color Splatter Vinyl Mode (流彩彩胶)
+  const renderColorVinylMode = () => {
+      const scale = isImmersive ? 1.3 : 1;
+      const baseDiskSize = 316 * scale;
+      const jacketSize = 304 * scale;
+      const transXBase = isImmersive ? 44 * scale : 36;
+      const transXActive = isImmersive ? 128 * scale : 132;
+      const sleeveShift = isImmersive ? -48 * scale : -44;
+      const revealed = isPlaying && vinylMounted;
+      const genStyle = useMemo(() => !song.coverUrl ? generateCoverStyle(song.id, song.title) : {}, [song.id, song.title]);
+
+      return (
+      <div className={gridContainerClass}>
+        <div className="flex items-center justify-center relative">
+            <div className="relative flex items-center justify-center group select-none">
+                 <div
+                     className="relative z-10 rounded-xl overflow-hidden shadow-[0_24px_55px_-12px_rgba(0,0,0,0.65)] border border-white/20 transition-transform duration-1000"
+                     style={{
+                         width: jacketSize,
+                         height: jacketSize,
+                         transitionTimingFunction: 'cubic-bezier(0.18, 0.89, 0.32, 1.28)',
+                         transform: revealed ? `translateX(${sleeveShift}px) rotate(-2.2deg)` : 'translateX(0px) rotate(0deg)',
+                     }}
+                 >
+                    {song.coverUrl ? (
+                        <img src={song.coverUrl} alt="cover" className="w-full h-full object-cover" />
+                    ) : (
+                        <div className="w-full h-full" style={genStyle} />
+                    )}
+                    <div className="absolute inset-0 bg-gradient-to-br from-white/15 via-transparent to-black/25 pointer-events-none" />
+                 </div>
+
+                 <div
+                     className="absolute z-20 rounded-full flex items-center justify-center transition-transform duration-1000"
+                     style={{
+                         width: baseDiskSize,
+                         height: baseDiskSize,
+                         transitionTimingFunction: 'cubic-bezier(0.18, 0.89, 0.32, 1.28)',
+                         transform: `translateX(${revealed ? transXActive : transXBase}px)`,
+                     }}
+                 >
+                     <ColorSplatterVinylDisc
+                         songId={song.id}
+                         title={song.title}
+                         coverUrl={song.coverUrl}
+                         isPlaying={revealed}
+                         fallbackStyle={genStyle}
+                     />
+                 </div>
+            </div>
+        </div>
+        {children}
+      </div>
+  )};
+
   // 4.7 Portrait Mode / AI Art (Unified)
   const renderPortraitMode = () => {
       const sizeClass = isImmersive 
@@ -765,6 +1035,7 @@ export const BackgroundRenderer: React.FC<BackgroundRendererProps> = ({
     if (bgMode === BackgroundMode.LIGHT_DISC) return renderLightDiscMode();
     if (bgMode === BackgroundMode.RHYTHM) return renderRhythmMode();
     if (bgMode === BackgroundMode.LYRICS) return renderWindLetterMode();
+    if (bgMode === BackgroundMode.COLOR_VINYL) return renderColorVinylMode();
     // Use Portrait renderer for Portrait and AI Art modes
     if (bgMode === BackgroundMode.PORTRAIT || bgMode === BackgroundMode.AI_ART) return renderPortraitMode();
     

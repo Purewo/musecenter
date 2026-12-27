@@ -126,7 +126,13 @@ export const Header: React.FC<HeaderProps> = ({
 
       <div className="flex items-center justify-end gap-5 w-64 text-slate-500 relative">
           <div className="flex items-center gap-2 cursor-pointer hover:opacity-80 relative" onClick={() => setIsProfileOpen(!isProfileOpen)}>
-              <img src={headerProfile?.avatarUrl ? resolveFileUrl(headerProfile.avatarUrl) : `https://ui-avatars.com/api/?name=${encodeURIComponent(headerProfile?.nickname || '用户')}&background=random`} className="w-7 h-7 rounded-full border border-slate-300 object-cover bg-slate-100" alt="Avatar" />
+              {headerProfile?.avatarUrl ? (
+                  <img src={resolveFileUrl(headerProfile.avatarUrl)} className="w-7 h-7 rounded-full border border-white/80 shadow-sm object-cover bg-slate-100" alt="Avatar" />
+              ) : (
+                  <div className="w-7 h-7 rounded-full bg-gradient-to-br from-blue-500 to-indigo-600 text-white text-[11px] font-bold flex items-center justify-center shadow-sm ring-1 ring-white/60">
+                      {(headerProfile?.nickname || '净').slice(0, 1).toUpperCase()}
+                  </div>
+              )}
               <span className="text-xs font-medium text-slate-700 max-w-[96px] truncate">{headerProfile?.nickname || '个人资料'}</span>
           </div>
           {isProfileOpen && <UserProfilePopup key={profileData.session.generation} data={profileData} onCollection={onProfileCollection} onClose={() => setIsProfileOpen(false)} />}

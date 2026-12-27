@@ -669,7 +669,27 @@ test('8. PlayerControl hides library-only buttons for kugou-preview and wires au
   assert.ok(resumeBtn);
   resumeBtn.props.onClick();
 
-  const accompBtn = nodes.find((n) => n.type === 'button' && n.props?.['aria-label'] === '切换伴奏模式');
+  // In full-screen NowPlaying, accompaniment lives in the top-right glass bar to avoid duplicate buttons.
+  assert.equal(
+    nodes.find((n) => n.type === 'button' && n.props?.['aria-label'] === '切换伴奏模式'),
+    undefined,
+    'Fullscreen bottom bar avoids duplicating top-right accompaniment button',
+  );
+
+  // Outside full-screen, the bottom bar exposes the accompaniment toggle.
+  harness.beginRender();
+  const miniTree = exports.PlayerControl({
+    currentSong: {
+      id: 'kugou:1', source: 'kugou-preview', title: '试听曲', artist: '歌手', album: '', duration: '01:00',
+      kugouTrack: { hash: 'h1', duration: 60 },
+    },
+    isPlaying: false, onPlayPause: () => {}, isFullScreen: false, onToggleFullScreen: () => {},
+    currentTime: 10, duration: 60, volume: 0.8, onSeek: () => {}, onVolumeChange: () => {},
+    playMode: 'SEQUENCE', onToggleMode: () => {}, onNext: () => {}, onPrev: () => {},
+    isBuffering: false, onToggleQueue: () => {}, onToggleLike: () => {},
+  });
+  const miniNodes = collect(miniTree);
+  const accompBtn = miniNodes.find((n) => n.type === 'button' && n.props?.['aria-label'] === '切换伴奏模式');
   assert.ok(accompBtn);
   accompBtn.props.onClick();
 

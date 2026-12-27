@@ -42,7 +42,7 @@ const CommentImageThumb: React.FC<{ src: string; onOpen: (url: string) => void }
         <button
             type="button"
             onClick={() => onOpen(src)}
-            className="h-16 w-16 overflow-hidden rounded-lg bg-white/10 border border-white/10 hover:opacity-90 transition-opacity"
+            className="h-16 w-16 overflow-hidden rounded-xl bg-white/10 border border-white/15 hover:opacity-90 transition-opacity shadow-sm"
         >
             <KugouArtwork
                 src={src}
@@ -168,7 +168,7 @@ export const KugouCommentsDrawer: React.FC<KugouCommentsDrawerProps> = ({
             <aside
                 role="dialog"
                 aria-label="歌曲评论"
-                className="absolute top-20 right-4 bottom-28 z-[85] w-[340px] xl:w-[400px] max-w-[calc(100%-2rem)] rounded-2xl bg-slate-950/85 backdrop-blur-2xl border border-white/10 shadow-2xl flex flex-col overflow-hidden text-white animate-in slide-in-from-right-8 duration-200"
+                className="absolute top-20 right-5 bottom-28 z-[85] w-[356px] xl:w-[408px] max-w-[calc(100%-2rem)] rounded-[26px] bg-slate-900/78 backdrop-blur-2xl border border-white/15 shadow-[0_24px_64px_rgba(0,0,0,0.55)] flex flex-col overflow-hidden text-white animate-in slide-in-from-right-8 duration-200"
             >
                 <header className="flex items-center justify-between px-4 py-3.5 border-b border-white/10 shrink-0">
                     {selectedComment ? (

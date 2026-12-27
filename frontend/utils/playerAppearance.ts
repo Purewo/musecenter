@@ -2,12 +2,12 @@ import { BackgroundMode } from '../types';
 
 export const PLAYER_BACKGROUND_MODES = [
     BackgroundMode.SQUARE, BackgroundMode.PORTRAIT, BackgroundMode.RHYTHM, BackgroundMode.STARRY,
-    BackgroundMode.LYRICS, BackgroundMode.LIGHT_DISC, BackgroundMode.VINYL,
+    BackgroundMode.AI_ART, BackgroundMode.LYRICS, BackgroundMode.LIGHT_DISC, BackgroundMode.VINYL,
+    BackgroundMode.COLOR_VINYL,
 ] as const;
 type PlayerBackground = typeof PLAYER_BACKGROUND_MODES[number];
 
 export function normalizePlayerBackground(value: string | null): PlayerBackground {
-    if (value === BackgroundMode.AI_ART) return BackgroundMode.PORTRAIT;
     return PLAYER_BACKGROUND_MODES.find(mode => mode === value) ?? BackgroundMode.SQUARE;
 }
 

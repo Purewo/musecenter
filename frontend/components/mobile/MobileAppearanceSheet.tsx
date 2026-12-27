@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Aperture, Check, Disc, Image as ImageIcon, Music, Send, Sparkles, Waves, X } from 'lucide-react';
+import { Aperture, Check, Disc, Image as ImageIcon, Music, Paintbrush, Palette, Send, Sparkles, Waves, X } from 'lucide-react';
 import { BackgroundMode } from '../../types';
 import { PLAYER_BACKGROUND_MODES } from '../../utils/playerAppearance';
 import { usePlayerBackground, useProgressSpectrumPreference } from '../../hooks/usePlayerAppearance';
@@ -37,6 +37,11 @@ const BG_META: Record<(typeof PLAYER_BACKGROUND_MODES)[number], {
         gradient: 'from-blue-500 to-indigo-900',
         icon: <Sparkles size={20} />,
     },
+    [BackgroundMode.AI_ART]: {
+        label: 'AI画报',
+        gradient: 'from-emerald-400 to-teal-600',
+        icon: <Paintbrush size={20} />,
+    },
     [BackgroundMode.LYRICS]: {
         label: '风中信笺',
         gradient: 'from-amber-400 to-orange-500',
@@ -51,6 +56,11 @@ const BG_META: Record<(typeof PLAYER_BACKGROUND_MODES)[number], {
         label: '炫胶唱片',
         gradient: 'from-slate-500 to-slate-800',
         icon: <Disc size={20} />,
+    },
+    [BackgroundMode.COLOR_VINYL]: {
+        label: '流彩彩胶',
+        gradient: 'from-cyan-400 via-sky-500 to-fuchsia-500',
+        icon: <Palette size={20} />,
     },
 };
 
@@ -139,7 +149,7 @@ export const MobileAppearanceSheet: React.FC<MobileAppearanceSheetProps> = ({ is
                         <div
                             role="radiogroup"
                             aria-label="选择背景模式"
-                            className="grid grid-cols-2 gap-3"
+                            className="grid grid-cols-3 gap-2.5"
                         >
                             {PLAYER_BACKGROUND_MODES.map(mode => {
                                 const meta = BG_META[mode];
@@ -179,7 +189,7 @@ export const MobileAppearanceSheet: React.FC<MobileAppearanceSheetProps> = ({ is
                             <div
                                 role="radiogroup"
                                 aria-label="进度条频谱开关"
-                                className="grid grid-cols-2 gap-3"
+                                className="grid grid-cols-3 gap-2.5"
                             >
                                 <button
                                     type="button"
