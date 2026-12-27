@@ -1,5 +1,5 @@
 
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { 
   Music, 
   Disc, 
@@ -10,6 +10,7 @@ import {
   Radio, 
   FileAudio,
   Cloud,
+  CloudUpload,
   ArrowUpCircle,
   ArrowDown,
   ArrowUp,
@@ -82,11 +83,30 @@ export const Sidebar: React.FC<SidebarProps> = ({
   });
 
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
+  const [transferBurst, setTransferBurst] = useState<{ seq: number; count: number } | null>(null);
   const transferActivity = useTransferActivity();
   const isTransferRouteActive = activeView === View.LOCAL_DOWNLOADS;
   const transferVisual = getTransferIconVisualSpec(transferActivity, isTransferRouteActive);
   const { ariaLabel: transferAriaLabel, title: transferTitle } = buildTransferAriaLabel(transferActivity);
-  const hasDualTransferBadges = transferActivity.download.active > 0 && transferActivity.upload.active > 0;
+  const cloudActiveCount = transferActivity.cloud?.active ?? 0;
+  const hasDualTransferBadges = [transferActivity.download.active, transferActivity.upload.active, cloudActiveCount].filter(c => c > 0).length > 1;
+
+  useEffect(() => {
+      if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const onEnqueued = (e: Event) => {
+          const detail = (e as CustomEvent<{ count?: number }>).detail;
+          const count = Math.max(1, Number(detail?.count) || 1);
+          setTransferBurst(prev => ({ seq: (prev?.seq ?? 0) + 1, count }));
+          if (timer) clearTimeout(timer);
+          timer = setTimeout(() => setTransferBurst(null), 1350);
+      };
+      window.addEventListener('kugou-transfer:enqueued', onEnqueued);
+      return () => {
+          if (timer) clearTimeout(timer);
+          window.removeEventListener('kugou-transfer:enqueued', onEnqueued);
+      };
+  }, []);
 
   const handleContextMenu = (e: React.MouseEvent, playlist: Playlist) => {
       e.preventDefault();
@@ -189,53 +209,86 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 active={activeView === View.RECENTLY_PLAYED}
                 onClick={() => onNavigate(View.RECENTLY_PLAYED)}
             />
-            <SidebarItem 
-                icon={
-                  <span className="relative inline-flex items-center justify-center">
-                    {transferVisual.showHalo && (
-                      <span
-                        aria-hidden="true"
-                        className={`pointer-events-none absolute inset-[-3px] rounded-full ${transferVisual.haloToneClass} ${transferVisual.haloMotionClass}`}
-                      />
-                    )}
-                    <ArrowUpCircle
-                      size={18}
-                      aria-hidden="true"
-                      className={`relative w-[1.1em] h-[1.1em] ${transferVisual.iconMotionClass}`}
-                    />
+            <div className="relative rounded-xl">
+              {transferBurst && (
+                <>
+                  <span
+                    key={`burst-ring-${transferBurst.seq}`}
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 z-20 rounded-xl transfer-nav-burst"
+                  />
+                  <span
+                    key={`burst-plus-${transferBurst.seq}`}
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -top-1 right-3 z-30 rounded-full bg-gradient-to-r from-blue-600 to-sky-500 px-2 py-0.5 text-[10px] font-black text-white shadow-md transfer-float-plus"
+                  >
+                    +{transferBurst.count}
                   </span>
-                }
-                iconClassName={transferVisual.iconColorClass}
-                label="传输"
-                active={isTransferRouteActive}
-                onClick={() => onNavigate(View.LOCAL_DOWNLOADS)}
-                ariaLabel={transferAriaLabel}
-                title={transferTitle}
-                trailing={
-                  transferActivity.activeCount > 0 ? (
-                    <span className={`ml-auto shrink-0 flex items-center gap-1 ${transferVisual.isWaitingOnly ? 'opacity-90' : ''}`}>
-                      {transferActivity.download.active > 0 && (
+                </>
+              )}
+              <SidebarItem 
+                  icon={
+                    <span className="relative inline-flex items-center justify-center">
+                      {cloudActiveCount > 0 && (
                         <span
                           aria-hidden="true"
-                          className={`inline-flex items-center justify-center gap-0.5 h-5 ${hasDualTransferBadges ? 'min-w-[26px]' : 'min-w-[28px]'} px-1.5 rounded-full text-[11px] font-semibold leading-none tabular-nums bg-blue-50 text-blue-600 ring-1 ring-inset ring-blue-200/75`}
-                        >
-                          <ArrowDown size={11} strokeWidth={2.5} aria-hidden="true" />
-                          <span>{formatTransferCount(transferActivity.download.active)}</span>
-                        </span>
+                          className="pointer-events-none absolute inset-[-4px] rounded-full border border-sky-400/70 transfer-cloud-ripple"
+                        />
                       )}
-                      {transferActivity.upload.active > 0 && (
+                      {transferVisual.showHalo && (
                         <span
                           aria-hidden="true"
-                          className={`inline-flex items-center justify-center gap-0.5 h-5 ${hasDualTransferBadges ? 'min-w-[26px]' : 'min-w-[28px]'} px-1.5 rounded-full text-[11px] font-semibold leading-none tabular-nums bg-emerald-50 text-emerald-600 ring-1 ring-inset ring-emerald-200/75`}
-                        >
-                          <ArrowUp size={11} strokeWidth={2.5} aria-hidden="true" />
-                          <span>{formatTransferCount(transferActivity.upload.active)}</span>
-                        </span>
+                          className={`pointer-events-none absolute inset-[-3px] rounded-full ${transferVisual.haloToneClass} ${transferVisual.haloMotionClass}`}
+                        />
                       )}
+                      <ArrowUpCircle
+                        size={18}
+                        aria-hidden="true"
+                        className={`relative w-[1.1em] h-[1.1em] ${transferVisual.iconMotionClass}`}
+                      />
                     </span>
-                  ) : undefined
-                }
-            />
+                  }
+                  iconClassName={transferVisual.iconColorClass}
+                  label="传输"
+                  active={isTransferRouteActive}
+                  onClick={() => onNavigate(View.LOCAL_DOWNLOADS)}
+                  ariaLabel={transferAriaLabel}
+                  title={transferTitle}
+                  trailing={
+                    transferActivity.activeCount > 0 ? (
+                      <span className={`ml-auto shrink-0 flex items-center gap-1 ${transferVisual.isWaitingOnly ? 'opacity-90' : ''}`}>
+                        {transferActivity.download.active > 0 && (
+                          <span
+                            aria-hidden="true"
+                            className={`inline-flex items-center justify-center gap-0.5 h-5 ${hasDualTransferBadges ? 'min-w-[26px]' : 'min-w-[28px]'} px-1.5 rounded-full text-[11px] font-semibold leading-none tabular-nums bg-blue-50 text-blue-600 ring-1 ring-inset ring-blue-200/75`}
+                          >
+                            <ArrowDown size={11} strokeWidth={2.5} aria-hidden="true" />
+                            <span>{formatTransferCount(transferActivity.download.active)}</span>
+                          </span>
+                        )}
+                        {transferActivity.upload.active > 0 && (
+                          <span
+                            aria-hidden="true"
+                            className={`inline-flex items-center justify-center gap-0.5 h-5 ${hasDualTransferBadges ? 'min-w-[26px]' : 'min-w-[28px]'} px-1.5 rounded-full text-[11px] font-semibold leading-none tabular-nums bg-emerald-50 text-emerald-600 ring-1 ring-inset ring-emerald-200/75`}
+                          >
+                            <ArrowUp size={11} strokeWidth={2.5} aria-hidden="true" />
+                            <span>{formatTransferCount(transferActivity.upload.active)}</span>
+                          </span>
+                        )}
+                        {cloudActiveCount > 0 && (
+                          <span
+                            aria-hidden="true"
+                            className={`inline-flex items-center justify-center gap-0.5 h-5 ${hasDualTransferBadges ? 'min-w-[26px]' : 'min-w-[28px]'} px-1.5 rounded-full text-[11px] font-bold leading-none tabular-nums bg-gradient-to-r from-sky-50 to-blue-50 text-blue-600 ring-1 ring-inset ring-sky-300/80 shadow-sm`}
+                          >
+                            <CloudUpload size={11} strokeWidth={2.4} className="animate-pulse" aria-hidden="true" />
+                            <span>{formatTransferCount(cloudActiveCount)}</span>
+                          </span>
+                        )}
+                      </span>
+                    ) : undefined
+                  }
+              />
+            </div>
             <SidebarItem 
                 icon={<Cloud size={18} className="text-blue-500 w-[1.1em] h-[1.1em]" />} 
                 label="云盘" 

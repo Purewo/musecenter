@@ -19,7 +19,7 @@ import { View, Song } from './types';
 
 // Contexts
 import { ToastProvider, useToast } from './contexts/ToastContext';
-import { WebUpgradeProvider } from './contexts/WebUpgradeContext';
+import { WebUpgradeProvider, useKugouStatus } from './contexts/WebUpgradeContext';
 import { usePlayerShell, usePlayerReader } from './hooks/usePlayerSubscriptions';
 import { PlayerProvider } from './contexts/PlayerContext';
 
@@ -41,6 +41,7 @@ import { useFilteredSongs } from './hooks/useFilteredSongs';
 import { usePlaylistOperations } from './hooks/usePlaylistOperations';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { useAlbums } from './hooks/useAlbums'; // Import useAlbums
+import { useKugouTransferTasks } from './hooks/useWebUpgradeQueries';
 import { apiClient, mapApiSongToSong, TOKEN_KEY } from './utils/apiClient';
 import { AuthPage } from './components/AuthPage';
 
@@ -88,7 +89,19 @@ const InnerApp: React.FC = () => {
   const webDavLibrary = useLibrary();
   const downloads = useDownloads();
   const uploads = useUploads();
-  const transferActivity = useMemo(() => getTransferActivity(downloads.downloadQueue, uploads.uploadQueue), [downloads.downloadQueue, uploads.uploadQueue]);
+  const kugouStatus = useKugouStatus(true);
+  const canCloudTransfer = kugouStatus.data?.capabilities.canTransfer === true;
+  const kugouTransfers = useKugouTransferTasks(canCloudTransfer, false);
+  useEffect(() => {
+      if (!canCloudTransfer) return;
+      const onEnqueued = () => { void kugouTransfers.refresh(); };
+      window.addEventListener('kugou-transfer:enqueued', onEnqueued);
+      return () => window.removeEventListener('kugou-transfer:enqueued', onEnqueued);
+  }, [canCloudTransfer, kugouTransfers.refresh]);
+  const transferActivity = useMemo(
+      () => getTransferActivity(downloads.downloadQueue, uploads.uploadQueue, kugouTransfers.data?.list ?? []),
+      [downloads.downloadQueue, uploads.uploadQueue, kugouTransfers.data?.list],
+  );
   const profileData = useProfileCollections({ playlists, favorites, history, downloads });
   const overlays = useAppOverlays(profileData.session.generation);
   const { setContextMenu } = overlays;

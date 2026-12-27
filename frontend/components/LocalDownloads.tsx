@@ -2,7 +2,7 @@ import type { CollectionState } from '../types';
 import { AccountCollectionStatus } from './profile/AccountCollectionStatus';
 import { collectionCaption } from './profile/ProfileCollectionGrid';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Song, DownloadItem, UploadItem } from '../types';
 import { 
   Play, 
@@ -121,8 +121,17 @@ export const LocalDownloads: React.FC<LocalDownloadsProps> = ({
   const canTransfer = kugouStatus.data?.capabilities.canTransfer === true;
   const kugouTransfers = useKugouTransferTasks(canTransfer);
   const activeCloudTransferCount = (kugouTransfers.data?.list ?? []).filter(isTransferActive).length;
+  const autoSwitchedCloudTabRef = useRef(false);
 
   const downloadingItems = downloads.filter(d => d.status !== 'completed');
+
+  useEffect(() => {
+      if (autoSwitchedCloudTabRef.current) return;
+      if (initialTab === 'downloading' && activeTab === 'downloading' && downloadingItems.length === 0 && activeCloudTransferCount > 0) {
+          autoSwitchedCloudTabRef.current = true;
+          setActiveTab('cloud_transfer');
+      }
+  }, [initialTab, activeTab, downloadingItems.length, activeCloudTransferCount]);
   const completedDownloads = downloads.filter(d => d.status === 'completed' && d.confirmation === 'file_system_access_close');
   
   const uploadingItems = uploads.filter(u => u.status === 'uploading');

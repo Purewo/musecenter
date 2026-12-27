@@ -196,10 +196,44 @@ body {
   animation: transfer-halo-pulse 2.2s ease-in-out infinite;
 }
 
+@keyframes transfer-cloud-ripple {
+  0% { opacity: 0.65; transform: scale(0.85); }
+  70% { opacity: 0; transform: scale(1.85); }
+  100% { opacity: 0; transform: scale(1.85); }
+}
+
+@keyframes transfer-nav-burst {
+  0% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.35); background-color: rgba(239, 246, 255, 0.95); transform: scale(1); }
+  35% { box-shadow: 0 0 0 8px rgba(59, 130, 246, 0); background-color: rgba(219, 234, 254, 0.95); transform: scale(1.025); }
+  100% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0); transform: scale(1); }
+}
+
+@keyframes transfer-float-plus {
+  0% { opacity: 0; transform: translateY(6px) scale(0.75); }
+  22% { opacity: 1; transform: translateY(-2px) scale(1.08); }
+  75% { opacity: 1; transform: translateY(-10px) scale(1); }
+  100% { opacity: 0; transform: translateY(-18px) scale(0.92); }
+}
+
+.transfer-cloud-ripple {
+  animation: transfer-cloud-ripple 1.9s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.transfer-nav-burst {
+  animation: transfer-nav-burst 1.15s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.transfer-float-plus {
+  animation: transfer-float-plus 1.25s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .transfer-icon-bob-down,
   .transfer-icon-bob-up,
-  .transfer-icon-bob-both {
+  .transfer-icon-bob-both,
+  .transfer-cloud-ripple,
+  .transfer-nav-burst,
+  .transfer-float-plus {
     animation: none;
   }
 

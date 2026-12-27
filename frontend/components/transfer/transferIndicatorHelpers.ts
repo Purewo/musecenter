@@ -28,10 +28,12 @@ export function formatTransferCount(count: number): string {
 
 export function getTransferIconMotionState(activity: TransferActivity): TransferIconMotion {
   if (activity.activeCount <= 0) return 'idle';
-  if (activity.download.transferring > 0 && activity.upload.transferring > 0) return 'both';
+  const cloudTransferring = activity.cloud?.transferring ?? 0;
+  const upTransferring = activity.upload.transferring + cloudTransferring;
+  if (activity.download.transferring > 0 && upTransferring > 0) return 'both';
   if (activity.download.transferring > 0) return 'download';
-  if (activity.upload.transferring > 0) return 'upload';
-  if (activity.download.active > 0 && activity.upload.active > 0) return 'waiting_both';
+  if (upTransferring > 0) return 'upload';
+  if (activity.download.active > 0 && (activity.upload.active + (activity.cloud?.active ?? 0)) > 0) return 'waiting_both';
   if (activity.download.active > 0) return 'waiting_download';
   return 'waiting_upload';
 }
@@ -42,7 +44,8 @@ export function getTransferIconVisualSpec(
 ): TransferIconVisualSpec {
   const motion = getTransferIconMotionState(activity);
   const isWaitingOnly = activity.activeCount > 0 && activity.transferringCount === 0;
-  const uploadOnly = activity.upload.active > 0 && activity.download.active === 0;
+  const cloudActive = activity.cloud?.active ?? 0;
+  const uploadOnly = activity.upload.active > 0 && activity.download.active === 0 && cloudActive === 0;
 
   if (motion === 'idle') {
     return {
@@ -112,6 +115,10 @@ export function buildTransferAriaLabel(activity: TransferActivity): {
     } else {
       segments.push(`正在上传 ${activity.upload.active} 项`);
     }
+  }
+
+  if ((activity.cloud?.active ?? 0) > 0) {
+    segments.push(`云端转存 ${activity.cloud.active} 项`);
   }
 
   const summary = `传输，${segments.join('；')}`;

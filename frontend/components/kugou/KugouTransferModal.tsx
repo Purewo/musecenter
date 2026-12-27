@@ -155,6 +155,11 @@ export const KugouTransferModal: React.FC<KugouTransferModalProps> = ({
                 controller.signal,
             );
             if (controller.signal.aborted) return;
+            if (result.tasks.length > 0 && typeof window !== 'undefined') {
+                window.dispatchEvent(new CustomEvent('kugou-transfer:enqueued', {
+                    detail: { count: result.tasks.length },
+                }));
+            }
             onSubmitted?.(result);
             if (result.tasks.length > 0 && result.errors.length === 0) {
                 showToast(`已加入转存队列（${result.tasks.length} 首）`, 'success');

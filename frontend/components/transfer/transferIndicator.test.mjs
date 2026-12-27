@@ -250,5 +250,30 @@ test('modified TSX/TS files transpile cleanly and preserve shared-state and redu
   assert.match(cssSource, /@keyframes transfer-icon-bob-up/);
   assert.match(cssSource, /@keyframes transfer-icon-bob-both/);
   assert.match(cssSource, /@keyframes transfer-halo-pulse/);
+  assert.match(cssSource, /@keyframes transfer-cloud-ripple/);
+  assert.match(cssSource, /@keyframes transfer-nav-burst/);
+  assert.match(cssSource, /@keyframes transfer-float-plus/);
   assert.match(cssSource, /@media \(prefers-reduced-motion: reduce\)/);
+});
+
+test('cloud transfer activity drives upward blue sidebar motion, count, and aria label', () => {
+  const cloudOnly = getTransferActivity([], [], [
+    { id: 'c1', status: 'uploading' },
+    { id: 'c2', status: 'downloading' },
+    { id: 'c3', status: 'completed' },
+    { id: 'c4', status: 'failed' },
+  ]);
+  assert.equal(cloudOnly.cloud.active, 2);
+  assert.equal(cloudOnly.cloud.transferring, 2);
+  assert.equal(cloudOnly.activeCount, 2);
+  assert.equal(cloudOnly.transferringCount, 2);
+
+  const spec = helpers.getTransferIconVisualSpec(cloudOnly, false);
+  assert.equal(spec.motion, 'upload');
+  assert.equal(spec.iconMotionClass, 'transfer-icon-bob-up');
+  assert.equal(spec.iconColorClass, 'text-blue-600');
+  assert.equal(spec.showHalo, true);
+
+  const label = helpers.buildTransferAriaLabel(cloudOnly);
+  assert.equal(label.ariaLabel, '传输，云端转存 2 项');
 });

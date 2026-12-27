@@ -68,7 +68,22 @@ export function useScrapeProgress(enabled = true) {
     return useWebUpgradeQuery(enabled ? 'scrape-progress' : null, apiClient.getScrapeStatus, 2500);
 }
 
-export function useKugouTransferTasks(enabled = true) {
-    const query = useWebUpgradeQuery(enabled ? 'kugou-transfers' : null, apiClient.listKugouTransfers, 2500);
-    return { ...query, hasActive: query.data?.list.some(isTransferActive) ?? false };
+export function useKugouTransferTasks(enabled = true, pollWhenIdle = true) {
+    const query = useWebUpgradeQuery(enabled ? 'kugou-transfers' : null, apiClient.listKugouTransfers, pollWhenIdle ? 2500 : 0);
+    const hasActive = query.data?.list.some(isTransferActive) ?? false;
+    useEffect(() => {
+        if (!enabled || pollWhenIdle || !hasActive || query.session.status !== 'ready') return;
+        const refresh = () => {
+            if (!document.hidden) void query.refresh();
+        };
+        const timer = window.setInterval(refresh, 2500);
+        window.addEventListener('focus', refresh);
+        document.addEventListener('visibilitychange', refresh);
+        return () => {
+            window.clearInterval(timer);
+            window.removeEventListener('focus', refresh);
+            document.removeEventListener('visibilitychange', refresh);
+        };
+    }, [enabled, pollWhenIdle, hasActive, query.session.status, query.refresh]);
+    return { ...query, hasActive };
 }
