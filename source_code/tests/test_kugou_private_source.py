@@ -190,3 +190,34 @@ def test_default_denied_even_with_saved_binding(kugou_bound, client, app, admin_
     assert client.get("/api/kugou/search?q=fixture", headers=admin_headers).status_code == 403
     assert client.get("/api/kugou/status", headers=admin_headers).json["data"]["bound"] is False
     assert client.get("/api/external-sources", headers=admin_headers).json["data"]["list"] == []
+
+
+def test_media_audio_redirect_mode_skips_server_proxy(kugou_bound, client, app, admin_headers,
+                                                      auth_headers, db, monkeypatch):
+    monkeypatch.setitem(app.config, "KUGOU_MEDIA_ORIGINS", ["https://media.example"])
+    approved_url = "https://media.example/track.mp3?key=direct"
+    monkeypatch.setattr(kugou_client, "_kugou_get", lambda *args, **kwargs: {
+        "status": 1, "url": [approved_url], "extName": "mp3", "timeLength": 210, "backupUrl": [],
+    })
+    monkeypatch.setattr(requests.Session, "get", lambda *a, **kw: pytest.fail("302 redirect must not proxy audio"))
+
+    preview = client.get("/api/kugou/preview?hash=fixture", headers=admin_headers)
+    assert preview.status_code == 200
+    path = preview.json["data"]["url"]
+    assert path.startswith("/api/kugou/media/")
+
+    # Still enforces auth & owner checks
+    assert client.get(path, headers={"X-Muse-Redirect": "1"}).status_code == 401
+    assert client.get(path, headers={**auth_headers, "X-Muse-Redirect": "1"}).status_code == 403
+
+    # Owner with X-Muse-Redirect: 1 receives a 302 directly to approved CDN URL (0 proxy bytes)
+    redir = client.get(path, headers={**admin_headers, "X-Muse-Redirect": "1"})
+    assert redir.status_code == 302
+    assert redir.headers["Location"] == approved_url
+    assert redir.headers["Cache-Control"] == "no-store"
+    assert redir.headers["Referrer-Policy"] == "no-referrer"
+
+    # Revoking binding immediately invalidates redirect too
+    kugou_bound.enabled = False
+    db.session.commit()
+    assert client.get(path, headers={**admin_headers, "X-Muse-Redirect": "1"}).status_code == 404

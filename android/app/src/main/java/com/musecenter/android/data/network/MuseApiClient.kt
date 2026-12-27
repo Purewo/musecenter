@@ -45,6 +45,65 @@ class MuseApiClient(
     var authToken: String? = null
         private set
 
+    /**
+     * Same-origin authenticated OkHttpClient for Coil image loading:
+     * Automatically attaches `Authorization: Bearer <token>` ONLY to our MuseCenter backend's
+     * `/api/` routes (such as `/api/kugou/media/<token>`), never leaking credentials to third-party hosts.
+     */
+    val imageOkHttpClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val token = authToken
+                val serverHost = baseUrl.toHttpUrlOrNull()?.host
+                val isSameBackendApi = !token.isNullOrBlank() &&
+                    !serverHost.isNullOrBlank() &&
+                    req.url.host.equals(serverHost, ignoreCase = true) &&
+                    req.url.encodedPath.startsWith("/api/") &&
+                    req.header("Authorization").isNullOrBlank()
+                val outReq = if (isSameBackendApi) {
+                    req.newBuilder().header("Authorization", "Bearer $token").build()
+                } else req
+                chain.proceed(outReq)
+            }
+            .build()
+    }
+
+    private val noRedirectClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+    }
+
+    /**
+     * Resolves a protected backend KuGou audio route (`/api/kugou/media/<token>`) via a lightweight
+     * authenticated `X-Muse-Redirect: 1` handshake into a direct KuGou CDN URL (HTTP 302 Location),
+     * ensuring heavy audio/MKV streams bypass server proxy bandwidth and never leak JWT to CDN hosts.
+     */
+    private suspend fun resolveKugouAudioDirectUrl(rawUrl: String?): String? = withContext(Dispatchers.IO) {
+        val full = resolveUrl(rawUrl) ?: return@withContext null
+        val isProtectedMedia = rawUrl?.trim()?.startsWith("/api/kugou/media/") == true ||
+            full.contains("/api/kugou/media/")
+        if (!isProtectedMedia) return@withContext full
+
+        val req = Request.Builder()
+            .url(full)
+            .get()
+            .header("X-Muse-Redirect", "1")
+            .apply { authToken?.let { header("Authorization", "Bearer $it") } }
+            .build()
+        runCatching {
+            noRedirectClient.newCall(req).execute().use { resp ->
+                if (resp.code in 301..308) {
+                    resp.header("Location")?.trim()?.takeIf {
+                        it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
+                    }
+                } else null
+            }
+        }.getOrNull() ?: full
+    }
+
     private val _authExpired = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val authExpired: SharedFlow<Unit> = _authExpired.asSharedFlow()
 
@@ -652,7 +711,7 @@ class MuseApiClient(
                     "GET",
                     "/api/lyrics/fetch",
                     query = mapOf("trackId" to trackId),
-                    includeAuth = false
+                    includeAuth = true
                 )
                 val data = res.getJSONObject("data")
                 val status = data.optString("status", "not_found")
@@ -716,7 +775,7 @@ class MuseApiClient(
                     if (!hash.isNullOrBlank()) put("hash", hash.trim())
                     if (duration > 0) put("duration", duration.toString())
                 },
-                includeAuth = false
+                includeAuth = true
             )
             val data = res.getJSONObject("data")
             val status = data.optString("status", "not_found")
@@ -889,12 +948,20 @@ class MuseApiClient(
         val res = executeJson(
             "GET",
             "/api/kugou/search",
-            query = mapOf("q" to query.trim(), "page" to page.toString(), "pageSize" to pageSize.toString())
+            query = mapOf("q" to query.trim(), "page" to page.toString(), "pageSize" to pageSize.toString()),
+            includeAuth = true
         )
         val data = res.getJSONObject("data")
         val arr = data.optJSONArray("list")
         val list = if (arr != null) {
-            (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(KugouSongItem::fromJson) }
+            (0 until arr.length()).mapNotNull { i ->
+                arr.optJSONObject(i)?.let(KugouSongItem::fromJson)?.let { item ->
+                    item.copy(
+                        coverUrl = resolveUrl(item.coverUrl),
+                        coverUrlHd = resolveUrl(item.coverUrlHd)
+                    )
+                }
+            }
         } else emptyList()
         return PagedList(list, Pagination.fromJson(data.optJSONObject("pagination")))
     }
@@ -911,9 +978,10 @@ class MuseApiClient(
                 put("quality", preferredQuality)
                 if (song.duration > 0) put("duration", song.duration.toString())
             },
-            includeAuth = false
+            includeAuth = true
         )
-        return res.getJSONObject("data").getString("url")
+        val rawUrl = res.getJSONObject("data").getString("url")
+        return resolveKugouAudioDirectUrl(rawUrl) ?: rawUrl
     }
 
     suspend fun enqueueKugouTransfer(
@@ -988,11 +1056,11 @@ class MuseApiClient(
                 if (query.isNotBlank()) put("q", query)
                 if (duration > 0) put("duration", duration.toString())
             },
-            includeAuth = false
+            includeAuth = true
         )
         val data = res.getJSONObject("data")
         val matched = data.optJSONObject("matched")
-        val backups = buildList {
+        val rawBackups = buildList {
             val arr = data.optJSONArray("backupUrls")
             if (arr != null) {
                 for (i in 0 until arr.length()) {
@@ -1000,10 +1068,12 @@ class MuseApiClient(
                 }
             }
         }
+        val directUrl = resolveKugouAudioDirectUrl(data.optNullableString("url"))
+        val resolvedBackups = rawBackups.mapNotNull { resolveUrl(it) }
         return AccompanyResolveResult(
             mode = data.optString("mode", "dsp_only"),
-            url = data.optNullableString("url"),
-            backupUrls = backups,
+            url = directUrl,
+            backupUrls = resolvedBackups,
             ext = data.optNullableString("ext"),
             duration = data.optInt("duration", 0),
             accompanyTrackIndex = data.optInt("accompanyTrackIndex", 0),
@@ -1012,7 +1082,7 @@ class MuseApiClient(
             matchedHash = matched?.optNullableString("hash"),
             matchedTitle = matched?.optNullableString("title"),
             matchedArtist = matched?.optNullableString("artist"),
-            matchedCoverUrl = matched?.optNullableString("coverUrl")
+            matchedCoverUrl = resolveUrl(matched?.optNullableString("coverUrl"))
         )
     }
 
@@ -1051,7 +1121,7 @@ class MuseApiClient(
                 val imgArr = o.optJSONArray("images")
                 if (imgArr != null) {
                     for (j in 0 until imgArr.length()) {
-                        imgArr.optString(j).takeIf { it.isNotBlank() }?.let { add(it) }
+                        imgArr.optString(j).takeIf { it.isNotBlank() }?.let { resolveUrl(it) }?.let { add(it) }
                     }
                 }
             }
@@ -1062,7 +1132,7 @@ class MuseApiClient(
                     commentCode = o.optString("commentCode"),
                     content = o.optString("content"),
                     userName = o.optString("userName", "乐迷"),
-                    userAvatar = o.optNullableString("userAvatar"),
+                    userAvatar = resolveUrl(o.optNullableString("userAvatar")),
                     likeCount = o.optInt("likeCount", 0),
                     replyCount = o.optInt("replyCount", 0),
                     addTime = o.optString("addTime"),
@@ -1096,7 +1166,7 @@ class MuseApiClient(
                 put("page", page.toString())
                 put("pageSize", pageSize.toString())
             },
-            includeAuth = false
+            includeAuth = true
         )
         val data = res.optJSONObject("data") ?: return SongCommentsPage()
         val items = parseCommentItems(data.optJSONArray("list"), page)
@@ -1129,7 +1199,7 @@ class MuseApiClient(
                 put("page", page.toString())
                 put("pageSize", pageSize.toString())
             },
-            includeAuth = false
+            includeAuth = true
         )
         val data = res.optJSONObject("data") ?: return SongCommentsPage()
         val items = parseCommentItems(data.optJSONArray("list"), page)
@@ -1173,7 +1243,7 @@ class MuseApiClient(
             matchedAlbum = matched?.optNullableString("album"),
             matchedYear = matched?.optNullableString("year"),
             matchScore = matched?.optDouble("matchScore", 0.0) ?: 0.0,
-            previewCoverUrl = data.optNullableString("previewCoverUrl") ?: matched?.optNullableString("coverUrl"),
+            previewCoverUrl = resolveUrl(data.optNullableString("previewCoverUrl") ?: matched?.optNullableString("coverUrl")),
             changedFields = changedKeys,
             coverUpdated = data.optBoolean("coverUpdated", false),
             lyricsUpdated = data.optBoolean("lyricsUpdated", false),

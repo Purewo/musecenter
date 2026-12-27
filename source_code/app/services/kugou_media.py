@@ -7,7 +7,7 @@ import re
 
 from cryptography.fernet import Fernet, InvalidToken
 
-from flask import Response, url_for
+from flask import Response, redirect, url_for
 from werkzeug.exceptions import BadGateway, NotFound, RequestedRangeNotSatisfiable
 
 from app.services import kugou_client
@@ -74,7 +74,7 @@ def protect_audio(data):
     return {**data, "url": urls[0], "backupUrls": urls[1:]}
 
 
-def serve(token, range_header):
+def serve(token, range_header, *, allow_redirect=False):
     scope = _scope()
     if not scope or len(token) > 4400:
         raise NotFound()
@@ -84,6 +84,15 @@ def serve(token, range_header):
         raise NotFound() from None
     if scope != issued_scope or kind not in ("audio", "image") or not kugou_client.is_approved_media_url(url):
         raise NotFound()
+
+    # For direct-streaming clients (e.g. Android ExoPlayer opting in via X-Muse-Redirect: 1),
+    # issue a 302 redirect straight to the verified KuGou CDN URL so heavy audio streams
+    # never consume the user's home-server upload bandwidth!
+    if allow_redirect and kind == "audio":
+        resp = redirect(url, code=302)
+        resp.headers["Cache-Control"] = "no-store"
+        resp.headers["Referrer-Policy"] = "no-referrer"
+        return resp
 
     headers = {"Accept-Encoding": "identity"}
     if range_header:

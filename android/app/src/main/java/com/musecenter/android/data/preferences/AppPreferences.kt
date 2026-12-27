@@ -171,7 +171,7 @@ class AppPreferences(private val context: Context) {
     }
 
     companion object {
-        const val DEFAULT_SERVER_URL = ""
+        const val DEFAULT_SERVER_URL = "https://musecenter.pioneer.fan"
 
         fun normalizeServerUrl(raw: String): String {
             var s = raw.trim()
