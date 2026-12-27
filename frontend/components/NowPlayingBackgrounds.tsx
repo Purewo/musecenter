@@ -662,10 +662,7 @@ export const BackgroundRenderer: React.FC<BackgroundRendererProps> = ({
             <div className="relative flex items-center justify-center">
                  <div className="absolute inset-[-40px] rounded-full bg-emerald-100/10 blur-[60px] animate-pulse"></div>
                  
-                 {/* Visualizer Ring Background */}
-                 <div className="absolute inset-[-60px] flex items-center justify-center opacity-30 pointer-events-none">
-                     <AudioVisualizer analyser={analyser} isPlaying={isPlaying} mode="circle" width={size + 120} height={size + 120} />
-                 </div>
+                 {/* Radial visualizer ring removed for clean light disc presentation */}
 
                  <div className={`relative rounded-full flex items-center justify-center bg-gradient-to-br from-[#f8fafc] via-[#e0f2f1] to-[#cbd5e1] shadow-[0_20px_60px_rgba(0,0,0,0.3),inset_0_0_30px_rgba(255,255,255,0.8)] border border-white/60 ${isPlaying ? 'animate-[spin_24s_linear_infinite]' : ''}`} style={{ width: size, height: size, animationPlayState: isPlaying ? 'running' : 'paused' }}>
                      <div className="absolute inset-4 rounded-full border border-white/40"></div>

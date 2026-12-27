@@ -136,33 +136,24 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
   const isOnlineBound = kugouStatus.data?.bound === true;
   const canTransfer = kugouStatus.data?.capabilities.canTransfer === true;
   useEffect(() => {
-      const measure = () => {
-          const el = navigation.scrollRef.current as { clientHeight?: number } | null;
-          const height = el && typeof el.clientHeight === 'number' && el.clientHeight > 0
-              ? el.clientHeight
-              : (typeof window !== 'undefined' && typeof window.innerHeight === 'number'
-                  ? Math.max(480, window.innerHeight - 144)
-                  : 760);
-          const nextSize = computeOnlinePageSize(height);
-          setOnlinePageSize(prev => (prev === nextSize ? prev : nextSize));
+      // Base page size strictly on stable window.innerHeight (always reserving header + bottom player bar)
+      // so starting playback or toggling fullscreen never resizes <main> and triggers a redundant search reload.
+      if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const onResize = () => {
+          if (timer) clearTimeout(timer);
+          timer = setTimeout(() => {
+              if (typeof window.innerHeight !== 'number') return;
+              const nextSize = computeOnlinePageSize(Math.max(480, window.innerHeight - 144));
+              setOnlinePageSize(prev => (prev === nextSize ? prev : nextSize));
+          }, 180);
       };
-      measure();
-      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-          window.addEventListener('resize', measure);
-      }
-      let observer: ResizeObserver | null = null;
-      const el = navigation.scrollRef.current;
-      if (typeof ResizeObserver !== 'undefined' && typeof Element !== 'undefined' && el instanceof Element) {
-          observer = new ResizeObserver(measure);
-          observer.observe(el);
-      }
+      window.addEventListener('resize', onResize);
       return () => {
-          if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
-              window.removeEventListener('resize', measure);
-          }
-          observer?.disconnect();
+          if (timer) clearTimeout(timer);
+          window.removeEventListener('resize', onResize);
       };
-  }, [navigation.scrollRef]);
+  }, []);
   const kugouSearch = useKugouSearch(
       query,
       onlinePage,
